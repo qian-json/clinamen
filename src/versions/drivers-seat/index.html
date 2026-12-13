@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a111d">
+  <meta name="description" content="Drive an icy curve at night, slide off it, then pull time back to the last moment you could still have saved it.">
+  <title>Already Crashed</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1 31 16 16 31 1 16z' fill='%23f7b500'/%3E%3Cpath d='M13 25v-8q0-5 6-7' fill='none' stroke='%230d0c0a' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <h1 class="unseen">Already Crashed</h1>
+  <canvas id="view" aria-hidden="true"></canvas>
+  <div id="glass" aria-hidden="true"></div>
+
+  <div id="dash">
+    <div id="dial" class="grip" role="slider" tabindex="0" aria-label="Speed"></div>
+    <div id="knob" class="grip" role="slider" tabindex="0" aria-label="How slippery the road is"></div>
+    <p id="surface" aria-hidden="true"></p>
+    <div id="lever" class="grip" role="slider" tabindex="0" aria-label="Time lever. Pull down to go back."></div>
+
+    <section id="unit" aria-label="Trip screen">
+      <div id="screen">
+        <div id="words" aria-live="polite"><p id="say"></p><p id="more"></p></div>
+        <input id="time" type="range" min="0" max="1000" step="1" aria-label="Time" hidden>
+        <svg id="plan" role="img" hidden></svg>
+        <svg id="ahead" viewBox="0 0 312 92" aria-hidden="true" hidden><path/><g><path d="M26 49 46 56 26 63 30 56z"/></g></svg>
+        <div id="acts"></div>
+      </div>
+      <nav id="keys" aria-label="Dashboard buttons">
+        <button id="key-road" type="button">Road</button>
+        <button id="key-sound" type="button" aria-pressed="false">Sound</button>
+        <button id="key-tilt" type="button" aria-pressed="false" hidden>Tilt</button>
+        <button id="key-manual" type="button">Manual</button>
+        <button id="key-send" type="button">Send</button>
+      </nav>
+    </section>
+  </div>
+
+  <div id="thumb"></div>
+  <a id="credit" target="_blank" rel="noopener" hidden></a>
+  <button id="pedal" type="button" hidden>Brake</button>
+  <div id="gust" aria-hidden="true"></div>
+
+  <dialog id="roads" class="nav" aria-labelledby="roads-title">
+    <header>
+      <h2 id="roads-title">Pick a real curve</h2>
+      <button class="close" type="button">Close</button>
+    </header>
+    <div class="columns">
+      <div id="finder">
+        <label class="unseen" for="place">Town or road</label>
+        <input id="place" type="search" placeholder="Find your town or street" autocomplete="off" spellcheck="false">
+        <ul id="found" hidden></ul>
+        <div id="map"></div>
+        <div id="zoom"><button type="button" aria-label="Zoom in">+</button><button type="button" aria-label="Zoom out">&minus;</button></div>
+        <div id="picked" aria-live="polite"><p></p><button type="button" class="main" hidden>Drive it</button></div>
+      </div>
+      <div id="shelf">
+        <p>These are ready now. No internet needed.</p>
+        <ul id="curves"></ul>
+        <form id="made">
+          <h3>Or bend your own</h3>
+          <svg viewBox="0 0 120 56" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg>
+          <label for="tight">How tight</label>
+          <input id="tight" type="range" min="0" max="100" value="50">
+          <button type="submit">Drive it</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="manual" aria-labelledby="manual-title">
+    <button class="close" type="button">Close</button>
+    <article></article>
+  </dialog>
+
+  <dialog id="send" class="nav" aria-labelledby="send-title">
+    <header>
+      <h2 id="send-title">Your sign</h2>
+      <button class="close" type="button">Close</button>
+    </header>
+    <canvas width="1200" height="1200" aria-label="A picture of your sign"></canvas>
+    <p></p>
+    <label for="from">Your first name, if you want it on there</label>
+    <input id="from" type="text" maxlength="20" autocomplete="given-name">
+    <div class="row"><button id="copy" type="button" class="main">Copy the link</button><button id="save" type="button">Save the picture</button></div>
+  </dialog>
+  <noscript>This page drives a 3D car, so it needs JavaScript turned on.</noscript>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

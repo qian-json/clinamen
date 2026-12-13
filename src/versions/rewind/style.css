@@ -1,0 +1,254 @@
+:root {
+  --late: #16294f;
+  --deep: #0c1833;
+  --snow: #e9f0fb;
+  --lamp: #ffe3b5;
+  --tail: #ff5a49;
+  --sign: #f7b500;
+  --ink: #14110a;
+  --edge: clamp(18px, 3.2vw, 48px);
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+  color-scheme: dark;
+  font-family: 'Overpass Variable', Overpass, 'Highway Gothic', 'Arial Narrow', Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.42;
+  color: var(--snow);
+  background: var(--late);
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+html { scrollbar-width: none; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+html::-webkit-scrollbar { display: none; }
+html.held { overflow: hidden; }
+body { background: linear-gradient(#0e2149, #41568f 44%, #8c7ca6 55%, #2a3b6b 60%, #121d3f); background-attachment: fixed; -webkit-tap-highlight-color: transparent; }
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100lvh;
+  opacity: 0;
+  transition: opacity 0.9s ease-out;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#view.ready { opacity: 1; }
+#view:active { cursor: grabbing; }
+html.held #view, [data-act='guess'] #view { touch-action: none; }
+
+/* A little dusk behind the words, so they read on any road. */
+#shade {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(64% 74% at 0% 100%, rgb(9 17 40 / 0.72), rgb(9 17 40 / 0.4) 48%, transparent), linear-gradient(transparent 70%, rgb(9 17 40 / 0.6));
+}
+
+/* A squall between two roads: a wall of snow light, with two layers of streaks racing across it. */
+#squall { position: fixed; inset: 0; overflow: hidden; pointer-events: none; visibility: hidden; opacity: 0; background: linear-gradient(#7f90bd, #a3afd0 46%, #8d9bc4); transition: opacity 1s ease-out, visibility 0s 1s; }
+#squall.blowing { visibility: visible; opacity: 1; transition: opacity 0.6s ease-in; }
+#squall i { position: absolute; inset: -30% calc(-20% - 1200px) -30% -20%; rotate: -9deg; }
+#squall .far { background-size: 420px 300px; opacity: 0.75; animation: blow 0.62s linear infinite; --one: 420px; }
+#squall .near { background-size: 1180px 760px; animation: blow 0.74s linear infinite; --one: 1180px; }
+#squall:not(.blowing) i { animation-duration: 1.4s; }
+@keyframes blow { to { transform: translateX(calc(-1 * var(--one))); } }
+
+/* ---- top ---- */
+header {
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(14px + env(safe-area-inset-top)) var(--edge) 0;
+  pointer-events: none;
+  z-index: 3;
+  transition: opacity 0.4s;
+}
+header > * { pointer-events: auto; white-space: nowrap; }
+#name { font-weight: 800; letter-spacing: -0.02em; font-size: 1.06rem; transition: opacity 0.5s; }
+[data-act='film'][data-start] #name { opacity: 0; }
+header .plain { margin-left: 28px; }
+#send { margin-left: auto; }
+body:not([data-act='free'], [data-act='after']) #send { display: none; }
+
+#note { position: fixed; z-index: 4; top: calc(64px + env(safe-area-inset-top)); right: var(--edge); max-width: min(24rem, calc(100vw - 2 * var(--edge))); padding: 13px 20px 10px; border-radius: 9px; background: var(--snow); color: #12203f; font-weight: 600; }
+#note:empty { display: none; }
+
+/* ---- words, buttons and the lane line ---- */
+main {
+  position: fixed;
+  inset: auto 0 0;
+  padding: 0 var(--edge) calc(16px + env(safe-area-inset-bottom));
+  display: grid;
+  /* The words keep their room. Buttons wrap before the words get squeezed. */
+  grid-template-columns: minmax(min(27rem, 46%), 1fr) minmax(0, auto);
+  column-gap: 40px;
+  align-items: end;
+  pointer-events: none;
+  z-index: 2;
+}
+main > * { pointer-events: auto; }
+
+#words { grid-area: 1 / 1; pointer-events: none; max-width: 36rem; transition: opacity 0.22s, transform 0.5s var(--ease); }
+/* On a curve to the right the car is on the left, so the words and the dusk behind them trade places with it. */
+body:has(#words.right) #shade { transform: scaleX(-1); }
+#words.right { grid-column: 1 / -1; justify-self: end; width: fit-content; }
+[data-act='tune'] #words { max-width: 46rem; }
+[data-act='drive'] #words { max-width: min(30rem, calc(50vw - 110px)); }
+#words.away { opacity: 0; transform: translateY(var(--go, 10px)); transition: opacity 0.14s, transform 0.14s; }
+#words h1, #words h2 { font-weight: 750; letter-spacing: -0.032em; line-height: 1; font-size: clamp(2rem, 4.5vw, 4.1rem); text-wrap: balance; }
+#words h1 { font-weight: 800; font-size: clamp(4rem, 11.4vw, 11rem); letter-spacing: -0.05em; line-height: 0.84; max-width: 6ch; }
+#words p { margin-top: 0.75rem; font-size: clamp(1.06rem, 1.5vw, 1.32rem); line-height: 1.36; max-width: 35rem; text-wrap: pretty; }
+#words h1 + p { margin-top: 1.5rem; }
+
+#acts { grid-area: 1 / 2; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 26px; min-height: 56px; }
+
+button, .button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: center; text-decoration: none; }
+.plate {
+  min-height: 58px;
+  padding: 7px 26px 4px;
+  border-radius: 9px;
+  background: var(--sign);
+  color: var(--ink);
+  font-weight: 750;
+  font-size: 1.24rem;
+  letter-spacing: -0.012em;
+  box-shadow: inset 0 0 0 3.5px var(--sign), inset 0 0 0 5.5px var(--ink), 0 6px 26px rgb(8 14 34 / 0.45);
+  transition: transform 0.25s var(--ease), background 0.2s;
+}
+.plate:hover { transform: translateY(-2px); }
+.plate:active { transform: translateY(1px); }
+.plain {
+  min-height: 44px;
+  padding: 6px 2px 2px;
+  font-weight: 600;
+  font-size: 1.06rem;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgb(233 240 251 / 0.42);
+  text-underline-offset: 5px;
+  transition: text-decoration-color 0.2s;
+}
+.plain:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 3px solid var(--lamp); outline-offset: 4px; border-radius: 6px; }
+
+#line {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 44px;
+  margin-top: 20px;
+  cursor: pointer;
+  touch-action: none;
+  outline-offset: -2px;
+}
+/* Room for half the little car at either end. The painted line itself still reaches the edges. */
+#line { margin-inline: 17px; }
+#line > span { position: absolute; top: 50%; pointer-events: none; }
+.line-open, .line-shut, .line-doubt { height: 5px; margin-top: -2.5px; left: -17px; right: -17px; }
+.line-open { background: var(--snow); opacity: 0.85; border-radius: 1px; }
+.line-shut, .line-doubt { opacity: 0; }
+#line.known .line-open { right: auto; background: repeating-linear-gradient(90deg, var(--lamp) 0 26px, transparent 26px 44px); opacity: 1; }
+#line.known .line-shut { background: var(--tail); opacity: 1; transition: opacity 0.5s; }
+#line.known .line-doubt { right: auto; opacity: 1; background: repeating-linear-gradient(115deg, var(--lamp) 0 3px, var(--tail) 3px 7px); }
+.line-car {
+  width: 34px;
+  height: 17px;
+  margin: -8.5px 0 0 -17px;
+  border-radius: 5px 7px 7px 5px;
+  background: linear-gradient(90deg, transparent 6px, var(--late) 6px 10px, transparent 10px 21px, var(--late) 21px 26px, transparent 26px), var(--snow);
+  box-shadow: 0 0 0 3px rgb(12 24 51 / 0.55), 12px 0 22px 2px rgb(255 227 181 / 0.55);
+}
+.line-pin { width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; border-radius: 3px; rotate: 45deg; background: var(--sign); box-shadow: inset 0 0 0 1px var(--sign), inset 0 0 0 2.5px var(--ink), 0 0 0 3px rgb(12 24 51 / 0.5); }
+.line-friend { background: #9fd0ff; box-shadow: inset 0 0 0 1px #9fd0ff, inset 0 0 0 2.5px var(--ink), 0 0 0 3px rgb(12 24 51 / 0.5); }
+
+/* ---- the three dials ---- */
+#tune { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px 44px; margin-top: 22px; }
+.dial span { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; }
+.dial output { font-weight: 750; font-size: 1.7rem; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+input[type='range'] { appearance: none; -webkit-appearance: none; width: 100%; height: 48px; background: none; cursor: grab; display: block; touch-action: pan-y; }
+input[type='range']:active { cursor: grabbing; }
+input[type='range']::-webkit-slider-runnable-track { height: 5px; background: rgb(233 240 251 / 0.5); }
+input[type='range']::-moz-range-track { height: 5px; background: rgb(233 240 251 / 0.5); }
+input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -12.5px; rotate: 45deg; border-radius: 5px; background: var(--sign); box-shadow: inset 0 0 0 2px var(--sign), inset 0 0 0 4px var(--ink), 0 3px 14px rgb(8 14 34 / 0.5); }
+input[type='range']::-moz-range-thumb { width: 30px; height: 30px; border: 0; rotate: 45deg; border-radius: 5px; background: var(--sign); box-shadow: inset 0 0 0 2px var(--sign), inset 0 0 0 4px var(--ink); }
+[data-act='tune'] #line, [data-act='drive'] #line, [data-act='travel'] #line, [data-act='pace'] #line, [data-act='watch'] #line { opacity: 0; pointer-events: none; }
+[data-act='tune'] #line, [data-act='pace'] #line { display: none; }
+#line { transition: opacity 0.4s; }
+
+/* ---- driving ---- */
+#gauge { grid-area: 1 / 1; pointer-events: none; animation: come 0.4s var(--ease); }
+#gauge b { font-weight: 800; font-size: clamp(4.6rem, 9.5vw, 8.6rem); letter-spacing: -0.05em; line-height: 0.8; font-variant-numeric: tabular-nums; }
+#gauge span { margin-left: 0.3em; font-weight: 700; font-size: 1.5rem; letter-spacing: -0.02em; }
+#gauge p { margin-top: 0.7rem; font-size: clamp(1.1rem, 1.5vw, 1.32rem); font-weight: 600; }
+#gauge b, #gauge span { color: #ff9c8e; transition: color 0.35s; }
+#gauge.fine b, #gauge.fine span { color: var(--snow); }
+@keyframes come { from { opacity: 0; transform: translateY(10px); } }
+#pad { position: fixed; inset: 0; z-index: 1; touch-action: none; cursor: grab; }
+#ring {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  top: calc(100% - 104px - env(safe-area-inset-bottom));
+  width: 144px;
+  height: 144px;
+  margin: -72px 0 0 -72px;
+  border-radius: 50%;
+  border: 3px solid rgb(233 240 251 / 0.75);
+  background: rgb(12 24 51 / 0.28);
+  pointer-events: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+#ring i { position: absolute; inset: 50% auto auto 50%; width: 24px; height: 24px; margin: -12px; border-radius: 50%; background: var(--snow); transition: background 0.15s; }
+#ring.over { border-color: var(--tail); background: rgb(255 90 73 / 0.2); }
+#ring.over i { background: var(--tail); }
+
+#credit { position: fixed; z-index: 2; right: var(--edge); bottom: calc(3px + env(safe-area-inset-bottom)); font-size: 0.74rem; opacity: 0.85; }
+#credit a { color: inherit; }
+body:has(#credit:not([hidden])) main { padding-bottom: calc(26px + env(safe-area-inset-bottom)); }
+.plain-note { position: fixed; inset: 40% 10% auto; z-index: 5; }
+
+/* ---- phones and tall windows: words in the sky, hands at the bottom ---- */
+@media (max-aspect-ratio: 1 / 1) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #shade { background: linear-gradient(rgb(9 17 40 / 0.62), rgb(9 17 40 / 0.3) 27%, transparent 46% 70%, rgb(9 17 40 / 0.8)); }
+  body[data-act='tune'] #shade { background: linear-gradient(rgb(9 17 40 / 0.62), rgb(9 17 40 / 0.3) 27%, transparent 40% 54%, rgb(9 17 40 / 0.72) 72%, rgb(9 17 40 / 0.86)); }
+  #acts { grid-area: 3 / 1; }
+  #words, #words.right, [data-act] #words { position: fixed; justify-self: stretch; width: auto; max-width: 40rem; inset: calc(68px + env(safe-area-inset-top)) var(--edge) auto; }
+  #gauge { position: fixed; inset: calc(68px + env(safe-area-inset-top)) var(--edge) auto; }
+  [data-act='free'] #name, [data-act='after'] #name { display: none; }
+  #words h1 { font-size: min(21.5vw, 10rem); }
+  #words h2 { font-size: clamp(1.9rem, 8.4vw, 3.6rem); }
+  #words h1 + p { margin-top: 1.1rem; }
+  #acts { justify-content: center; gap: 2px 26px; }
+  .plate { width: 100%; max-width: 460px; order: -1; }
+  #line { margin-top: 10px; }
+  #tune { grid-auto-flow: row; gap: 0; margin: 0 0 10px; }
+  .dial output { font-size: 1.4rem; }
+  #ring { top: calc(100% - 164px - env(safe-area-inset-bottom)); }
+  input[type='range'] { height: 44px; }
+}
+/* Small wide windows and phones on their side. The same test is in main.ts, for the camera. */
+@media (max-width: 1100px) and (min-aspect-ratio: 1 / 1) {
+  /* With more than one button, they stand in a column, and the car has the middle to itself. */
+  body:is([data-act='free'], [data-act='after']) #shade { background: radial-gradient(54% 120% at 0% 100%, rgb(9 17 40 / 0.85) 30%, transparent), radial-gradient(36% 100% at 100% 100%, rgb(9 17 40 / 0.8) 20%, transparent), linear-gradient(transparent 80%, rgb(9 17 40 / 0.5)); }
+  :is([data-act='free'], [data-act='after']) main { grid-template-columns: minmax(0, 41%) minmax(0, 1fr); }
+  :is([data-act='free'], [data-act='after']) #acts { flex-direction: column; flex-wrap: nowrap; align-items: flex-end; gap: 0; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1 / 1) {
+  #shade { background: radial-gradient(64% 90% at 0% 100%, rgb(9 17 40 / 0.6), transparent), linear-gradient(transparent 36%, rgb(9 17 40 / 0.78) 78%); }
+  #ring { left: 74%; }
+  [data-act='tune'] #words { max-width: 24rem; }
+  #words h1 { font-size: 22vh; }
+  #words h2 { font-size: 1.7rem; }
+  #words p { font-size: 1rem; }
+  .plate { min-height: 48px; }
+  #line { margin-top: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::backdrop { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

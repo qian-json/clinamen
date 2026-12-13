@@ -1,0 +1,189 @@
+.room { position: fixed; inset: 0; z-index: 15; overflow: hidden; transition: opacity 0.45s; }
+.room.behind { opacity: 0; pointer-events: none; }
+body:not(.in-room):not(.diving) .room { opacity: 0; pointer-events: none; transition-duration: 0.35s; }
+.between .room { opacity: 0; transition-duration: 0.2s; }
+/* The words wait until the map is out of the picture. */
+.room-top, .room-say, .room-dock, .pins, .room-credit, .room::after { transition: opacity 0.4s; }
+.arriving :is(.room-top, .room-say, .room-dock, .pins, .room-credit), .arriving .room::after { opacity: 0; transition-duration: 0s; }
+.room-view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.room[data-mode="guess"] .room-view, .room[data-mode="answer"] .room-view { cursor: pointer; }
+
+.room-top { position: absolute; z-index: 12; left: calc(var(--edge) + 8px); top: max(22px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 2 * var(--edge)); }
+.road-sign { display: grid; min-width: 0; padding: 10px 18px 7px; border-radius: 10px; line-height: 1.15; color: #fff; background: var(--green); box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 3.5px #fff; }
+.road-sign b { font-weight: 750; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.road-sign span { font-size: 14px; }
+.road-sign span:empty { display: none; }
+
+.room-say { position: absolute; z-index: 10; left: calc(var(--edge) + 8px); top: calc(max(22px, env(safe-area-inset-top)) + 76px); width: min(620px, calc(100vw - 2 * var(--edge))); pointer-events: none; }
+.room-say h2 { font-weight: 850; font-size: clamp(30px, 3.7vw, 54px); line-height: 0.99; letter-spacing: -0.028em; text-wrap: balance; text-shadow: 0 0 22px rgb(255 255 255 / 0.75), 0 0 5px rgb(255 255 255 / 0.6); }
+.room-say p { margin-top: 12px; max-width: 30em; font-weight: 620; font-size: 18px; line-height: 1.35; text-shadow: 0 0 12px #fff, 0 0 4px #fff, 0 0 2px #fff; }
+/* A little brightness behind the words, like low sun on frost. */
+.room::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(95% 75% at 0% 0%, rgb(246 250 255 / 0.82) 0, rgb(246 250 255 / 0.55) 38%, rgb(246 250 255 / 0) 72%); }
+.room[data-mode="play"]::after, .room[data-mode="wheel"]::after { opacity: 0; }
+.pins { position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+
+/* ---- plates that stand on the road. pins.ts decides on which side each one hangs ---- */
+.pin { position: absolute; left: 0; top: 0; width: 0; height: 0; visibility: hidden; will-change: transform; }
+.pin.on { visibility: visible; }
+.pin .body { position: absolute; left: 0; top: 0; width: max-content; transition: translate 0.3s var(--out); }
+.pin .post { position: absolute; background: #4a5561; border-radius: 2px; }
+.pin[data-side="up"] .post { left: -2px; bottom: 0; width: 4px; height: calc(var(--post) + 4px); }
+.pin[data-side="down"] .post { left: -2px; top: 0; width: 4px; height: calc(var(--post) + 4px); }
+.pin[data-side="right"] .post { left: 0; top: -2px; height: 4px; width: calc(var(--post) + 4px); }
+.pin[data-side="left"] .post { right: 0; top: -2px; height: 4px; width: calc(var(--post) + 4px); }
+.flag { z-index: 6; }
+.flag-face {
+  position: relative; min-width: 200px; padding: 11px 14px 8px; border-radius: 10px; text-align: center; line-height: 1.15; pointer-events: auto; touch-action: none; cursor: grab;
+  background: var(--orange); box-shadow: inset 0 0 0 2px var(--orange), inset 0 0 0 4px var(--ink), 0 10px 22px -8px rgb(60 30 10 / 0.55); transition: transform 0.25s var(--out);
+}
+.flag-face span { display: block; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
+.flag-face b { display: block; font-weight: 700; font-size: 15.5px; font-variant-numeric: tabular-nums; }
+.flag-face.held { cursor: grabbing; transform: scale(1.05); }
+.flag-face::after { content: ""; position: absolute; inset: -16px; }
+/* Not planted yet: it goes where the mouse goes, and lets clicks through to the road. */
+.loose .flag-face { pointer-events: none; opacity: 0.92; }
+.loose .flag-face::after { display: none; }
+.answer { z-index: 5; }
+.answer canvas { display: block; width: 150px; height: auto; filter: drop-shadow(0 8px 10px rgb(30 45 80 / 0.4)); }
+.answer .body > *, .answer .post { transform-origin: 50% 100%; opacity: 0; transform: translateY(-70px) rotate(-7deg); }
+.answer.planted .body > *, .answer.planted .post { opacity: 1; transform: none; transition: transform 0.55s cubic-bezier(0.5, 1.9, 0.5, 0.92) 0.7s, opacity 0.12s 0.7s; }
+.small-plate { max-width: 200px; padding: 8px 12px 5px; border-radius: 7px; font-weight: 700; font-size: 14.5px; line-height: 1.2; text-align: center; background: #fff; box-shadow: inset 0 0 0 2px var(--ink); }
+.small-plate.orange { box-shadow: inset 0 0 0 4px var(--orange); }
+
+/* The post runs from the plate's foot to the roof of its car, leaning if it has to. */
+.car-plate { position: absolute; left: 0; top: 0; visibility: hidden; }
+.car-plate.on { visibility: visible; }
+.car-plate::before { content: ""; position: absolute; left: -1px; top: -26px; width: 2px; height: var(--post, 26px); background: var(--ink); transform: rotate(var(--lean, 0rad)); transform-origin: 50% 0; }
+.car-plate b, .car-plate span { position: absolute; left: 0; transform: translateX(-50%); white-space: nowrap; }
+.car-plate b { bottom: 26px; min-width: 104px; padding: 8px 14px 30px; text-align: center; border-radius: 9px; background: #fff; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--tone, var(--ink)); font-size: 15px; font-weight: 750; line-height: 1.1; }
+.car-plate span { bottom: 32px; font-size: 21px; font-weight: 850; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.car-plate.ice { --tone: #1d5fb8; z-index: 3; }
+.car-plate.snow { --tone: #7b8794; z-index: 2; }
+.car-plate.dry { --tone: #2d8a5b; z-index: 1; }
+
+/* ---- controls ---- */
+.room-dock {
+  left: 50%; transform: translateX(-50%); bottom: max(38px, env(safe-area-inset-bottom)); width: min(1080px, calc(100vw - 2 * var(--edge) - 32px));
+  display: grid; grid-template-columns: minmax(170px, 1fr) minmax(170px, 1fr) auto; gap: 30px; align-items: center; padding: 16px 20px 13px 26px;
+}
+.room-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.room-actions > .replay { flex: none; }
+/* The flag before it's on the road: press and drag it there. */
+.flag-tag {
+  min-height: 56px; padding: 6px 22px 3px; border: 0; border-radius: 10px; font-weight: 800; font-size: 18px; letter-spacing: -0.01em; touch-action: none; cursor: grab;
+  background: var(--orange); box-shadow: inset 0 0 0 2px var(--orange), inset 0 0 0 4px var(--ink);
+}
+.flag-tag:active { cursor: grabbing; opacity: 0.6; }
+.room[data-mode="play"] .room-dock, .room[data-mode="wheel"] .room-dock { width: auto; left: auto; right: calc(var(--edge) + 8px); transform: none; padding: 0; background: none; box-shadow: none; display: block; }
+.room[data-mode="play"] .slider, .room[data-mode="wheel"] .slider { display: none; }
+.room-credit { position: absolute; z-index: 11; left: 0; bottom: 0; padding: 5px 10px 2px; font-size: 12px; background: rgb(255 255 255 / 0.88); border-radius: 0 8px 0 0; }
+.in-room .foot { background: rgb(255 255 255 / 0.88); border-radius: 8px 0 0; }
+
+/* ---- the wheel ---- */
+.wheel { display: none; }
+.room[data-mode="wheel"] .room-say { top: calc(max(22px, env(safe-area-inset-top)) + 70px); }
+.room[data-mode="wheel"] .room-say h2 { font-size: 22px; letter-spacing: -0.01em; }
+.room[data-mode="wheel"] .room-say p { font-size: 56px; font-weight: 850; line-height: 1; margin-top: 0; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; text-shadow: 0 0 16px rgb(255 255 255 / 0.8); }
+.room[data-mode="wheel"] .room-view { cursor: none; }
+.room[data-mode="wheel"] .wheel { display: block; }
+.wheel-pad { position: absolute; z-index: 12; left: 50%; bottom: 46px; width: 150px; height: 150px; margin-left: -75px; pointer-events: none; }
+.wheel-rim { position: absolute; inset: 0; border-radius: 50%; border: 13px solid var(--ink); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85), inset 0 0 0 2px rgb(255 255 255 / 0.85); }
+.wheel-rim i { position: absolute; left: 4px; right: 4px; top: 50%; height: 13px; margin-top: -4px; background: var(--ink); }
+.wheel-rim i::after { content: ""; position: absolute; left: 50%; top: 4px; width: 13px; height: 54px; margin-left: -6.5px; background: var(--ink); }
+.wheel-rim::before { content: ""; position: absolute; left: 50%; top: -13px; width: 10px; height: 13px; margin-left: -5px; background: var(--yellow); z-index: 1; }
+.pedal { position: absolute; z-index: 12; right: calc(var(--edge) + 10px); bottom: 118px; width: 132px; height: 132px; border: 0; border-radius: 22px; background: #fff; box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 6px var(--ink); font-weight: 850; font-size: 24px; touch-action: none; display: none; }
+.pedal.gas { right: calc(var(--edge) + 154px); bottom: 74px; width: 92px; height: 110px; font-size: 20px; }
+.pedal:active { background: var(--ink); color: #fff; }
+.wheel::after { content: "Arrow keys steer, brake and give gas, or steer with the mouse and hold the button to brake"; position: absolute; z-index: 12; left: 50%; top: 92px; transform: translateX(-50%); white-space: nowrap; padding: 8px 14px 5px; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 650; font-size: 16px; animation: hint 5s forwards; pointer-events: none; }
+@keyframes hint { 0%, 80% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@media (pointer: coarse) {
+  .pedal { display: block; }
+  .wheel-pad { left: 14px; margin: 0; bottom: 60px; width: 190px; height: 190px; pointer-events: auto; touch-action: none; }
+  .wheel-pad::before { content: ""; position: absolute; inset: -60px -40px -40px -14px; }
+  .wheel::after { content: "Slide the wheel to steer. Hold the pedals to brake or give gas."; }
+  .room[data-mode="wheel"] .room-dock { bottom: auto; top: max(20px, env(safe-area-inset-top)); }
+}
+
+@media (max-width: 1020px) {
+  .room-dock { grid-template-columns: 1fr 1fr; gap: 6px 22px; padding: 14px 18px 16px; width: calc(100vw - 20px); bottom: calc(38px + env(safe-area-inset-bottom)); }
+  .room-actions { grid-column: 1 / -1; }
+  .room-actions > * { flex: 1 1 auto; padding-inline: 12px; }
+}
+/* On a tall page the road runs up the screen and plates hang beside it, so they're narrower. */
+@media (max-width: 760px) and (orientation: portrait) {
+  .flag-face { min-width: 0; width: 160px; padding: 9px 6px 6px; }
+  .flag-face span { font-size: 15px; white-space: nowrap; }
+  .flag-face b { font-size: 13.5px; white-space: nowrap; }
+  .answer canvas { width: 112px; }
+  .small-plate { max-width: 138px; font-size: 13.5px; padding: 7px 9px 4px; }
+}
+
+@media (max-width: 760px) {
+  .in-room .foot { left: auto; }
+  .room[data-mode="wheel"] .road-sign { display: none; }
+  .wheel::after { white-space: normal; width: max-content; max-width: calc(100vw - 48px); text-align: center; text-wrap: balance; }
+  .room-top { left: 12px; top: max(12px, env(safe-area-inset-top)); }
+  .road-sign { padding: 8px 14px 5px; }
+  .road-sign b { font-size: 16px; }
+  .road-sign span { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .room-say { left: 16px; top: calc(max(12px, env(safe-area-inset-top)) + 66px); width: calc(100vw - 32px); }
+  .room-say h2 { font-size: clamp(28px, 8.2vw, 38px); }
+  .room-say p { font-size: 16px; margin-top: 8px; }
+  .room::after { background: linear-gradient(rgb(246 250 255 / 0.62) 0, rgb(246 250 255 / 0.5) 160px, rgb(246 250 255 / 0) 290px); }
+  .slider-plate { --w: 80px; }
+  .wordy .slider-plate { --w: 90px; }
+  .wordy .slider-plate b { font-size: 16px; }
+  .slider-plate b { font-size: 22px; }
+  .main, .plain { font-size: 17px; }
+  .room[data-mode="answer"] .room-actions { flex-wrap: wrap; }
+  .room[data-mode="answer"] .room-actions .main { flex: 1 1 calc(100% - 64px); }
+  .wheel::after { top: 21%; }
+  /* No room for both pedals beside the wheel, so the gas sits on top. */
+  .pedal.gas { right: calc(var(--edge) + 10px); bottom: 262px; width: 132px; height: 62px; }
+  .room[data-mode="play"] .room-dock { bottom: calc(44px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-height: 800px) and (min-width: 1021px) {
+  .answer canvas { width: 126px; }
+  .room-say p { max-width: 34em; }
+}
+/* Not much height: words on the left, the road on the right. */
+@media (max-height: 699px) and (orientation: landscape) {
+  .room-say { width: 42vw; }
+  .room-say h2 { font-size: clamp(26px, 3.2vw, 40px); }
+  .room-say p { font-size: 16px; }
+}
+/* A phone on its side: controls in one low row as well. */
+@media (max-height: 560px) and (orientation: landscape) {
+  .room-top { top: 12px; }
+  .room-say { top: 70px; width: 41vw; }
+  .room-say h2 { font-size: 27px; }
+  .room-say p { font-size: 14.5px; margin-top: 7px; line-height: 1.3; }
+  .room-dock { grid-template-columns: 1fr 1fr auto; gap: 16px; padding: 8px 12px 6px 16px; bottom: 32px; width: calc(100vw - 20px); }
+  .room-dock .slider-ends, .room-dock .slider:not(.wordy)::after { display: none; }
+  .room-dock .slider-track { height: 44px; }
+  .room-dock .slider-name { font-size: 13px; }
+  .room-actions { grid-column: auto; gap: 6px; }
+  .room-actions > * { min-height: 46px; padding-inline: 12px; font-size: 15px; }
+  .room-actions .round { width: 46px; height: 46px; padding: 0; }
+  .answer canvas { width: 92px; }
+  .flag-face { min-width: 168px; padding: 7px 8px 5px; }
+  .flag-face span { font-size: 15px; }
+  .flag-face b { font-size: 13.5px; }
+  .small-plate { font-size: 12.5px; padding: 6px 9px 3px; }
+  .room[data-mode="wheel"] .road-sign { display: none; }
+  .room[data-mode="wheel"] .room-say { top: 10px; left: 50%; transform: translateX(-50%); width: auto; text-align: center; }
+  .room[data-mode="wheel"] .room-say h2 { display: none; }
+  .room[data-mode="wheel"] .room-say p { font-size: 44px; }
+  .wheel-pad { width: 160px; height: 160px; bottom: 44px; }
+  .pedal { width: 116px; height: 116px; bottom: 56px; }
+  .wheel::after { top: 74px; }
+  .pedal.gas { right: calc(var(--edge) + 136px); bottom: 56px; width: 84px; height: 92px; }
+}
+
+/* Street names, on the green blades they have at the corner. */
+.street-plate { padding: 5px 10px 3px; border-radius: 4px; font-weight: 700; font-size: 13.5px; line-height: 1.2; white-space: nowrap; color: #fff; background: var(--green); box-shadow: inset 0 0 0 1.5px var(--green), inset 0 0 0 2.5px #fff; }
+.street { z-index: 3; }
+/* The one to start braking at. */
+.start .street-plate { padding: 8px 14px 5px; border-radius: 6px; font-size: 18px; font-weight: 800; box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 4px #fff, 0 6px 14px -6px rgb(0 50 40 / 0.6); }
+.start .street-plate::before { content: "Start at"; display: block; font-size: 13px; font-weight: 700; }

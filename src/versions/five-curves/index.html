@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Already crashed: five curves</title>
+<meta name="description" content="Five real winter curves. Press once on each, at the last moment the car can still be saved. Then see where a real driver has to start.">
+<meta name="theme-color" content="#ffc21a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1 31 16 16 31 1 16z' fill='%23ffc21a'/%3E%3Cpath d='M12 25v-7q0-5 6-5' fill='none' stroke='%230d1f4a' stroke-width='4'/%3E%3Cpath d='m17 7 8 6-8 6z' fill='%230d1f4a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style/page.css">
+</head>
+<body>
+<main>
+  <div id="wall">
+    <h1 class="unseen">Already crashed: five curves</h1>
+    <canvas id="picture" aria-label="A poster of a winter road with a car driving toward a curve"></canvas>
+    <canvas id="strips" hidden></canvas>
+    <div id="tags" aria-hidden="true"></div>
+    <nav aria-label="More">
+      <button type="button" id="to-road">Your road</button>
+      <button type="button" id="to-class"><span class="wide">For a class</span><span class="thin">Class</span></button>
+      <button type="button" id="to-know"><span class="wide">How we know</span><span class="thin">Proof</span></button>
+      <button type="button" id="sound">Sound on</button>
+    </nav>
+    <a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Road shape © OpenStreetMap contributors</a>
+  </div>
+  <section id="paper" aria-label="The game">
+    <p id="facts"></p>
+    <div id="say" aria-live="polite"><h2 id="head"></h2><p id="body"></p></div>
+    <div id="extra"></div>
+    <div id="score" role="img"></div>
+    <div id="links"></div>
+    <button type="button" id="main"></button>
+  </section>
+</main>
+<dialog id="sheet"></dialog>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

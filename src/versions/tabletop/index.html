@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" class="opening">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Already Crashed: pull the car back</title>
+  <meta name="description" content="A small winter road with a red car that already slid off. Pull it back to the last spot where it could still be saved.">
+  <meta name="theme-color" content="#b7d3e2">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6fafd'/%3E%3Cpath d='M2 22h13a11 11 0 0 0 11-11V2' fill='none' stroke='%2314212b' stroke-width='7'/%3E%3Cpath d='M9 22h6a11 11 0 0 0 8-4' fill='none' stroke='%23d3201f' stroke-width='7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <!-- The shape of the car, so it's there as soon as the road is. -->
+  <link rel="preload" as="fetch" crossorigin href="../../core/car/shape-high.bin">
+  <link rel="preload" as="fetch" crossorigin href="../../core/car/shape-low.bin">
+</head>
+<body>
+  <header class="top">
+    <nav aria-label="On this page">
+      <a href="#drive">Drive it</a>
+      <a href="#roads">Your road</a>
+      <a href="#how">How we know</a>
+    </nav>
+  </header>
+
+  <h1 class="name" aria-label="Already Crashed"><span>Already</span> <span>Crashed</span></h1>
+
+  <canvas id="model" aria-hidden="true"></canvas>
+
+  <div id="pins" aria-hidden="true"></div>
+  <p id="caption" role="status"></p>
+  <p id="road-credit" hidden></p>
+
+  <div id="hands">
+    <div class="hand" data-for="bend"><input type="range" id="hand-bend" min="28" max="80" step="1" aria-label="Radius of the curve"></div>
+    <div class="hand" data-for="car"><input type="range" id="hand-car" step="0.1" aria-label="Pull the car back along the road. Arrow keys move it, Enter lets go."></div>
+    <div class="hand" data-for="speed"><input type="range" id="hand-speed" min="10" max="45" step="1" aria-label="Speed in miles an hour"></div>
+    <div class="hand" data-for="heat"><input type="range" id="hand-heat" min="0" max="50" step="1" aria-label="Temperature in degrees Fahrenheit"></div>
+  </div>
+
+  <main id="tour">
+    <section id="toy" class="stop" data-shot="toy">
+      <div class="say" aria-live="polite">
+        <p class="big" id="say-big"></p>
+        <p id="say-more"></p>
+        <div class="row" id="say-row"><button type="button" class="main" id="say-main" hidden></button><button type="button" class="plain" hidden></button><button type="button" class="plain" hidden></button></div>
+      </div>
+    </section>
+
+    <section id="drive" class="stop" data-shot="drive">
+      <div class="say">
+        <h2>How late can you leave it?</h2>
+        <p>You get the car well before the curve, at the same speed, on the same ice. Every try leaves its thread on the snow, so you can see your own last chance.</p>
+        <button type="button" class="main" id="drive-go">Take the wheel</button>
+        <p class="live" id="drive-best"></p>
+      </div>
+    </section>
+
+    <section id="change" class="stop" data-shot="change">
+      <div class="say">
+        <h2>Change anything</h2>
+        <p>Grab the road and bend it. Turn the knob. Slide the red line in the glass along.</p>
+        <p>Ice is worst just as it starts to melt. In 1940 tests, cars took about twice as far to stop at 32°F as at 0°F. Keep going and it’s spring.</p>
+        <p class="live" id="change-live"></p>
+      </div>
+    </section>
+
+    <section id="roads" class="stop" data-shot="roads">
+      <div class="say">
+        <h2>Put a real road on it</h2>
+        <p id="road-words"></p>
+        <div id="road-list" class="roads" role="group" aria-label="Real curves"></div>
+        <div class="row"><button type="button" class="main" id="road-find">Find my road</button><button type="button" class="plain" id="road-toy" hidden>Back to the toy curve</button></div>
+      </div>
+    </section>
+
+    <section id="keep" class="stop" data-shot="keep">
+      <div class="say">
+        <h2>Keep this one</h2>
+        <p id="keep-words"></p>
+        <label class="field">Your first name, if you like<input type="text" id="keep-name" maxlength="20" autocomplete="given-name"></label>
+        <div class="row"><button type="button" class="main" id="keep-photo">Save the photo</button><button type="button" class="plain" id="keep-link">Copy a link for a friend</button></div>
+        <p class="live" id="keep-done" role="status"></p>
+      </div>
+      <figure class="print" id="print"><canvas width="1200" height="1080" aria-label="A photo of your curve with the last chance marked"></canvas></figure>
+    </section>
+  </main>
+
+  <article id="how">
+    <div class="paper"></div>
+  </article>
+
+  <div id="wheel" hidden></div>
+  <dialog id="finder" aria-label="Find my road"></dialog>
+
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
