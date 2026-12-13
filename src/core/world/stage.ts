@@ -1,6 +1,7 @@
 import {
   ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D, type ShaderMaterial,
 } from 'three';
+import { surface as surfaceOf, type SurfaceId } from '../sim/surfaces';
 import type { Drive, Road } from '../sim/types';
 import { makeView, type View } from './camera';
 import { makeCarriage } from './carriage';
@@ -14,7 +15,7 @@ import { groundMaterial } from './ground/material';
 import { headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
 import { freeWidth, makeRibbon } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
-import { Light, type Look } from './looks';
+import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
 import { makeForest } from './plants/forest';
 import { makeRoadside, type Roadside, type RoadsideOptions } from './props/roadside';
@@ -78,6 +79,8 @@ export interface Stage {
   /** Slides the surface between ice, snow and dry road. */
   setGrip(grip: number, seconds?: number): void;
   setLook(look: Look, seconds?: number): void;
+  /** Turns the whole place into one of the five roads: what lies on it, what grows beside it, the sky and the weather. */
+  setSurface(surface: SurfaceId, seconds?: number): void;
 
   /** Put the car model on the stage. It places itself on flat ground; the stage fits it to the hills and snow. */
   addCar(object: Object3D): void;
@@ -422,6 +425,10 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       wake();
     },
 
+    setSurface(id, seconds = 2) {
+      stage.setGrip(surfaceOf(id).grip, seconds);
+      stage.setLook(days[id], seconds);
+    },
     setLook(next, seconds = 2) {
       wanted = next;
       from.copy(light);

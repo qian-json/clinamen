@@ -1,5 +1,6 @@
 export * from './types';
 export * from './units';
+export * from './surfaces';
 export { CAR, DT, step } from './car';
 export { extendBack, findCurves, LANE, makeCurve, roadFromPoints, roadLength, type CurveOptions, type FoundCurve, type PointOptions } from './road';
 export { LINE, overLine, project, VERGE } from './track';

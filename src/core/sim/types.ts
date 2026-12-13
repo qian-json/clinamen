@@ -5,6 +5,7 @@
  * On screen that becomes three.js (x, height, -y). The car model points along its own +x, and its
  * origin sits on the ground under the centre of mass.
  */
+import type { SurfaceId } from './surfaces';
 
 /** A road as evenly spaced points along the middle of the lane you drive in. */
 export interface Road {
@@ -63,13 +64,41 @@ export interface Drive {
 export const F = { x: 0, y: 1, psi: 2, u: 3, v: 4, r: 5, steer: 6, brake: 7, gas: 8, s: 9, n: 10, ax: 11, ay: 12 } as const;
 export const STRIDE = 13;
 
+/** One particular car. Metres and kilograms. */
+export interface CarSpec {
+  length: number;
+  width: number;
+  /** Ground to roof. */
+  tall: number;
+  wheelbase: number;
+  mass: number;
+  /** Share of its weight on the front wheels when it stands still, 0 to 1. */
+  frontShare: number;
+  /** Height of the centre of mass. */
+  height: number;
+}
+
 /** The sliders. */
 export interface Setup {
   /** Speed at the start, m/s. */
   speed: number;
   /** Tyre grip, about 0.08 (wet ice) to 0.9 (dry road). */
   grip: number;
+  /** The car. The usual wagon when left out. */
+  car?: CarSpec;
+  /** What the road is made of, for the things grip alone doesn't say. Paved and firm when left out. */
+  surface?: SurfaceId;
 }
+
+/**
+ * Where to slow down for the road's curve, in metres along the road. `start` is where an ordinary driver should begin to
+ * ease off, `speed` is what to be down to when the curve begins, m/s, and `tooLate` is the last spot from which that
+ * driver still makes it. `fine` means this speed is already right for the curve. `unsure` means nothing we tried was solid.
+ */
+export type SlowDown =
+  | { kind: 'fine'; speed: number; start: null; tooLate: null }
+  | { kind: 'slow'; speed: number; start: number; tooLate: number }
+  | { kind: 'unsure'; speed: number; start: null; tooLate: null };
 
 /**
  * One way to handle the road ahead, as a short list of numbers. plan.ts says what they mean. Everything

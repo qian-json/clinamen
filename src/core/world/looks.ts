@@ -1,4 +1,5 @@
 import { Color, Vector3 } from 'three';
+import type { SurfaceId } from '../sim/surfaces';
 
 /**
  * Sky, light and weather as plain data. Write your own by spreading one of these:
@@ -87,6 +88,9 @@ const clearDay: Look = {
 
 export const looks = { blueHour, night, snowfall, clearDay };
 export type LookName = keyof typeof looks;
+
+/** The sky and light each road goes with. */
+export const days: Record<SurfaceId, Look> = { dry: clearDay, rain: snowfall, gravel: clearDay, snow: snowfall, ice: blueHour };
 
 /** A look turned into linear colours and numbers that can be blended. */
 export class Light {

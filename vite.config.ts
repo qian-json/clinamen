@@ -1,12 +1,8 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'vite';
 
-// The main page, plus every version that has its own index.html.
-const pages: Record<string, string> = existsSync('index.html') ? { main: 'index.html' } : {};
-for (const name of readdirSync('src/versions')) {
-  const page = `src/versions/${name}/index.html`;
-  if (existsSync(page)) pages[name] = page;
-}
+// The site, and the pages its parts are built on until they're joined up.
+const pages = ['index.html', 'src/app/table/index.html', 'src/app/rewind/index.html'].filter((page) => existsSync(page));
 
 export default defineConfig({
   base: './',
