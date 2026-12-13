@@ -1,0 +1,171 @@
+import { CAR } from './car';
+import { STRIDE, type Road } from './types';
+import { G } from './units';
+
+/**
+ * Where the car is on the road, and the one rule everything else is judged by.
+ *
+ * SAVED means all of this:
+ * 1. The whole car body (a 4.5 m by 1.85 m rectangle) stays inside the lane the entire time. The body
+ *    may reach LINE past the lane edge, about the width of a painted line, so a tyre may touch the line.
+ * 2. It doesn't spin.
+ * 3. It ends well: the car stops, or it gets past the end of the curve in control (see `isClear`), or the
+ *    recording ends with the car in control and slow enough for every bend still ahead (see `isSteady`).
+ * "Left the lane" uses the same body and the same line, so a drive is never both.
+ */
+export const LINE = 0.15;
+
+/** Past the lane edge there's packed shoulder this wide, then snow that gets deeper over `ramp` metres. */
+export const VERGE = { shoulder: 0.8, ramp: 2.2 } as const;
+
+/** Pointing this far away from where the car is going counts as a spin, radians. */
+const SPIN = 0.6;
+
+/** A road with its directions worked out in advance, so the inner loop needs no trigonometry for it. */
+export interface Track {
+  road: Road;
+  cos: Float64Array;
+  sin: Float64Array;
+  length: number;
+  /** Past here the curve counts as behind you. */
+  clearAt: number;
+  /** Highest speed squared that still leaves room to slow for everything ahead, for `paceGrip`. */
+  pace: Float64Array;
+  paceGrip: number;
+}
+
+const tracks = new WeakMap<Road, Track>();
+
+export function trackOf(road: Road): Track {
+  let track = tracks.get(road);
+  if (!track) {
+    const length = (road.n - 1) * road.ds;
+    track = {
+      road,
+      cos: road.psi.map(Math.cos),
+      sin: road.psi.map(Math.sin),
+      length,
+      clearAt: Math.min(road.curve.end + 10, length - 5),
+      pace: new Float64Array(road.n),
+      paceGrip: Number.NaN,
+    };
+    tracks.set(road, track);
+  }
+  return track;
+}
+
+/**
+ * Update where the car is along the road (c[9]) and across it (c[10], left is positive), starting from
+ * where it was. Returns the angle between the car and the road. Near a point the road is treated as a
+ * small arc with that point's bend.
+ */
+export function locate(track: Track, c: Float64Array): number {
+  const { road, cos, sin } = track;
+  let i = nearestIndex(road, c[9]);
+  for (let tries = 0; ; tries++) {
+    const dx = c[0] - road.x[i];
+    const dy = c[1] - road.y[i];
+    const along = dx * cos[i] + dy * sin[i];
+    const across = dy * cos[i] - dx * sin[i];
+    const kappa = road.kappa[i];
+    // On the inside of a bend the road is shorter than its middle line. Far off the road this stops making
+    // sense, so it's capped.
+    const shrink = kappa * across < 0.8 ? 1 - kappa * across : 0.2;
+    const ds = along / shrink;
+    const next = nearestIndex(road, i * road.ds + ds);
+    if (next === i || tries === 4) {
+      c[9] = i * road.ds + ds;
+      c[10] = across - (kappa * along * along) / (2 * shrink);
+      return c[2] - road.psi[i] - kappa * ds;
+    }
+    i = next;
+  }
+}
+
+export function nearestIndex(road: Road, s: number): number {
+  const i = Math.floor(s / road.ds + 0.5);
+  return i < 0 ? 0 : i >= road.n ? road.n - 1 : i;
+}
+
+const spot = new Float64Array(STRIDE);
+
+/** Distance along the road and sideways offset of a point. `nearS` is a guess to start from. */
+export function project(road: Road, x: number, y: number, nearS: number): { s: number; n: number } {
+  spot[0] = x;
+  spot[1] = y;
+  spot[2] = 0;
+  spot[9] = nearS;
+  locate(trackOf(road), spot);
+  return { s: spot[9], n: spot[10] };
+}
+
+/**
+ * How far the body sticks out past the line, metres. Negative means it's inside with that much to spare.
+ * `n` is the offset of the centre of mass and `chi` is the angle between the car and the road.
+ */
+export function overLine(n: number, chi: number, kappa: number, lane: number): number {
+  const small = chi < 0.3 && chi > -0.3;
+  const sin = small ? chi * (1 - (chi * chi) / 6) : Math.sin(chi);
+  const cos = small ? 1 - (chi * chi) / 2 : Math.abs(Math.cos(chi));
+  // Sideways position of the middle of the nose and of the tail. The road bends away by kappa d²/2.
+  const nose = n + CAR.nose * sin - 0.5 * kappa * CAR.nose * CAR.nose;
+  const tail = n - CAR.tail * sin - 0.5 * kappa * CAR.tail * CAR.tail;
+  // The middle counts too: on the inside of a curve the doors are closest to the edge, not the bumpers.
+  let left = nose > tail ? nose : tail;
+  let right = nose > tail ? tail : nose;
+  if (n > left) left = n;
+  if (n < right) right = n;
+  return (left > -right ? left : -right) + (CAR.width / 2) * cos - lane / 2 - LINE;
+}
+
+/** The most the centre of mass can be off the lane centre while the body still fits. Used by the proof. */
+export const centreRoom = (lane: number): number => lane / 2 + LINE - CAR.width / 2;
+
+/** How deep one axle sits in the snow bank, 0 to 1, from its sideways offset. */
+export function snowDepth(offset: number, lane: number): number {
+  const past = Math.abs(offset) + CAR.width / 2 - lane / 2 - VERGE.shoulder;
+  return past <= 0 ? 0 : Math.min(1, past / VERGE.ramp);
+}
+
+/** True when the car points well away from where it's going, or has turned around. */
+export const isSpinning = (c: Float64Array): boolean =>
+  c[3] < 1 ? c[3] < -0.3 || Math.abs(c[4]) > 1 : Math.abs(c[4]) > SPIN * c[3];
+
+/** Fill in the fastest speed squared at each point that leaves room to slow for every bend ahead. */
+export function usePace(track: Track, grip: number): Float64Array {
+  const { pace, road } = track;
+  if (track.paceGrip !== grip) {
+    // 85% of the grip for turning and 75% for slowing: a limit the car can keep to without drama.
+    let ahead = Infinity;
+    for (let i = road.n - 1; i >= 0; i--) {
+      const bend = Math.abs(road.kappa[i]);
+      const hold = bend > 1e-6 ? (0.85 * grip * G) / bend : Infinity;
+      ahead = Math.min(hold, ahead + 1.5 * grip * G * road.ds);
+      pace[i] = ahead;
+    }
+    track.paceGrip = grip;
+  }
+  return pace;
+}
+
+/**
+ * In control: pointing down the road, not sliding, slow enough for whatever bends come next, and able to
+ * stop drifting sideways before the edge, allowing 0.6 s to react and a third of its grip to do it with.
+ */
+export function isSteady(track: Track, c: Float64Array, chi: number, grip: number): boolean {
+  const u = c[3];
+  if (u < 0.5) return false;
+  const slide = c[4] / u;
+  const i = nearestIndex(track.road, c[9]);
+  if (Math.abs(chi) > 0.12 || Math.abs(slide) > 0.06) return false;
+  if (Math.abs(c[5] - track.road.kappa[i] * u) > 0.12) return false;
+  if (u * u > usePace(track, grip)[i]) return false;
+  const drift = u * (chi + slide);
+  const away = Math.abs(drift);
+  const reach = c[10] * Math.sign(drift) + 0.6 * away + (drift * drift) / (0.7 * grip * G);
+  return reach < centreRoom(track.road.lane) - 0.15;
+}
+
+/** The curve is behind the car and it's still in control. */
+export const isClear = (track: Track, c: Float64Array, chi: number, grip: number): boolean =>
+  c[9] >= track.clearAt && isSteady(track, c, chi, grip);

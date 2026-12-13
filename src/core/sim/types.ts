@@ -1,0 +1,136 @@
+/**
+ * Shared shapes for the whole project.
+ *
+ * World axes: x points east and y points north, in metres. Angles are radians, counter-clockwise.
+ * On screen that becomes three.js (x, height, -y). The car model points along its own +x, and its
+ * origin sits on the ground under the centre of mass.
+ */
+
+/** A road as evenly spaced points along the middle of the lane you drive in. */
+export interface Road {
+  /** Metres between points. */
+  ds: number;
+  /** Number of points. */
+  n: number;
+  x: Float64Array;
+  y: Float64Array;
+  /** Direction of travel at each point. */
+  psi: Float64Array;
+  /** Curvature (1 / radius). Positive bends left. */
+  kappa: Float64Array;
+  /** Height above the start. All zero when unknown. */
+  z: Float64Array;
+  /** Width of the lane, in metres. */
+  lane: number;
+  /** Distance along the road where the curve we care about starts and ends. */
+  curve: { start: number; end: number; radius: number; left: boolean };
+  name?: string;
+}
+
+/** Everything about one car at one moment. */
+export interface CarState {
+  t: number;
+  x: number;
+  y: number;
+  psi: number;
+  /** Forward and sideways speed in the car's own frame, m/s. */
+  u: number;
+  v: number;
+  /** Yaw rate, rad/s. */
+  r: number;
+  /** Front wheel angle, radians. */
+  steer: number;
+  /** Pedals, 0 to 1. */
+  brake: number;
+  gas: number;
+  /** Distance along the road and sideways offset from the lane centre (left is positive). */
+  s: number;
+  n: number;
+}
+
+/** A recorded drive. Frames are packed one after another, STRIDE numbers each. */
+export interface Drive {
+  dt: number;
+  frames: number;
+  data: Float32Array;
+  /** When the car first left its lane, in seconds from this drive's own first frame, or null if it never did. */
+  leftLaneAt: number | null;
+  /** True when the car stayed in its lane to the end. */
+  saved: boolean;
+}
+
+/** Order of the numbers in one frame of Drive.data. */
+export const F = { x: 0, y: 1, psi: 2, u: 3, v: 4, r: 5, steer: 6, brake: 7, gas: 8, s: 9, n: 10, ax: 11, ay: 12 } as const;
+export const STRIDE = 13;
+
+/** The sliders. */
+export interface Setup {
+  /** Speed at the start, m/s. */
+  speed: number;
+  /** Tyre grip, about 0.08 (wet ice) to 0.9 (dry road). */
+  grip: number;
+}
+
+/**
+ * One way to handle the road ahead, as a short list of numbers. plan.ts says what they mean. Everything
+ * in here is plain data, so it can be sent to a worker or kept for later.
+ */
+export interface Plan {
+  kind: 'line' | 'free';
+  numbers: Float64Array;
+  stretch: Stretch;
+}
+
+/** The piece of road a plan is spread over, fixed at the moment it starts. */
+export interface Stretch {
+  /** Distance along the road where it starts, and how long it is, in metres. */
+  from: number;
+  length: number;
+  /** Time it covers, for plans that go by the clock. */
+  seconds: number;
+  /** Sideways offset at the start. */
+  n: number;
+  /** The hardest this driver will brake, as a share of the grip. */
+  firmest: number;
+}
+
+/** Do nothing special until `t`, then follow this plan, and the car stays in its lane. */
+export interface KnownWay {
+  t: number;
+  plan: Plan;
+}
+
+/** What the search found about one moment. */
+export interface Chance {
+  t: number;
+  /** A way out was found. `way` is that drive. */
+  savable: boolean;
+  way: Drive | null;
+  /** The plan behind `way`. */
+  plan?: Plan;
+  /** How many different ways were tried. */
+  tried: number;
+}
+
+/** The answer for a whole drive. */
+export interface LastChance {
+  /**
+   * Last moment a way out was found, in seconds. Null when there never was one. For a drive that never
+   * leaves the lane, this is the end of the drive and `leavesAt` is null.
+   */
+  t: number | null;
+  /** The way out found at that moment. */
+  way: Drive | null;
+  /** Every way out found while looking, from early to late. Hand these to `futures`. */
+  ways: KnownWay[];
+  /**
+   * From this moment on, even an ideal car with the same grip could not stay in the lane.
+   * The true last chance is somewhere between `t` and here. Null when not worked out.
+   */
+  hopelessFrom: number | null;
+  /** When the curve begins, and when the car leaves the lane. */
+  curveAt: number;
+  leavesAt: number | null;
+  /** Total number of drives simulated to get this. */
+  tried: number;
+}

@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from 'vitest';
+import { isHopeless } from '../src/core/sim/bound';
+import { startState } from '../src/core/sim/drive';
+import { improve } from '../src/core/sim/improve';
+import { Random } from '../src/core/sim/random';
+import { makeCurve, roadLength } from '../src/core/sim/road';
+import { findWayOut } from '../src/core/sim/search';
+import { centreRoom, project } from '../src/core/sim/track';
+import type { CarState, Road } from '../src/core/sim/types';
+
+// Slow is fine when the machine is busy. Wrong is not.
+vi.setConfig({ testTimeout: 60_000 });
+
+/**
+ * The proof is about an ideal car: a point that can push with full grip in any direction at once. Our own
+ * car never gets close to what that one can do, so it makes a weak opponent. Here the ideal car itself
+ * tries to beat the proof.
+ */
+const DT = 0.01;
+const PIECES = 12;
+
+/** One ideal drive. The numbers say where to be across the lane, piece by piece, and all spare grip brakes. */
+function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array): { worst: number; path: CarState[] } {
+  const full = grip * 9.81;
+  const room = centreRoom(road.lane);
+  const end = Math.min(road.curve.end + 10, roadLength(road) - 5);
+  const path: CarState[] = [];
+  const car = { ...start };
+  let worst = -Infinity;
+  for (let k = 0; k < 3000; k++) {
+    if (k % 10 === 0) path.push({ ...car });
+    worst = Math.max(worst, Math.abs(car.n) - room);
+    const done = (car.s - start.s) / (end - start.s);
+    if (worst > 2) return { worst: worst + 2 - done, path };
+    if (done >= 1 || car.u < 0.3) return { worst, path };
+
+    const piece = Math.min(PIECES - 1, Math.floor(done * PIECES));
+    const f = done * PIECES - piece;
+    const line = p[piece] + (p[piece + 1] - p[piece]) * f;
+    const ahead = Math.round(car.s + p[PIECES + 1] * car.u);
+    const i = Math.max(0, Math.min(road.n - 1, ahead));
+    const here = Math.max(0, Math.min(road.n - 1, Math.round(car.s)));
+    const along = road.psi[here] + road.kappa[here] * (car.s - here);
+    const soon = 0.2 + Math.abs(p[PIECES + 2]);
+    const wish = road.kappa[i] * car.u ** 2 + (line - car.n) / soon ** 2 - (2 * car.u * Math.sin(car.psi - along)) / soon;
+    const turn = Math.max(-full, Math.min(full, wish));
+    const slow = Math.sqrt(full * full - turn * turn);
+
+    const cos = Math.cos(car.psi);
+    const sin = Math.sin(car.psi);
+    const ax = -slow * cos - turn * sin;
+    const ay = -slow * sin + turn * cos;
+    const vx = car.u * cos + DT * ax;
+    const vy = car.u * sin + DT * ay;
+    car.x += DT * (car.u * cos + 0.5 * DT * ax);
+    car.y += DT * (car.u * sin + 0.5 * DT * ay);
+    car.u = Math.hypot(vx, vy);
+    car.psi = Math.atan2(vy, vx);
+    Object.assign(car, project(road, car.x, car.y, car.s));
+  }
+  return { worst: Math.max(worst, 0.01), path };
+}
+
+/** The best ideal drive found from here, or null when none stays in the lane. */
+function idealWayOut(road: Road, start: CarState, grip: number): CarState[] | null {
+  let found: CarState[] | null = null;
+  const spread = new Float64Array(PIECES + 3).fill(0.35);
+  for (let seed = 1; seed <= 2 && !found; seed++) {
+    const guess = new Float64Array(PIECES + 3);
+    guess[PIECES + 2] = 0.3 * seed;
+    improve((p) => {
+      const { worst, path } = idealDrive(road, start, grip, p);
+      if (worst <= 0) found = path;
+      return worst;
+    }, guess, spread, 2000, new Random(seed));
+  }
+  return found;
+}
+
+describe('the proof against an ideal car', () => {
+  for (const [mph, grip, radius, angleDeg] of [
+    [25, 0.12, 80, 90], [29, 0.12, 80, 90], [60, 0.8, 80, 90], [26, 0.43, 22, 86], [24, 0.14, 38, 86], [53, 0.21, 168, 63],
+  ]) {
+    it(`is never beaten, and is close: ${mph} mph, grip ${grip}, radius ${radius} m`, () => {
+      const lead = 120;
+      const road = makeCurve({ radius, angleDeg, lead, left: radius !== 38 });
+      const speed = mph * 0.44704;
+      const at = (before: number): CarState => {
+        const start = startState(road, { speed, grip });
+        return { ...start, x: lead - before, s: lead - before };
+      };
+      /** Closest to the curve, in metres, that something still works. */
+      const latest = (works: (before: number) => boolean): number => {
+        let no = 0;
+        let yes = lead - 1;
+        while (yes - no > 0.25) {
+          const middle = (no + yes) / 2;
+          if (works(middle)) yes = middle;
+          else no = middle;
+        }
+        return yes;
+      };
+
+      let path: CarState[] = [];
+      const ideal = latest((before) => {
+        const found = idealWayOut(road, at(before), grip);
+        if (found) path = found;
+        return found !== null;
+      });
+      const proof = latest((before) => !isHopeless(road, at(before), grip));
+      const car = latest((before) => findWayOut(road, at(before), { speed, grip }).savable);
+
+      // The order has to be: our car gives up first, then the ideal car, and only then does the proof speak.
+      expect(car).toBeGreaterThan(ideal);
+      expect(ideal).toBeGreaterThanOrEqual(proof - 0.25);
+      expect((ideal - proof) / speed).toBeLessThan(0.5);
+      // This drive only just worked, so every moment along it is a hard one for the proof.
+      expect(path.length).toBeGreaterThan(5);
+      for (const moment of path) expect(isHopeless(road, moment, grip)).toBe(false);
+    });
+  }
+});
