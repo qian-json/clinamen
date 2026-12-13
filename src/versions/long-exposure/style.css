@@ -1,0 +1,141 @@
+:root {
+  --unlit: #05070b;
+  --moon: #9fb0c6;
+  --headlamp: #ffe3bd;
+  --tail: #ff6a52;
+  --blinker: #ffb44a;
+  --cold: #a9d8ff;
+  --print: #f2f4f6;
+  --edge: clamp(20px, 2.8vw, 44px);
+  --out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--unlit); color: var(--print); }
+body { font: 400 17px/1.45 'Overpass Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-underline-offset: 0.2em; }
+:focus-visible { outline: 2px solid var(--cold); outline-offset: 4px; }
+
+#picture { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; user-select: none; }
+#picture:active { cursor: grabbing; }
+html:not([data-mode='wheel']) #picture:focus-visible { box-shadow: inset 0 0 0 2px var(--cold); }
+
+.still { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 58% 50%; }
+[data-mode='still'] nav { display: none; }
+/* Nothing to say until the page knows how many lines it draws. */
+html:not([data-mode]) #words { visibility: hidden; }
+
+header { position: fixed; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: baseline; padding: calc(var(--edge) * 0.8) var(--edge); pointer-events: none; }
+#name { white-space: nowrap; margin: 0; font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+nav { display: flex; gap: 30px; pointer-events: auto; }
+nav button { position: relative; padding: 8px 0; opacity: 0.86; transition: opacity 0.2s; }
+nav button::after, .plain::after { content: ''; position: absolute; left: 0; right: 0; bottom: 5px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 0.35s var(--out); }
+nav .short { display: none; }
+nav button:hover, nav button:focus-visible { opacity: 1; }
+nav button:hover::after, .plain:hover::after { transform: scaleX(1); }
+
+#words { z-index: 1; position: fixed; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); width: min(31rem, 44vw); pointer-events: none; transition: opacity 0.5s; }
+#words.quiet { opacity: 0; }
+#words.moving { opacity: 0; transition: none; }
+#big { margin: 0; font-size: clamp(38px, 4.5vw, 70px); font-weight: 200; line-height: 1.02; letter-spacing: -0.025em; text-wrap: balance; }
+#small { margin: 18px 0 0; min-height: 2.9em; max-width: 27rem; color: #d5dce5; text-wrap: pretty; text-shadow: 0 0 14px #05070b, 0 0 4px #05070b; }
+#acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; min-height: 52px; margin-top: 22px; }
+#words.quiet #acts { visibility: hidden; }
+#acts button { pointer-events: auto; }
+.main { white-space: nowrap; min-height: 52px; padding: 2px 26px 0; background: var(--print); color: #0b0f15; font-weight: 500; transition: background 0.2s; }
+@media (hover: hover) { .main:hover { background: var(--headlamp); } }
+.plain { position: relative; min-height: 44px; padding: 4px 0 2px; text-shadow: 0 0 9px #05070b, 0 0 4px #05070b, 0 0 2px #05070b; }
+.plain::after { bottom: 9px; transform: none; opacity: 0.45; }
+.plain:hover::after { opacity: 1; }
+
+#tags { z-index: 1; position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+/* Each label brings a bit of night with it, so light that passes under it doesn't strike it out. */
+.tag { position: absolute; left: 0; top: 0; height: 20px; white-space: nowrap; font-size: 16px; line-height: 21px; background: #05070b6b; box-shadow: 0 0 14px 9px #05070b6b; border-radius: 8px; text-shadow: 0 0 4px #05070b; will-change: transform; }
+.tag i { position: absolute; left: 0; top: 10px; width: 1px; height: 1px; transform-origin: 0 50%; background: currentColor; opacity: 0.75; }
+.ruler { visibility: hidden; }
+.tag-person { color: var(--headlamp); }
+.tag-last { color: var(--blinker); }
+.tag-late { color: var(--tail); }
+.tag-cold { color: var(--cold); }
+.tag-ask { width: 17.5rem; height: auto; white-space: normal; text-wrap: balance; text-align: center; font-size: 21px; font-weight: 350; line-height: 1.22; color: var(--cold); background: #05070b94; box-shadow: 0 0 22px 20px #05070b94; }
+
+#hint { position: fixed; right: var(--edge); bottom: calc(var(--edge) + 96px + env(safe-area-inset-bottom)); margin: 0; color: #d5dce5; text-shadow: 0 0 10px #05070b, 0 0 4px #05070b; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.5s, visibility 0s 0.5s; }
+#hint.on { opacity: 1; visibility: visible; transition: opacity 0.9s 1s; }
+
+/* From the answer on, the words are in the sky. The sculpture climbs away from one corner, so they take the empty one, whichever way it's turned. */
+:is([data-mode='look'], [data-mode='reveal']) #words { top: calc(var(--edge) * 2.6); bottom: auto; }
+[data-side='right']:is([data-mode='look'], [data-mode='reveal']) #words { left: auto; right: var(--edge); }
+
+#strips { position: fixed; right: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: flex; gap: 34px; opacity: 0; translate: 0 24px; pointer-events: none; transition: opacity 0.6s, translate 0.7s var(--out); }
+[data-mode='look'] #strips { opacity: 1; translate: none; pointer-events: auto; }
+html:not([data-mode='look']) .strip { visibility: hidden; transition: visibility 0s 0.6s; }
+/* The strips need some night behind them. */
+#strips::before { content: ''; position: fixed; inset: auto -100vw calc(-1 * var(--edge)); height: 210px; background: linear-gradient(transparent, #05070bd9 60%); pointer-events: none; }
+.strip { position: relative; width: 200px; padding: 8px 0 0; cursor: ew-resize; touch-action: none; user-select: none; display: grid; grid-template-columns: auto 1fr; gap: 0 8px; }
+.strip-name { color: #a9b6c6; }
+.strip-reading { text-align: right; white-space: nowrap; }
+.strip-scale { grid-column: 1 / -1; position: relative; height: 34px; margin-top: 6px; overflow: hidden; mask: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent); }
+.strip-scale::after { content: ''; position: absolute; left: 50%; top: 0; width: 2px; height: 34px; margin-left: -1px; background: var(--cold); }
+.strip-tape { position: absolute; left: 50%; top: 0; height: 100%; will-change: transform; }
+.strip-tape i { position: absolute; top: 0; width: 1px; height: 12px; background: #c9d3de; opacity: 0.6; }
+.strip-tape i.long { height: 21px; opacity: 1; }
+.strip.held .strip-scale::after { width: 3px; }
+
+/* Shown whenever the road is a real one. */
+#credit { position: fixed; z-index: 1; right: var(--edge); bottom: calc(10px + env(safe-area-inset-bottom)); font-size: 12px; color: #d5dce5; text-decoration-color: #d5dce566; background: #05070b80; box-shadow: 0 0 6px 5px #05070b80; }
+
+#pad { position: fixed; inset: 0; touch-action: none; cursor: crosshair; }
+#ring { position: fixed; left: calc(100% - var(--edge) - 64px); top: calc(100% - var(--edge) - 108px); width: 128px; height: 128px; margin: -64px 0 0 -64px; border: 1px solid #f2f4f666; border-radius: 50%; pointer-events: none; transition: border-color 0.2s; }
+#ring i { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px; border-radius: 50%; background: var(--cold); }
+#ring.over { border-color: var(--tail); }
+#ring.over i { background: var(--tail); }
+#gauge { position: fixed; right: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); margin: 0; pointer-events: none; text-align: right; text-shadow: 0 0 10px #05070b, 0 0 4px #05070b; }
+[data-mode='wheel'] #words { z-index: 2; }
+/* While someone drives, the words go but the way back stays. */
+[data-mode='wheel'] #words.quiet { opacity: 1; }
+[data-mode='wheel'] #words.quiet #acts { visibility: visible; }
+:is(#big, #small) { transition: opacity 0.5s; }
+[data-mode='wheel'] #words.quiet :is(#big, #small) { opacity: 0; }
+[data-mode='wheel'] header { z-index: 2; }
+.trouble { position: fixed; inset: auto var(--edge) 40%; text-align: center; }
+
+@media (max-width: 760px), (orientation: portrait) {
+  nav { gap: 20px; }
+  nav span:not(.short) { display: none; }
+  nav .short { display: inline; }
+  nav button { min-width: 44px; min-height: 44px; }
+  header { align-items: center; padding: calc(8px + env(safe-area-inset-top)) var(--edge) 0; }
+  .tag { font-size: 15px; }
+  .tag-ask { width: 11.5rem; font-size: 19px; text-align: left; }
+  #hint { left: var(--edge); bottom: calc(184px + env(safe-area-inset-bottom)); font-size: 15px; }
+  #words, :is([data-mode='look'], [data-mode='reveal']) #words { top: calc(64px + env(safe-area-inset-top)); bottom: auto; width: auto; left: var(--edge); right: var(--edge); }
+  [data-side='right']:is([data-mode='look'], [data-mode='reveal']) #words { left: var(--edge); right: var(--edge); }
+  #big { font-size: clamp(33px, 10vw, 56px); }
+  #small { margin-top: 12px; font-size: 16px; }
+  #acts { position: fixed; left: var(--edge); right: var(--edge); bottom: calc(24px + env(safe-area-inset-bottom)); justify-content: space-between; }
+  #acts .main { flex: 1; }
+  #strips { left: var(--edge); right: var(--edge); bottom: calc(92px + env(safe-area-inset-bottom)); gap: 18px; }
+  .strip { flex: 1; width: auto; min-width: 0; font-size: 15px; }
+  #credit { bottom: calc(2px + env(safe-area-inset-bottom)); font-size: 11px; }
+  #gauge { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  #ring { top: calc(100% - 210px); }
+  .strip-reading { grid-column: 1 / -1; text-align: left; }
+}
+@media (max-height: 460px) and (orientation: landscape) {
+  /* The answer needs the corner more than the name does. */
+  html:is([data-mode='look'], [data-mode='reveal']) #name { visibility: hidden; }
+  #big { font-size: 28px; }
+  #small { margin-top: 8px; font-size: 15px; max-width: 21rem; }
+  #acts { margin-top: 10px; }
+  :is([data-mode='look'], [data-mode='reveal']) #words { top: 22px; }
+  /* There's only room for the essentials. */
+  #hint { display: none; }
+  #strips { gap: 22px; }
+  #strips::before { height: 120px; }
+  .tag-ask { width: 15rem; font-size: 18px; }
+  .strip { width: 150px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01s !important; }
+}
