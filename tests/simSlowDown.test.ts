@@ -277,6 +277,41 @@ describe('where to start slowing down', () => {
     expect(slow(slowDown(road, setupFor())).bend).toBeUndefined();
   });
 
+  it('says what the distance is for, in parts that add up to it', () => {
+    const winding = joined(makeCurve({ radius: 25, angleDeg: 60, lead: 500, left: true }), makeCurve({ radius: 90, angleDeg: 70, lead: 90, left: false }));
+    for (const on of [road, winding, tilted(curveOf(120, 60), -0.05)]) {
+      for (const { id } of SURFACES) {
+        const setup = { ...setupFor({ surface: id }), step: mphToMps(5) };
+        for (const answer of [roughSlowDown(on, setup), slowDown(on, setup)]) {
+          if (answer.kind !== 'slow') continue;
+          const { notice, slowing, spare, after } = answer.parts;
+          expect(notice + slowing + spare + after).toBeCloseTo(on.curve.start - answer.start, 6);
+          for (const part of [notice, slowing, spare, after]) expect(part).toBeGreaterThanOrEqual(0);
+          expect(notice).toBeLessThanOrEqual(2.5 * setup.speed + 1e-9);
+          expect(after).toBeCloseTo(answer.bend ? on.curve.start - answer.bend.start : 0, 6);
+        }
+      }
+    }
+    // On dry road comfort asks for more than the worst day does. On ice it's the other way round.
+    expect(slow(slowDown(road, setupFor())).parts.spare).toBeLessThan(1);
+    expect(slow(slowDown(road, setupFor({ surface: 'ice' }))).parts.spare).toBeGreaterThan(20);
+  });
+
+  it('when the worst day leaves no answer, says what a usual day and a lower speed would give', () => {
+    const ice = { ...setupFor({ surface: 'ice' }), step: mphToMps(5) };
+    // Steeper than the worst ice can hold a car, but not than usual ice.
+    const hill = tilted(curveOf(80), -0.07);
+    for (const answer of [roughSlowDown(hill, ice), slowDown(hill, ice)]) {
+      if (answer.kind !== 'unsure') throw new Error(answer.kind);
+      expect(answer).toMatchObject({ why: 'tooSlippery', nobody: true, worksAt: null });
+      expect(answer.usual!.speed).toBeGreaterThan(0);
+      expect(answer.usual!.start).toBeLessThan(hill.curve.start);
+    }
+    // Steep enough to use up the room to spare, but someone with a perfect foot could still do it.
+    const close = slowDown(tilted(curveOf(80), -0.05), ice);
+    expect(close).toMatchObject({ kind: 'unsure', nobody: false });
+  });
+
   it('on every built-in road the driver who obeys makes it all the way round, on a usual day and on the worst', () => {
     for (const curve of builtInCurves) {
       const real = extendBack(toRoad(curve), 1500);

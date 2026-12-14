@@ -1,7 +1,7 @@
 import { carefulDriver, ordinaryDriver, type Driver } from './driver';
 import { machineFor, type Machine } from './machine';
 import { bendAhead, gentleGas, hard, limitsBefore, pedalsFor, spare, type Slowing } from './sensible';
-import { worstGrip } from './surfaces';
+import { leastGrip } from './surfaces';
 import { gradeAt, nearestIndex, trackOf, type Track } from './track';
 import { F, type Road, type Setup, type SlowDown } from './types';
 
@@ -26,7 +26,7 @@ function paceOf(track: Track, setup: Setup, answer: SlowDown, speed: number, mac
 
   // The gentlest braking that still begins at the sign. It's never more than a bend or a way down leaves room for on a
   // bad day. Where a hill leaves none, the slowing has to be done before it.
-  const worst = worstGrip(setup.grip, setup.surface);
+  const worst = leastGrip(setup);
   const room = hard(worst, machine);
   const firmly = (firm: number): Slowing => (grade, speed2, bend) =>
     Math.min(firm * spare(worst, speed2, bend), 0.95 * room(grade, speed2, bend));
@@ -63,7 +63,7 @@ export const sensibleDriver = (setup: Setup, answer: SlowDown): Driver => (road,
   const track = trackOf(road);
   const machine = machineFor(car, setup.surface);
   const steady = (answer.kind === 'unsure' ? ordinaryDriver : carefulDriver(setup.grip))(road, speed, car);
-  const worst = worstGrip(setup.grip, setup.surface);
+  const worst = leastGrip(setup);
   const room = hard(worst, machine);
   let pace: Float64Array | null = null;
   return (c, chi, time, dt, ask) => {

@@ -1,0 +1,2818 @@
+{
+ "source": "Road shapes, and the signs in Vermont and Pennsylvania: © OpenStreetMap contributors, openstreetmap.org/copyright. Signs in Utah: Sign Faces, Utah Department of Transportation, surveyed in 2023, for information only and without warranty. Read on 14 December 2026. This file is derived from OpenStreetMap data and shared under the Open Database License 1.0.",
+ "utah": {
+  "found": 1954,
+  "drawn": 200,
+  "dropped": {
+   "2 no normal two-way road there": 19,
+   "1 not a whole 5 mph from 10 to 60": 11,
+   "4 the site finds no such curve": 15,
+   "3 too close to the line to tell the side": 1
+  },
+  "compared": [
+   {
+    "place": "UT 101",
+    "id": "sign 6026",
+    "at": [
+     41.64498,
+     -111.91487
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 59,
+    "angle": 48,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26
+   },
+   {
+    "place": "UT 102",
+    "id": "sign 11961",
+    "at": [
+     41.69491,
+     -112.27811
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 70,
+    "angle": 82,
+    "dry": 30,
+    "rain": 25,
+    "exact": 28
+   },
+   {
+    "place": "UT 102",
+    "id": "sign 125527",
+    "at": [
+     41.63722,
+     -112.3143
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 94,
+    "angle": 85,
+    "dry": 30,
+    "rain": 30,
+    "exact": 31.2
+   },
+   {
+    "place": "UT 102",
+    "id": "sign 72645",
+    "at": [
+     41.63721,
+     -112.3143
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 94,
+    "angle": 85,
+    "dry": 30,
+    "rain": 30,
+    "exact": 31.2
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 142124",
+    "at": [
+     37.6163,
+     -111.89398
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 211,
+    "angle": 75,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.3
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 17921",
+    "at": [
+     37.84552,
+     -111.42708
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 149,
+    "angle": 34,
+    "dry": 35,
+    "rain": 35,
+    "exact": 37.2
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 6797",
+    "at": [
+     37.61631,
+     -111.89398
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 211,
+    "angle": 76,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.3
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 74333",
+    "at": [
+     38.14689,
+     -111.3268
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 88,
+    "angle": 100,
+    "dry": 30,
+    "rain": 30,
+    "exact": 30.3
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 94418",
+    "at": [
+     37.79651,
+     -111.41172
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 60,
+    "angle": 91,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.3
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 94439",
+    "at": [
+     37.77632,
+     -111.41949
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 62,
+    "angle": 76,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.5
+   },
+   {
+    "place": "UT 12",
+    "id": "sign 96610",
+    "at": [
+     38.15169,
+     -111.33203
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 100,
+    "angle": 70,
+    "dry": 30,
+    "rain": 30,
+    "exact": 31.9
+   },
+   {
+    "place": "UT 122",
+    "id": "sign 49917",
+    "at": [
+     39.48308,
+     -111.00392
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 112,
+    "angle": 59,
+    "dry": 35,
+    "rain": 35,
+    "exact": 33.1
+   },
+   {
+    "place": "UT 122",
+    "id": "sign 85900",
+    "at": [
+     39.48417,
+     -110.88879
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 274,
+    "angle": 15,
+    "dry": 50,
+    "rain": 50,
+    "exact": 50.4
+   },
+   {
+    "place": "UT 128",
+    "id": "sign 127482",
+    "at": [
+     38.91309,
+     -109.3257
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 281,
+    "angle": 35,
+    "dry": 50,
+    "rain": 50,
+    "exact": 51.2
+   },
+   {
+    "place": "UT 128",
+    "id": "sign 26802",
+    "at": [
+     38.90132,
+     -109.31462
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 220,
+    "angle": 21,
+    "dry": 45,
+    "rain": 45,
+    "exact": 45.2
+   },
+   {
+    "place": "UT 128",
+    "id": "sign 39548",
+    "at": [
+     38.84532,
+     -109.28207
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 160,
+    "angle": 32,
+    "dry": 40,
+    "rain": 40,
+    "exact": 38.5
+   },
+   {
+    "place": "UT 132",
+    "id": "sign 126544",
+    "at": [
+     39.71844,
+     -111.73116
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 278,
+    "angle": 22,
+    "dry": 50,
+    "rain": 50,
+    "exact": 50.9
+   },
+   {
+    "place": "UT 132",
+    "id": "sign 57078",
+    "at": [
+     39.71938,
+     -111.7594
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 175,
+    "angle": 67,
+    "dry": 40,
+    "rain": 40,
+    "exact": 40.3
+   },
+   {
+    "place": "UT 137",
+    "id": "sign 7090",
+    "at": [
+     39.14667,
+     -111.73805
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 392,
+    "angle": 67,
+    "dry": 60,
+    "rain": 60,
+    "exact": 60.3
+   },
+   {
+    "place": "UT 137",
+    "id": "sign 7139",
+    "at": [
+     39.13545,
+     -111.77697
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 168,
+    "angle": 72,
+    "dry": 40,
+    "rain": 40,
+    "exact": 39.5
+   },
+   {
+    "place": "UT 141",
+    "id": "sign 47579",
+    "at": [
+     40.01549,
+     -111.79501
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 50,
+    "angle": 54,
+    "dry": 25,
+    "rain": 25,
+    "exact": 24.4
+   },
+   {
+    "place": "UT 143",
+    "id": "sign 111949",
+    "at": [
+     37.71108,
+     -112.85185
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 36,
+    "angle": 59,
+    "dry": 20,
+    "rain": 20,
+    "exact": 21
+   },
+   {
+    "place": "UT 143",
+    "id": "sign 839",
+    "at": [
+     37.75632,
+     -112.84163
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 106,
+    "angle": 35,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32.4
+   },
+   {
+    "place": "UT 148",
+    "id": "sign 21241",
+    "at": [
+     37.60577,
+     -112.85059
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 69,
+    "angle": 88,
+    "dry": 30,
+    "rain": 25,
+    "exact": 27.8
+   },
+   {
+    "place": "UT 150",
+    "id": "sign 103116",
+    "at": [
+     40.71916,
+     -110.87384
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 143,
+    "angle": 36,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.5
+   },
+   {
+    "place": "UT 150",
+    "id": "sign 126119",
+    "at": [
+     40.68613,
+     -110.90205
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 103,
+    "angle": 85,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32.1
+   },
+   {
+    "place": "UT 150",
+    "id": "sign 24176",
+    "at": [
+     40.68471,
+     -110.93029
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 119,
+    "angle": 109,
+    "dry": 35,
+    "rain": 35,
+    "exact": 33.8
+   },
+   {
+    "place": "UT 153",
+    "id": "sign 113984",
+    "at": [
+     38.23691,
+     -112.22577
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 65,
+    "angle": 52,
+    "dry": 25,
+    "rain": 25,
+    "exact": 27.1
+   },
+   {
+    "place": "UT 153",
+    "id": "sign 16894",
+    "at": [
+     38.25429,
+     -112.52917
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 42,
+    "angle": 56,
+    "dry": 25,
+    "rain": 20,
+    "exact": 22.7
+   },
+   {
+    "place": "UT 153",
+    "id": "sign 16922",
+    "at": [
+     38.26474,
+     -112.49145
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 83,
+    "angle": 56,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.7
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 123497",
+    "at": [
+     41.37708,
+     -111.78339
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 52,
+    "angle": 93,
+    "dry": 25,
+    "rain": 25,
+    "exact": 24.7
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 30171",
+    "at": [
+     41.36125,
+     -111.7851
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 64,
+    "angle": 87,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.9
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 30196",
+    "at": [
+     41.36367,
+     -111.78418
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 82,
+    "angle": 38,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.5
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 30230",
+    "at": [
+     41.37709,
+     -111.78341
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 52,
+    "angle": 95,
+    "dry": 25,
+    "rain": 25,
+    "exact": 24.7
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 30253",
+    "at": [
+     41.34923,
+     -111.81293
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 228,
+    "angle": 32,
+    "dry": 45,
+    "rain": 45,
+    "exact": 46.1
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 30260",
+    "at": [
+     41.34903,
+     -111.81939
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 156,
+    "angle": 70,
+    "dry": 40,
+    "rain": 40,
+    "exact": 38.1
+   },
+   {
+    "place": "UT 158",
+    "id": "sign 79439",
+    "at": [
+     41.25503,
+     -111.84277
+    ],
+    "posted": 15,
+    "limit": null,
+    "radius": 25,
+    "angle": 88,
+    "dry": 20,
+    "rain": 15,
+    "exact": 17.6
+   },
+   {
+    "place": "UT 16",
+    "id": "sign 135938",
+    "at": [
+     41.70539,
+     -111.15937
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 369,
+    "angle": 21,
+    "dry": 60,
+    "rain": 60,
+    "exact": 58.6
+   },
+   {
+    "place": "UT 162",
+    "id": "sign 104255",
+    "at": [
+     37.17851,
+     -109.12311
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 299,
+    "angle": 72,
+    "dry": 55,
+    "rain": 50,
+    "exact": 52.7
+   },
+   {
+    "place": "UT 163",
+    "id": "sign 143321",
+    "at": [
+     37.26008,
+     -109.67347
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 133,
+    "angle": 98,
+    "dry": 35,
+    "rain": 35,
+    "exact": 35.2
+   },
+   {
+    "place": "UT 163",
+    "id": "sign 17107",
+    "at": [
+     37.18124,
+     -109.85961
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 466,
+    "angle": 33,
+    "dry": 65,
+    "rain": 65,
+    "exact": 65.8
+   },
+   {
+    "place": "UT 163",
+    "id": "sign 5788",
+    "at": [
+     37.26008,
+     -109.67347
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 133,
+    "angle": 98,
+    "dry": 35,
+    "rain": 35,
+    "exact": 35.2
+   },
+   {
+    "place": "UT 167",
+    "id": "sign 17253",
+    "at": [
+     41.23516,
+     -111.78268
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 199,
+    "angle": 43,
+    "dry": 45,
+    "rain": 40,
+    "exact": 43
+   },
+   {
+    "place": "UT 167",
+    "id": "sign 64494",
+    "at": [
+     41.1481,
+     -111.79547
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 232,
+    "angle": 61,
+    "dry": 45,
+    "rain": 45,
+    "exact": 46.5
+   },
+   {
+    "place": "UT 17",
+    "id": "sign 121382",
+    "at": [
+     37.25918,
+     -113.29232
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 105,
+    "angle": 100,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32.3
+   },
+   {
+    "place": "UT 18",
+    "id": "sign 128572",
+    "at": [
+     37.15808,
+     -113.60298
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 210,
+    "angle": 103,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.1
+   },
+   {
+    "place": "UT 189",
+    "id": "sign 78108",
+    "at": [
+     40.41133,
+     -111.51059
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 286,
+    "angle": 41,
+    "dry": 50,
+    "rain": 50,
+    "exact": 51.6
+   },
+   {
+    "place": "UT 190",
+    "id": "sign 27485",
+    "at": [
+     40.62469,
+     -111.76648
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 64,
+    "angle": 87,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.9
+   },
+   {
+    "place": "UT 190",
+    "id": "sign 99877",
+    "at": [
+     40.62429,
+     -111.75093
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 55,
+    "angle": 123,
+    "dry": 25,
+    "rain": 25,
+    "exact": 25.3
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 124513",
+    "at": [
+     37.65282,
+     -109.4589
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 412,
+    "angle": 35,
+    "dry": 60,
+    "rain": 60,
+    "exact": 61.9
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 12694",
+    "at": [
+     37.29079,
+     -109.54029
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 339,
+    "angle": 23,
+    "dry": 55,
+    "rain": 55,
+    "exact": 56.2
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 32542",
+    "at": [
+     39.77709,
+     -110.79337
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 78,
+    "angle": 124,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.1
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 48540",
+    "at": [
+     38.42563,
+     -109.42788
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 481,
+    "angle": 44,
+    "dry": 65,
+    "rain": 65,
+    "exact": 66.9
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 78526",
+    "at": [
+     40.71606,
+     -109.48504
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 152,
+    "angle": 31,
+    "dry": 40,
+    "rain": 35,
+    "exact": 37.6
+   },
+   {
+    "place": "UT 191",
+    "id": "sign 86043",
+    "at": [
+     39.84339,
+     -110.77756
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 266,
+    "angle": 33,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49.7
+   },
+   {
+    "place": "UT 20",
+    "id": "sign 48158",
+    "at": [
+     37.99705,
+     -112.50824
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 222,
+    "angle": 22,
+    "dry": 45,
+    "rain": 45,
+    "exact": 45.4
+   },
+   {
+    "place": "UT 20",
+    "id": "sign 60125",
+    "at": [
+     37.96567,
+     -112.46155
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 417,
+    "angle": 21,
+    "dry": 60,
+    "rain": 60,
+    "exact": 62.2
+   },
+   {
+    "place": "UT 20",
+    "id": "sign 60126",
+    "at": [
+     37.971,
+     -112.48052
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 343,
+    "angle": 23,
+    "dry": 55,
+    "rain": 55,
+    "exact": 56.5
+   },
+   {
+    "place": "UT 21",
+    "id": "sign 40140",
+    "at": [
+     38.8694,
+     -113.99807
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 302,
+    "angle": 35,
+    "dry": 55,
+    "rain": 50,
+    "exact": 53
+   },
+   {
+    "place": "UT 21",
+    "id": "sign 51783",
+    "at": [
+     38.50545,
+     -113.59694
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 295,
+    "angle": 29,
+    "dry": 50,
+    "rain": 50,
+    "exact": 52.4
+   },
+   {
+    "place": "UT 210",
+    "id": "sign 104299",
+    "at": [
+     40.57898,
+     -111.6747
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 62,
+    "angle": 75,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.6
+   },
+   {
+    "place": "UT 222",
+    "id": "sign 81513",
+    "at": [
+     40.51547,
+     -111.48771
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 44,
+    "angle": 87,
+    "dry": 25,
+    "rain": 20,
+    "exact": 23.1
+   },
+   {
+    "place": "UT 226",
+    "id": "sign 142196",
+    "at": [
+     41.21957,
+     -111.8518
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 82,
+    "angle": 61,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.6
+   },
+   {
+    "place": "UT 228",
+    "id": "sign 136041",
+    "at": [
+     37.22915,
+     -113.37289
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 173,
+    "angle": 17,
+    "dry": 40,
+    "rain": 40,
+    "exact": 40.1
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 115039",
+    "at": [
+     38.29983,
+     -111.39163
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 172,
+    "angle": 77,
+    "dry": 40,
+    "rain": 40,
+    "exact": 40
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 26571",
+    "at": [
+     38.73657,
+     -111.91621
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 355,
+    "angle": 19,
+    "dry": 55,
+    "rain": 55,
+    "exact": 57.4
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 26593",
+    "at": [
+     38.7247,
+     -111.90913
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 313,
+    "angle": 21,
+    "dry": 55,
+    "rain": 55,
+    "exact": 53.9
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 50648",
+    "at": [
+     38.31892,
+     -111.38363
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 246,
+    "angle": 35,
+    "dry": 50,
+    "rain": 45,
+    "exact": 47.9
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 70736",
+    "at": [
+     38.7247,
+     -111.90913
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 312,
+    "angle": 21,
+    "dry": 55,
+    "rain": 55,
+    "exact": 53.9
+   },
+   {
+    "place": "UT 24",
+    "id": "sign 86784",
+    "at": [
+     38.37091,
+     -110.74899
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 254,
+    "angle": 69,
+    "dry": 50,
+    "rain": 50,
+    "exact": 48.6
+   },
+   {
+    "place": "UT 256",
+    "id": "sign 115212",
+    "at": [
+     39.00616,
+     -111.86164
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 41,
+    "angle": 34,
+    "dry": 20,
+    "rain": 20,
+    "exact": 22.4
+   },
+   {
+    "place": "UT 264",
+    "id": "sign 33587",
+    "at": [
+     39.64894,
+     -111.25569
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 64,
+    "angle": 68,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.9
+   },
+   {
+    "place": "UT 264",
+    "id": "sign 72902",
+    "at": [
+     39.64894,
+     -111.25569
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 64,
+    "angle": 68,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.9
+   },
+   {
+    "place": "UT 282",
+    "id": "sign 73769",
+    "at": [
+     40.77067,
+     -111.8476
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 93,
+    "angle": 99,
+    "dry": 30,
+    "rain": 30,
+    "exact": 31
+   },
+   {
+    "place": "UT 30",
+    "id": "sign 115530",
+    "at": [
+     41.81962,
+     -113.40569
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 259,
+    "angle": 26,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49.1
+   },
+   {
+    "place": "UT 30",
+    "id": "sign 15430",
+    "at": [
+     41.81624,
+     -111.27549
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 148,
+    "angle": 29,
+    "dry": 35,
+    "rain": 35,
+    "exact": 37.1
+   },
+   {
+    "place": "UT 30",
+    "id": "sign 15433",
+    "at": [
+     41.80841,
+     -111.25941
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 155,
+    "angle": 57,
+    "dry": 40,
+    "rain": 40,
+    "exact": 38
+   },
+   {
+    "place": "UT 302",
+    "id": "sign 1851",
+    "at": [
+     40.75378,
+     -111.37128
+    ],
+    "posted": 15,
+    "limit": null,
+    "radius": 18,
+    "angle": 113,
+    "dry": 15,
+    "rain": 15,
+    "exact": 15.2
+   },
+   {
+    "place": "UT 31",
+    "id": "sign 92710",
+    "at": [
+     39.65296,
+     -111.35495
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 63,
+    "angle": 28,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.7
+   },
+   {
+    "place": "UT 311",
+    "id": "sign 14472",
+    "at": [
+     40.18603,
+     -110.4516
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 41,
+    "angle": 143,
+    "dry": 20,
+    "rain": 20,
+    "exact": 22.4
+   },
+   {
+    "place": "UT 313",
+    "id": "sign 29109",
+    "at": [
+     38.54372,
+     -109.76079
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 241,
+    "angle": 33,
+    "dry": 45,
+    "rain": 45,
+    "exact": 47.3
+   },
+   {
+    "place": "UT 316",
+    "id": "sign 86681",
+    "at": [
+     37.19371,
+     -109.91081
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 43,
+    "angle": 78,
+    "dry": 25,
+    "rain": 20,
+    "exact": 22.8
+   },
+   {
+    "place": "UT 32",
+    "id": "sign 109542",
+    "at": [
+     40.75797,
+     -111.39069
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 260,
+    "angle": 33,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49.1
+   },
+   {
+    "place": "UT 32",
+    "id": "sign 26508",
+    "at": [
+     40.72341,
+     -111.30077
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 134,
+    "angle": 87,
+    "dry": 35,
+    "rain": 35,
+    "exact": 35.3
+   },
+   {
+    "place": "UT 32",
+    "id": "sign 68141",
+    "at": [
+     40.73818,
+     -111.35023
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 213,
+    "angle": 22,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.5
+   },
+   {
+    "place": "UT 32",
+    "id": "sign 68168",
+    "at": [
+     40.72494,
+     -111.34166
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 45,
+    "angle": 53,
+    "dry": 25,
+    "rain": 25,
+    "exact": 23.3
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 107124",
+    "at": [
+     40.48561,
+     -111.01544
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 146,
+    "angle": 32,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.8
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 15290",
+    "at": [
+     40.477,
+     -110.93341
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 188,
+    "angle": 37,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.8
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 43195",
+    "at": [
+     40.47366,
+     -110.91026
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 147,
+    "angle": 80,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.9
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 74412",
+    "at": [
+     40.52136,
+     -111.08889
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 148,
+    "angle": 40,
+    "dry": 35,
+    "rain": 35,
+    "exact": 37.1
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 94290",
+    "at": [
+     40.52846,
+     -111.09404
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 139,
+    "angle": 48,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 94304",
+    "at": [
+     40.51582,
+     -111.04781
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 101,
+    "angle": 42,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32
+   },
+   {
+    "place": "UT 35",
+    "id": "sign 94361",
+    "at": [
+     40.52137,
+     -111.0889
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 147,
+    "angle": 40,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.9
+   },
+   {
+    "place": "UT 36",
+    "id": "sign 42817",
+    "at": [
+     40.38098,
+     -112.38672
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 225,
+    "angle": 44,
+    "dry": 45,
+    "rain": 45,
+    "exact": 45.7
+   },
+   {
+    "place": "UT 36",
+    "id": "sign 42827",
+    "at": [
+     40.3651,
+     -112.41378
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 285,
+    "angle": 91,
+    "dry": 50,
+    "rain": 50,
+    "exact": 51.5
+   },
+   {
+    "place": "UT 37",
+    "id": "sign 112330",
+    "at": [
+     41.19012,
+     -112.12189
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 195,
+    "angle": 85,
+    "dry": 45,
+    "rain": 40,
+    "exact": 42.6
+   },
+   {
+    "place": "UT 37",
+    "id": "sign 144823",
+    "at": [
+     41.14009,
+     -112.12263
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 80,
+    "angle": 87,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.3
+   },
+   {
+    "place": "UT 38",
+    "id": "sign 59504",
+    "at": [
+     41.59627,
+     -112.04573
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 245,
+    "angle": 35,
+    "dry": 50,
+    "rain": 45,
+    "exact": 47.7
+   },
+   {
+    "place": "UT 39",
+    "id": "sign 102368",
+    "at": [
+     41.41441,
+     -111.52939
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 102,
+    "angle": 137,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32
+   },
+   {
+    "place": "UT 39",
+    "id": "sign 35566",
+    "at": [
+     41.26393,
+     -111.69716
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 162,
+    "angle": 32,
+    "dry": 40,
+    "rain": 40,
+    "exact": 38.8
+   },
+   {
+    "place": "UT 39",
+    "id": "sign 69392",
+    "at": [
+     41.28222,
+     -111.65595
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 154,
+    "angle": 26,
+    "dry": 40,
+    "rain": 35,
+    "exact": 37.9
+   },
+   {
+    "place": "UT 40",
+    "id": "sign 102965",
+    "at": [
+     40.19411,
+     -110.93488
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 366,
+    "angle": 34,
+    "dry": 60,
+    "rain": 60,
+    "exact": 58.3
+   },
+   {
+    "place": "UT 40",
+    "id": "sign 67701",
+    "at": [
+     40.41169,
+     -111.32171
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 255,
+    "angle": 18,
+    "dry": 50,
+    "rain": 50,
+    "exact": 48.7
+   },
+   {
+    "place": "UT 40",
+    "id": "sign 67703",
+    "at": [
+     40.41931,
+     -111.3356
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 367,
+    "angle": 22,
+    "dry": 60,
+    "rain": 60,
+    "exact": 58.4
+   },
+   {
+    "place": "UT 40",
+    "id": "sign 74906",
+    "at": [
+     40.37138,
+     -111.29403
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 269,
+    "angle": 32,
+    "dry": 50,
+    "rain": 50,
+    "exact": 50
+   },
+   {
+    "place": "UT 40",
+    "id": "sign 74907",
+    "at": [
+     40.3874,
+     -111.30317
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 143,
+    "angle": 20,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.5
+   },
+   {
+    "place": "UT 43",
+    "id": "sign 26342",
+    "at": [
+     40.97838,
+     -109.78114
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 316,
+    "angle": 28,
+    "dry": 55,
+    "rain": 55,
+    "exact": 54.2
+   },
+   {
+    "place": "UT 43",
+    "id": "sign 933",
+    "at": [
+     40.97768,
+     -109.74903
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 244,
+    "angle": 51,
+    "dry": 50,
+    "rain": 45,
+    "exact": 47.7
+   },
+   {
+    "place": "UT 44",
+    "id": "sign 102209",
+    "at": [
+     40.87035,
+     -109.50642
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 184,
+    "angle": 19,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.3
+   },
+   {
+    "place": "UT 44",
+    "id": "sign 117737",
+    "at": [
+     40.86618,
+     -109.685
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 90,
+    "angle": 75,
+    "dry": 30,
+    "rain": 30,
+    "exact": 30.7
+   },
+   {
+    "place": "UT 44",
+    "id": "sign 135900",
+    "at": [
+     40.87035,
+     -109.50644
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 193,
+    "angle": 19,
+    "dry": 40,
+    "rain": 40,
+    "exact": 42.4
+   },
+   {
+    "place": "UT 45",
+    "id": "sign 139981",
+    "at": [
+     40.28622,
+     -109.47312
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 360,
+    "angle": 20,
+    "dry": 60,
+    "rain": 55,
+    "exact": 57.9
+   },
+   {
+    "place": "UT 45",
+    "id": "sign 43127",
+    "at": [
+     40.21277,
+     -109.37956
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 327,
+    "angle": 15,
+    "dry": 55,
+    "rain": 55,
+    "exact": 55.2
+   },
+   {
+    "place": "UT 45",
+    "id": "sign 60170",
+    "at": [
+     39.97496,
+     -109.17273
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 224,
+    "angle": 59,
+    "dry": 45,
+    "rain": 45,
+    "exact": 45.6
+   },
+   {
+    "place": "UT 45",
+    "id": "sign 89085",
+    "at": [
+     40.34282,
+     -109.48417
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 285,
+    "angle": 41,
+    "dry": 50,
+    "rain": 50,
+    "exact": 51.5
+   },
+   {
+    "place": "UT 46",
+    "id": "sign 55226",
+    "at": [
+     38.34286,
+     -109.20769
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 168,
+    "angle": 53,
+    "dry": 40,
+    "rain": 40,
+    "exact": 39.6
+   },
+   {
+    "place": "UT 56",
+    "id": "sign 13879",
+    "at": [
+     37.60774,
+     -113.35817
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 193,
+    "angle": 47,
+    "dry": 40,
+    "rain": 40,
+    "exact": 42.3
+   },
+   {
+    "place": "UT 6",
+    "id": "sign 30385",
+    "at": [
+     39.93322,
+     -111.10755
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 264,
+    "angle": 33,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49.5
+   },
+   {
+    "place": "UT 6",
+    "id": "sign 36145",
+    "at": [
+     39.76412,
+     -110.90252
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 258,
+    "angle": 43,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49
+   },
+   {
+    "place": "UT 6",
+    "id": "sign 53622",
+    "at": [
+     39.76412,
+     -110.90251
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 258,
+    "angle": 43,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49
+   },
+   {
+    "place": "UT 62",
+    "id": "sign 22123",
+    "at": [
+     38.20188,
+     -112.15449
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 214,
+    "angle": 32,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.6
+   },
+   {
+    "place": "UT 62",
+    "id": "sign 61012",
+    "at": [
+     38.17185,
+     -112.02708
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 363,
+    "angle": 21,
+    "dry": 60,
+    "rain": 55,
+    "exact": 58.1
+   },
+   {
+    "place": "UT 65",
+    "id": "sign 140382",
+    "at": [
+     40.84716,
+     -111.63012
+    ],
+    "posted": 15,
+    "limit": null,
+    "radius": 182,
+    "angle": 53,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.1
+   },
+   {
+    "place": "UT 66",
+    "id": "sign 101964",
+    "at": [
+     40.93433,
+     -111.6286
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 107,
+    "angle": 25,
+    "dry": 35,
+    "rain": 30,
+    "exact": 32.6
+   },
+   {
+    "place": "UT 66",
+    "id": "sign 102078",
+    "at": [
+     40.92484,
+     -111.58975
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 51,
+    "angle": 58,
+    "dry": 25,
+    "rain": 25,
+    "exact": 24.4
+   },
+   {
+    "place": "UT 66",
+    "id": "sign 13631",
+    "at": [
+     40.92107,
+     -111.58017
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 63,
+    "angle": 75,
+    "dry": 25,
+    "rain": 25,
+    "exact": 26.7
+   },
+   {
+    "place": "UT 68",
+    "id": "sign 99618",
+    "at": [
+     40.18739,
+     -111.90755
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 262,
+    "angle": 18,
+    "dry": 50,
+    "rain": 50,
+    "exact": 49.3
+   },
+   {
+    "place": "UT 68",
+    "id": "sign 99620",
+    "at": [
+     40.16174,
+     -111.94953
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 83,
+    "angle": 44,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.7
+   },
+   {
+    "place": "UT 72",
+    "id": "sign 132002",
+    "at": [
+     38.45971,
+     -111.61551
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 82,
+    "angle": 76,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.6
+   },
+   {
+    "place": "UT 72",
+    "id": "sign 132028",
+    "at": [
+     38.44072,
+     -111.61587
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 84,
+    "angle": 45,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.9
+   },
+   {
+    "place": "UT 72",
+    "id": "sign 132050",
+    "at": [
+     38.46226,
+     -111.59635
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 73,
+    "angle": 47,
+    "dry": 30,
+    "rain": 30,
+    "exact": 28.4
+   },
+   {
+    "place": "UT 72",
+    "id": "sign 39003",
+    "at": [
+     38.72713,
+     -111.40125
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 141,
+    "angle": 86,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.2
+   },
+   {
+    "place": "UT 78",
+    "id": "sign 101537",
+    "at": [
+     39.48246,
+     -111.97635
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 136,
+    "angle": 104,
+    "dry": 35,
+    "rain": 35,
+    "exact": 35.6
+   },
+   {
+    "place": "UT 83",
+    "id": "sign 22505",
+    "at": [
+     41.67768,
+     -112.44409
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 301,
+    "angle": 27,
+    "dry": 55,
+    "rain": 50,
+    "exact": 52.9
+   },
+   {
+    "place": "UT 83",
+    "id": "sign 22515",
+    "at": [
+     41.67183,
+     -112.44732
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 270,
+    "angle": 40,
+    "dry": 50,
+    "rain": 50,
+    "exact": 50.1
+   },
+   {
+    "place": "UT 83",
+    "id": "sign 46052",
+    "at": [
+     41.79532,
+     -112.41677
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 360,
+    "angle": 46,
+    "dry": 60,
+    "rain": 55,
+    "exact": 57.9
+   },
+   {
+    "place": "UT 83",
+    "id": "sign 46097",
+    "at": [
+     41.78291,
+     -112.43486
+    ],
+    "posted": 55,
+    "limit": null,
+    "radius": 384,
+    "angle": 48,
+    "dry": 60,
+    "rain": 60,
+    "exact": 59.8
+   },
+   {
+    "place": "UT 87",
+    "id": "sign 22654",
+    "at": [
+     40.3537,
+     -110.39478
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 150,
+    "angle": 92,
+    "dry": 35,
+    "rain": 35,
+    "exact": 37.3
+   },
+   {
+    "place": "UT 88",
+    "id": "sign 43921",
+    "at": [
+     40.0966,
+     -109.67971
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 368,
+    "angle": 62,
+    "dry": 60,
+    "rain": 60,
+    "exact": 58.5
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 105650",
+    "at": [
+     41.96114,
+     -111.52026
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 164,
+    "angle": 61,
+    "dry": 40,
+    "rain": 40,
+    "exact": 39.1
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 11476",
+    "at": [
+     41.77067,
+     -111.65817
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 125,
+    "angle": 90,
+    "dry": 35,
+    "rain": 35,
+    "exact": 34.3
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 11477",
+    "at": [
+     41.77307,
+     -111.65795
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 108,
+    "angle": 95,
+    "dry": 35,
+    "rain": 30,
+    "exact": 32.7
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 127403",
+    "at": [
+     41.79977,
+     -111.63783
+    ],
+    "posted": 30,
+    "limit": null,
+    "radius": 75,
+    "angle": 37,
+    "dry": 30,
+    "rain": 30,
+    "exact": 28.6
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 140654",
+    "at": [
+     39.16137,
+     -111.79185
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 445,
+    "angle": 20,
+    "dry": 65,
+    "rain": 65,
+    "exact": 64.3
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 141780",
+    "at": [
+     39.15492,
+     -111.77123
+    ],
+    "posted": 50,
+    "limit": null,
+    "radius": 298,
+    "angle": 31,
+    "dry": 55,
+    "rain": 50,
+    "exact": 52.6
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 2709",
+    "at": [
+     38.56918,
+     -112.26632
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 192,
+    "angle": 82,
+    "dry": 40,
+    "rain": 40,
+    "exact": 42.3
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 799",
+    "at": [
+     41.92466,
+     -111.45612
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 217,
+    "angle": 28,
+    "dry": 45,
+    "rain": 45,
+    "exact": 44.9
+   },
+   {
+    "place": "UT 89",
+    "id": "sign 80345",
+    "at": [
+     41.82368,
+     -111.60444
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 117,
+    "angle": 47,
+    "dry": 35,
+    "rain": 35,
+    "exact": 33.7
+   },
+   {
+    "place": "UT 9",
+    "id": "sign 127186",
+    "at": [
+     37.22194,
+     -113.2583
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 188,
+    "angle": 47,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.8
+   },
+   {
+    "place": "UT 95",
+    "id": "sign 140289",
+    "at": [
+     37.49449,
+     -109.64366
+    ],
+    "posted": 45,
+    "limit": null,
+    "radius": 401,
+    "angle": 22,
+    "dry": 60,
+    "rain": 60,
+    "exact": 61
+   },
+   {
+    "place": "UT 95",
+    "id": "sign 30275",
+    "at": [
+     37.55842,
+     -109.56238
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 122,
+    "angle": 66,
+    "dry": 35,
+    "rain": 35,
+    "exact": 34
+   },
+   {
+    "place": "UT 95",
+    "id": "sign 30328",
+    "at": [
+     37.57386,
+     -109.55316
+    ],
+    "posted": 25,
+    "limit": null,
+    "radius": 79,
+    "angle": 43,
+    "dry": 30,
+    "rain": 30,
+    "exact": 29.1
+   },
+   {
+    "place": "UT 95",
+    "id": "sign 62596",
+    "at": [
+     37.59304,
+     -110.04291
+    ],
+    "posted": 60,
+    "limit": null,
+    "radius": 340,
+    "angle": 25,
+    "dry": 55,
+    "rain": 55,
+    "exact": 56.2
+   },
+   {
+    "place": "UT 96",
+    "id": "sign 140844",
+    "at": [
+     39.78696,
+     -111.13266
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 158,
+    "angle": 95,
+    "dry": 40,
+    "rain": 40,
+    "exact": 38.4
+   }
+  ]
+ },
+ "openStreetMap": {
+  "found": 3627,
+  "drawn": 46,
+  "dropped": {
+   "1 not a normal paved two-way road": 2786,
+   "4 no curve found on the stretch": 12,
+   "2 not a whole 5 mph from 10 to 60": 2,
+   "3 longer than 1,200 m": 13,
+   "5 the road ends too close to the curve": 2
+  },
+  "compared": [
+   {
+    "place": "PA Anderson Hozak Road",
+    "id": "way 499401834",
+    "at": [
+     40.49005,
+     -80.43157
+    ],
+    "posted": 15,
+    "limit": null,
+    "radius": 36,
+    "angle": 88,
+    "dry": 20,
+    "rain": 20,
+    "exact": 21.2
+   },
+   {
+    "place": "PA Boyce Road",
+    "id": "way 549427253",
+    "at": [
+     40.4298,
+     -80.13573
+    ],
+    "posted": 20,
+    "limit": 40,
+    "radius": 48,
+    "angle": 103,
+    "dry": 25,
+    "rain": 25,
+    "exact": 23.8
+   },
+   {
+    "place": "PA Ivory Avenue",
+    "id": "way 54286834",
+    "at": [
+     40.49745,
+     -80.01636
+    ],
+    "posted": 10,
+    "limit": 25,
+    "radius": 68,
+    "angle": 49,
+    "dry": 30,
+    "rain": 25,
+    "exact": 27.5
+   },
+   {
+    "place": "PA Laurel Hill Road",
+    "id": "way 624758273",
+    "at": [
+     40.36386,
+     -80.23098
+    ],
+    "posted": 15,
+    "limit": 30,
+    "radius": 20,
+    "angle": 84,
+    "dry": 15,
+    "rain": 15,
+    "exact": 15.9
+   },
+   {
+    "place": "PA Narrow Drive",
+    "id": "way 11812403",
+    "at": [
+     39.76669,
+     -77.00571
+    ],
+    "posted": 35,
+    "limit": 40,
+    "radius": 145,
+    "angle": 58,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.8
+   },
+   {
+    "place": "PA Narrow Drive",
+    "id": "way 11812407",
+    "at": [
+     39.77095,
+     -77.00699
+    ],
+    "posted": 10,
+    "limit": 40,
+    "radius": 19,
+    "angle": 55,
+    "dry": 15,
+    "rain": 15,
+    "exact": 15.3
+   },
+   {
+    "place": "PA Oliver Road",
+    "id": "way 530545240",
+    "at": [
+     42.04634,
+     -80.0836
+    ],
+    "posted": 35,
+    "limit": 40,
+    "radius": 150,
+    "angle": 48,
+    "dry": 35,
+    "rain": 35,
+    "exact": 37.3
+   },
+   {
+    "place": "PA PA 10",
+    "id": "way 468030951",
+    "at": [
+     39.85647,
+     -75.93269
+    ],
+    "posted": 45,
+    "limit": 55,
+    "radius": 175,
+    "angle": 30,
+    "dry": 40,
+    "rain": 40,
+    "exact": 40.4
+   },
+   {
+    "place": "PA PA 10",
+    "id": "way 468428519",
+    "at": [
+     39.95052,
+     -75.91212
+    ],
+    "posted": 35,
+    "limit": 55,
+    "radius": 114,
+    "angle": 30,
+    "dry": 35,
+    "rain": 35,
+    "exact": 33.3
+   },
+   {
+    "place": "PA PA 10",
+    "id": "way 468563254",
+    "at": [
+     40.10595,
+     -75.91416
+    ],
+    "posted": 35,
+    "limit": 45,
+    "radius": 186,
+    "angle": 27,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.5
+   },
+   {
+    "place": "PA PA 10",
+    "id": "way 469107077",
+    "at": [
+     40.24095,
+     -75.9102
+    ],
+    "posted": 40,
+    "limit": 45,
+    "radius": 166,
+    "angle": 20,
+    "dry": 40,
+    "rain": 40,
+    "exact": 39.3
+   },
+   {
+    "place": "PA PA 12",
+    "id": "way 483522820",
+    "at": [
+     40.38952,
+     -75.88423
+    ],
+    "posted": 35,
+    "limit": 40,
+    "radius": 238,
+    "angle": 33,
+    "dry": 45,
+    "rain": 45,
+    "exact": 47
+   },
+   {
+    "place": "PA PA 17",
+    "id": "way 495774899",
+    "at": [
+     40.39766,
+     -77.42298
+    ],
+    "posted": 35,
+    "limit": 40,
+    "radius": 115,
+    "angle": 28,
+    "dry": 35,
+    "rain": 35,
+    "exact": 33.4
+   },
+   {
+    "place": "PA PA 18",
+    "id": "way 506117664",
+    "at": [
+     41.77083,
+     -80.3723
+    ],
+    "posted": 35,
+    "limit": 45,
+    "radius": 183,
+    "angle": 53,
+    "dry": 40,
+    "rain": 40,
+    "exact": 41.3
+   },
+   {
+    "place": "PA PA 21",
+    "id": "way 542809296",
+    "at": [
+     39.88854,
+     -80.49295
+    ],
+    "posted": 40,
+    "limit": null,
+    "radius": 200,
+    "angle": 82,
+    "dry": 45,
+    "rain": 45,
+    "exact": 43.1
+   },
+   {
+    "place": "PA PA 21",
+    "id": "way 547742567",
+    "at": [
+     39.89599,
+     -79.79154
+    ],
+    "posted": 35,
+    "limit": 45,
+    "radius": 331,
+    "angle": 24,
+    "dry": 55,
+    "rain": 55,
+    "exact": 55.5
+   },
+   {
+    "place": "PA PA 23",
+    "id": "way 30625943",
+    "at": [
+     40.10535,
+     -75.40655
+    ],
+    "posted": 25,
+    "limit": 35,
+    "radius": 106,
+    "angle": 26,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32.5
+   },
+   {
+    "place": "PA PA 24",
+    "id": "way 607501694",
+    "at": [
+     40.03439,
+     -76.69583
+    ],
+    "posted": 30,
+    "limit": 45,
+    "radius": 85,
+    "angle": 39,
+    "dry": 30,
+    "rain": 30,
+    "exact": 30
+   },
+   {
+    "place": "PA PA 26",
+    "id": "way 263651585",
+    "at": [
+     40.13617,
+     -78.34286
+    ],
+    "posted": 35,
+    "limit": 55,
+    "radius": 143,
+    "angle": 57,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.4
+   },
+   {
+    "place": "PA PA 26",
+    "id": "way 619279732",
+    "at": [
+     39.844,
+     -78.41466
+    ],
+    "posted": 35,
+    "limit": null,
+    "radius": 102,
+    "angle": 60,
+    "dry": 30,
+    "rain": 30,
+    "exact": 32
+   },
+   {
+    "place": "PA Plank Road",
+    "id": "way 621809194",
+    "at": [
+     40.05405,
+     -78.35546
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 64,
+    "angle": 59,
+    "dry": 25,
+    "rain": 25,
+    "exact": 27
+   },
+   {
+    "place": "PA River Road",
+    "id": "way 491365139",
+    "at": [
+     40.97848,
+     -76.88199
+    ],
+    "posted": 20,
+    "limit": 40,
+    "radius": 30,
+    "angle": 60,
+    "dry": 20,
+    "rain": 20,
+    "exact": 19.4
+   },
+   {
+    "place": "PA Silver Spring Road",
+    "id": "way 579955883",
+    "at": [
+     40.06992,
+     -76.43748
+    ],
+    "posted": 20,
+    "limit": null,
+    "radius": 39,
+    "angle": 50,
+    "dry": 20,
+    "rain": 20,
+    "exact": 21.9
+   },
+   {
+    "place": "PA US 6",
+    "id": "way 456100229",
+    "at": [
+     41.73686,
+     -78.96415
+    ],
+    "posted": 50,
+    "limit": 55,
+    "radius": 409,
+    "angle": 26,
+    "dry": 60,
+    "rain": 60,
+    "exact": 61.7
+   },
+   {
+    "place": "PA US 6",
+    "id": "way 456652759",
+    "at": [
+     41.82088,
+     -78.37101
+    ],
+    "posted": 45,
+    "limit": 55,
+    "radius": 402,
+    "angle": 74,
+    "dry": 60,
+    "rain": 60,
+    "exact": 61.1
+   },
+   {
+    "place": "PA US 6",
+    "id": "way 458311379",
+    "at": [
+     41.79839,
+     -77.04658
+    ],
+    "posted": 45,
+    "limit": 55,
+    "radius": 206,
+    "angle": 30,
+    "dry": 45,
+    "rain": 45,
+    "exact": 43.7
+   },
+   {
+    "place": "PA US 6",
+    "id": "way 458798735",
+    "at": [
+     41.77978,
+     -76.55305
+    ],
+    "posted": 45,
+    "limit": 55,
+    "radius": 203,
+    "angle": 27,
+    "dry": 45,
+    "rain": 45,
+    "exact": 43.4
+   },
+   {
+    "place": "PA US 6",
+    "id": "way 460787871",
+    "at": [
+     41.53712,
+     -75.20993
+    ],
+    "posted": 25,
+    "limit": 35,
+    "radius": 142,
+    "angle": 47,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.3
+   },
+   {
+    "place": "VT Severance Road",
+    "id": "way 19697024",
+    "at": [
+     44.523,
+     -73.15282
+    ],
+    "posted": 25,
+    "limit": 35,
+    "radius": 125,
+    "angle": 32,
+    "dry": 35,
+    "rain": 35,
+    "exact": 34.4
+   },
+   {
+    "place": "VT VT 313",
+    "id": "way 916028175",
+    "at": [
+     43.10208,
+     -73.24183
+    ],
+    "posted": 40,
+    "limit": 50,
+    "radius": 141,
+    "angle": 65,
+    "dry": 35,
+    "rain": 35,
+    "exact": 36.2
+   },
+   {
+    "place": "VT VT 314",
+    "id": "way 909009464",
+    "at": [
+     44.7013,
+     -73.34742
+    ],
+    "posted": 35,
+    "limit": 50,
+    "radius": 127,
+    "angle": 82,
+    "dry": 35,
+    "rain": 35,
+    "exact": 34.5
+   },
+   {
+    "place": "VT VT 314",
+    "id": "way 909009471",
+    "at": [
+     44.67328,
+     -73.33791
+    ],
+    "posted": 40,
+    "limit": 45,
+    "radius": 170,
+    "angle": 30,
+    "dry": 40,
+    "rain": 40,
+    "exact": 39.8
+   }
+  ]
+ }
+}

@@ -1,6 +1,6 @@
 import { engineForce } from './car';
 import { CAR, type Machine } from './machine';
-import { worstGrip } from './surfaces';
+import { leastGrip } from './surfaces';
 import { centreRoom, gradeAt, nearestIndex, type Track } from './track';
 import { F, type EarlierBend, type Setup } from './types';
 import { G, mphToMps } from './units';
@@ -66,7 +66,7 @@ export function onSign({ like, most }: BendSpeed, step?: number): number {
 export function curveSpeed(track: Track, setup: Setup): BendSpeed {
   const { start, end, radius } = track.road.curve;
   if (!Number.isFinite(radius) || radius <= 0) return { like: Infinity, most: Infinity };
-  const tyres = leftToTurn(worstGrip(setup.grip, setup.surface), steepestDown(track, start, end));
+  const tyres = leftToTurn(leastGrip(setup), steepestDown(track, start, end));
   let low = 0;
   let high = Math.sqrt(MOST_LEAN * G * radius);
   for (let i = 0; i < 40; i++) {
@@ -91,7 +91,7 @@ function steepestDown({ road, hilly, grade }: Track, from: number, to: number): 
  */
 export function limitsBefore(track: Track, setup: Setup, curve: number, care = 1, early = READY): Float64Array {
   const { road, grade } = track;
-  const worst = worstGrip(setup.grip, setup.surface);
+  const worst = leastGrip(setup);
   const wanted = setup.speed * setup.speed;
   const first = nearestIndex(road, road.curve.start);
   const most = new Float64Array(road.n).fill(curve * curve);

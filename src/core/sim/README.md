@@ -23,7 +23,8 @@ Use the road's real shape and hills. All spots are metres along the road, the sa
 - **`start` can be below 0.** Then the stretch of road you have is too short: the place to start slowing is that many metres before it begins. `tooLate` can be below 0 for the same reason.
 - **`tooLate` equal to `road.curve.start`** means they'd stay in their lane without slowing at all.
 - **`fine`** means this speed already suits the curve and the last seconds before it. `speed` is what a sign would say, never less than they're doing.
-- **`unsure`** says why. `tooSlippery` is an answer: on a bad day the tyres can't slow the car enough within 1.5 km, as on a steep way down on ice, so there's no speed or spot to suggest. `notFound` means we tried and the simulated car kept leaving its lane.
+- **`parts`** says what the metres from `start` to our curve are for: `notice` (2.5 seconds, less when there's little to slow down), `slowing` on a usual day, `spare` for a worse day, and `after`, from an earlier bend to our curve. They add up to exactly that distance. `spare` is usually 0 on a dry road, where comfort asks for more than the worst day does.
+- **`unsure`** means there's nothing to put on a sign that would hold on the worst day. `why` is `tooSlippery` when the tyres can't do it, as on a hill nearly as steep as the worst ice can hold a car on, and `notFound` when the simulated car kept leaving its lane. `nobody` is true when even a perfect foot on the brake 1.5 km ahead wouldn't get the car round that day. `usual` is the answer for a usual day, if there is one, and `worksAt` is the highest lower speed that has a real answer. Often there's none: slower doesn't help on a hill the tyres can't hold.
 - **`setup.step`** puts every speed on a sign at the nearest of its steps, at least one, and the whole answer is worked out for that speed. When the nearest one doesn't work out on a bad day it's the step below. `start` still moves smoothly as the speed they come with changes.
 
 `sim.ignoring(road, setups, from)` says how it ends for someone who holds their speed and only steers, once for each setup: `round`, `wide` (a wheel over the line) or `crash` (half the car out of its lane, or sliding sideways). Give it one setup for each surface, with the same speed, and the `from` of the real drive.
@@ -88,6 +89,10 @@ Flat curve of 80 m radius, middle car of the five. Metres before the curve to st
 Every `unsure` one is `tooSlippery`. In 269 runs on the worst ice the car couldn't climb the hill and slid back down, which no sign can help. `tooLate` is rougher in the instant answer: on ice it's more than 15 m off in about a third of them. The number on the sign changes between the two in about 2% on gravel, snow and ice.
 
 The same again for other cars and tyres, on 60 of those curves at 25, 35, 45 and 60 mph, with the road, the question and the start of the drive made by the site's own code: a small car, a pickup and a van, each on all-season, winter and worn tyres. 21,600 answers, 42,638 drives, none out of the lane. 281 were `tooSlippery`, all on icy hills.
+
+### Checked against real signs
+
+Utah's road agency surveyed the signs on its highways. At 154 of its curve signs, drawn at random, our dry-road sign is within 5 mph of the real one 136 times (88%), and on average 0.2 mph lower. Always guessing the same speed gets at most 40%. The rules for which sign belongs to which curve, and what's left out, were written down before any result was seen, and nothing in the model was changed after. On a smaller set from OpenStreetMap, 32 signs in Vermont and Pennsylvania, it's 25 of 32 (78%), about 4 mph too high on average, and "10 under the limit" does as well there. This tests the speed on the sign, not the distance before it, and not snow or ice. `check/` has the rules, the worst misses, every sign and the script. It isn't part of the site.
 
 ## Too late, and the last chance
 

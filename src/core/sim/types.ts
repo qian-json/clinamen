@@ -93,6 +93,11 @@ export interface Setup {
    * out on a bad day, and the whole answer is worked out for that speed. Exact speeds when left out.
    */
   step?: number;
+  /**
+   * The least grip to plan for. The surface's own worst when left out, which is what a sign should use. Give it the same
+   * number as `grip` to ask about a usual day only.
+   */
+  least?: number;
 }
 
 /**
@@ -120,10 +125,15 @@ export interface EarlierBend {
  * before it. `speed` is still the speed for our own curve, which can be higher than `bend.speed`, and even the speed
  * they came with, when only the bend is too tight for that.
  *
- * `fine` means this speed is already right for the curve and for the road just before it. `unsure` has a reason:
- * - `tooSlippery`: on a bad day the tyres can't slow the car enough in 1.5 km, as on a steep way down on ice. That's an
- *   answer: there's no speed or spot to suggest here.
- * - `notFound`: something should work, but the simulated car kept leaving its lane in everything we tried.
+ * `fine` means this speed is already right for the curve and for the road just before it.
+ *
+ * `unsure` means there's nothing to print on a sign that would keep its promise on the worst day.
+ * - `why` is `tooSlippery` when the tyres can't do it then, as on a way down steeper than wet ice can hold a car, and
+ *   `notFound` when something should work but the simulated car kept leaving its lane.
+ * - `nobody` is true when even a perfect foot on the brake, 1.5 km ahead, wouldn't get the car round on that worst day.
+ *   When it's false, someone might. There's just nothing to spare, so it isn't an answer for a sign.
+ * - `usual` is the answer for a usual day, when there is one. So a drive on usual grip can well be made.
+ * - `worksAt` is the highest lower speed to come with that does have an answer, m/s. Null when slower doesn't help.
  */
 export type SlowDown =
   | { kind: 'fine'; speed: number; start: null; tooLate: null }
@@ -133,10 +143,32 @@ export type SlowDown =
       start: number;
       tooLate: number;
       bend?: EarlierBend;
+      parts: Parts;
       /** How much of the usual speed for a bend this road allows, up to 1. `paceFor` and `sensibleDriver` need it. */
       care: number;
     }
-  | { kind: 'unsure'; speed: number; start: null; tooLate: null; why: 'tooSlippery' | 'notFound' };
+  | {
+      kind: 'unsure';
+      speed: number;
+      start: null;
+      tooLate: null;
+      why: 'tooSlippery' | 'notFound';
+      nobody: boolean;
+      usual: { speed: number; start: number | null } | null;
+      worksAt: number | null;
+    };
+
+/** What the metres from `start` to our curve are for. They add up to exactly that distance. */
+export interface Parts {
+  /** To notice and get a foot on the brake, 2.5 seconds at the speed they come with. Less when there's little to slow down. */
+  notice: number;
+  /** To slow down on a usual day, for our curve or for the earlier bend that comes first. */
+  slowing: number;
+  /** Room for a day that's worse than usual. 0 when comfort already asks for more than the worst day does. */
+  spare: number;
+  /** From where an earlier bend begins to our curve. 0 when there's no `bend`. */
+  after: number;
+}
 
 /**
  * One way to handle the road ahead, as a short list of numbers. plan.ts says what they mean. Everything

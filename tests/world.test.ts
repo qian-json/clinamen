@@ -6,8 +6,8 @@ import { SURFACES } from '../src/core/sim/surfaces';
 import { makeCarSize } from '../src/core/world/carSize';
 import { makeTrace, replay } from '../src/core/world/effects/trace';
 import { makeTrails } from '../src/core/world/effects/trails';
-import { makeGround } from '../src/core/world/ground/heights';
-import { besideCar, makePath, pointAt, slideRoom } from '../src/core/world/ground/path';
+import { makeGround, pastEdge } from '../src/core/world/ground/heights';
+import { besideCar, headingAt, makePath, pointAt, roadHeight, slideRoom } from '../src/core/world/ground/path';
 import { columnAt, freeWidth, makeRibbon, MAP_COLUMNS, stripMap } from '../src/core/world/ground/ribbon';
 import { makeTerrain } from '../src/core/world/ground/terrain';
 import { climateAt } from '../src/core/world/climate';
@@ -17,6 +17,8 @@ import { scatter } from '../src/core/world/plants/forest';
 import { makePosts } from '../src/core/world/props/posts';
 import { makeRoadside } from '../src/core/world/props/roadside';
 import { makeResolution } from '../src/core/world/resolution';
+import { finish } from '../src/core/world/pieces';
+import { noise2 } from '../src/core/world/random';
 import { makeShade } from '../src/core/world/shade';
 import { solidMaterial } from '../src/core/world/props/solid';
 
@@ -32,7 +34,7 @@ describe('the woods', () => {
   it('stand where the map says, thick right up to the road, and leave the rest open', () => {
     const road = makeCurve({ radius: 300, angleDeg: 40, lead: 400, left: true, runout: 400 }), path = makePath(road), ground = makeGround(path, 7);
     // Woods on the left of the straight before the curve, and nothing on the right.
-    const trees = scatter(ground, 7, { trees: 1, pines: 0.5, dry: 0, clearings: [], woods: (_x, y) => (y > 0 ? 1 : 0) }, false);
+    const trees = finish(scatter(ground, 7, { trees: 1, pines: 0.5, dry: 0, clearings: [], woods: (_x, y) => (y > 0 ? 1 : 0) }, false));
     const beside = (left: boolean, from: number, to: number) => trees.filter(({ x, y, summer }) => {
       const past = left ? y - path.left : path.right - y;
       return x > 50 && x < 300 && past > from && past < to && summer < 5;
@@ -62,13 +64,13 @@ describe('the roadside', () => {
 
   it('leaves the mouths of side streets free of posts and rail', () => {
     const road = curve(80), path = makePath(road), ground = makeGround(path, 7);
-    const wear = { posts: solidMaterial(shade, true), solid: solidMaterial(shade, false), shadow: solidMaterial(shade, false) } as unknown as Parameters<typeof makeRoadside>[2];
-    const shadows = { cast() {}, forget() {} } as unknown as Parameters<typeof makeRoadside>[3];
+    const wear = { posts: solidMaterial(shade, true), solid: solidMaterial(shade, false), shadow: solidMaterial(shade, false) } as unknown as Parameters<typeof makeRoadside>[1];
+    const shadows = { cast() {}, forget() {} } as unknown as Parameters<typeof makeRoadside>[2];
     const { start, end } = road.curve, at = pointAt(path, (start + end) / 2, 0, { x: 0, y: 0, psi: 0 });
     const mouths = (x: number, y: number) => Math.hypot(x - at.x, y - at.y) < 20;
     // Everything that stands there, the posts by their foot and the rail by its corners.
     const standing = (closed: boolean) => {
-      const { object, posts } = makeRoadside(ground, shade, wear, shadows, makeCarSize(), 7, { posts: true, rail: true, poles: false, house: false, mouths: closed ? undefined : mouths });
+      const { object, posts } = makeRoadside(ground, wear, shadows, makeCarSize(), 7, { posts: true, rail: true, poles: false, house: false, mouths: closed ? undefined : mouths });
       const count = (points: { count: number; getX(i: number): number; getZ(i: number): number }) => Array.from({ length: points.count }, (_, i) => mouths(points.getX(i), -points.getZ(i))).filter(Boolean).length;
       const rail = object.children.find((o) => o !== posts!.mesh) as Mesh;
       return [count(posts!.mesh.geometry.getAttribute('foot') as BufferAttribute), count(rail.geometry.getAttribute('position') as BufferAttribute)];
@@ -106,6 +108,20 @@ describe('the ground', () => {
   });
 });
 
+describe('the direction of the road', () => {
+  it('turns smoothly between its points, also where the angle starts over', () => {
+    const path = makePath(makeCurve({ radius: 12, angleDeg: 300, lead: 40, left: true, runout: 40 }));
+    for (let s = 1; s < path.length - 1; s += 0.1) {
+      const turn = headingAt(path, s + 0.1) - headingAt(path, s);
+      expect(Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)))).toBeLessThan(0.1 / 12 + 0.004);
+    }
+    const jump = { ...path, psi: path.psi.slice() };
+    const i = 10 - path.first;
+    [jump.psi[i], jump.psi[i + 1]] = [Math.PI - 0.05, -Math.PI + 0.05];
+    expect(Math.cos(headingAt(jump, 10.5))).toBeCloseTo(-1, 3);
+  });
+});
+
 describe('the land without snow', () => {
   const path = makePath(curve(80)), ground = makeGround(path, 7), spot = { x: 0, y: 0, psi: 0 };
   const height = (s: number, past: number, deep: number) => {
@@ -124,7 +140,7 @@ describe('the land without snow', () => {
   });
 
   it('tells grass where it stands', () => {
-    const map = stripMap(makeRibbon(ground, freeWidth(path)), ground), data = map.image.data as Float32Array;
+    const map = finish(stripMap(finish(makeRibbon(ground, finish(freeWidth(path)))), ground)), data = map.image.data as Float32Array;
     for (const side of [-1, 1]) for (const past of [0.5, 1.4, 3.6, 12, 24, 40]) {
       const column = columnAt(past, side), a = Math.floor(column), f = column - a, row = 500;
       const at = (k: number) => data[(row * MAP_COLUMNS + a) * 4 + k] * (1 - f) + data[(row * MAP_COLUMNS + a + 1) * 4 + k] * f;
@@ -187,11 +203,11 @@ describe('where you live', () => {
   it('puts the other lane on the right where people drive on the left', () => {
     const road = curve(80), right = makePath(road), left = makePath(road, true);
     expect([left.left, -left.right]).toEqual([-right.right, right.left]);
-    const strip = makeRibbon(makeGround(left, 7), freeWidth(left)).getAttribute('road');
+    const strip = finish(makeRibbon(makeGround(left, 7), finish(freeWidth(left)))).getAttribute('road');
     const across = Array.from({ length: strip.count }, (_, i) => strip.getY(i));
     // Paved from the near edge of your lane to the far edge of the other, and marked as the mirror image.
     for (const n of [left.left, left.right]) expect(across.some((v) => Math.abs(v - n) < 1e-4)).toBe(true);
-    expect(strip.getZ(0)).toBe(1);
+    expect(strip.getZ(0)).toBe(2);
   });
 
   it('is flat to the horizon with no hills', () => {
@@ -227,13 +243,102 @@ describe('where you live', () => {
 
   it('keeps grass off a road that comes back close to itself', () => {
     const road = makeCurve({ radius: 9, angleDeg: 170, lead: 60, left: true, runout: 60 });
-    const path = makePath(road), ground = makeGround(path, 7), room = freeWidth(path), fields = makeTerrain(ground, room, 0.2);
+    const path = makePath(road), ground = makeGround(path, 7), room = finish(freeWidth(path)), fields = finish(makeTerrain(ground, room, 0.2));
     const [position, index] = [fields.getAttribute('position'), fields.index!], corner = (i: number) => [position.getX(index.getX(i)), position.getY(index.getX(i)), -position.getZ(index.getX(i))];
     for (let i = 0; i < index.count; i += 3) {
       const three = [corner(i), corner(i + 1), corner(i + 2)], [x, h, y] = [0, 1, 2].map((k) => (three[0][k] + three[1][k] + three[2][k]) / 3);
       const { n, dist } = ground.locate(x, y);
       if (dist < 8 && n > path.right + 0.6 && n < path.left - 0.6) expect(h, `${x.toFixed(0)}, ${y.toFixed(0)}`).toBeLessThan(-0.1);
     }
+  });
+});
+
+describe('the real land', () => {
+  /** A road that climbs 8% across a steep mountainside and comes back above itself, on land measured a few metres wrong. */
+  const road = makeCurve({ radius: 14, angleDeg: 170, lead: 150, left: true, runout: 150 });
+  for (let i = 0; i < road.n; i++) road.z[i] = i * road.ds * 0.08;
+  const land = (x: number, y: number) => y * 0.5 + x * 0.1 + noise2(x / 25, y / 25, 3) * 4 + 6;
+  const path = makePath(road), ground = makeGround(path, 7, 1, land), spot = { x: 0, y: 0, psi: 0 };
+  const heightAt = (s: number, side: number, past: number, deep = 0) => {
+    pointAt(path, s, side < 0 ? path.right - past : path.left + past, spot);
+    return ground.at(spot.x, spot.y, s, deep);
+  };
+
+  it('leaves the road at its own height, whatever the measurements say', () => {
+    for (let s = 0; s <= path.length; s += 3) for (let n = path.right; n <= path.left; n += 1) {
+      pointAt(path, s, n, spot);
+      expect(ground.at(spot.x, spot.y, s)).toBeCloseTo(road.z[Math.round(s / road.ds)], 1);
+    }
+  });
+
+  it('is nearly level beside it, then climbs on one side and drops on the other', () => {
+    // Alone on its slope, so it gets the whole width.
+    const alone = makePath(curve(200)), slope = makeGround(alone, 7, 1, (_x, y) => y * 0.5);
+    for (let s = 0; s < 40; s += 10) {
+      const rise = (side: number, past: number) => {
+        const p = pointAt(alone, s, side < 0 ? alone.right - past : alone.left + past, { x: 0, y: 0, psi: 0 });
+        return slope.at(p.x, p.y, s, 0);
+      };
+      for (const side of [-1, 1]) for (const past of [6, 9, 11]) expect(Math.abs(rise(side, past)), `${s} ${side} ${past}`).toBeLessThan(2.2);
+      expect(rise(-1, 40)).toBeLessThan(-12);
+      expect(rise(1, 40)).toBeGreaterThan(12);
+    }
+  });
+
+  it('has no cliff anywhere, and is the measured land farther out', () => {
+    let steepest = 0;
+    for (let s = 0; s < path.length; s += 5) for (const side of [-1, 1]) for (let past = 1; past < 40; past++) {
+      if (ground.locate(spot.x, spot.y).dist < 3) continue;
+      steepest = Math.max(steepest, Math.abs(heightAt(s, side, past + 0.5) - heightAt(s, side, past)) / 0.5);
+    }
+    expect(steepest).toBeLessThan(2.6);
+    for (const [x, y] of [[-600, -700], [900, 700], [100, 1000]]) expect(Math.abs(ground.at(x, y) - land(x, y))).toBeLessThan(6);
+  });
+
+  it('keeps the fields under the strip where both are drawn, and close below its edge', () => {
+    const alone = makePath(curve(200)), slope = makeGround(alone, 7, 1, (_x, y) => y * 0.9);
+    const fields = finish(makeTerrain(slope, finish(freeWidth(alone)), 0.2)), position = fields.getAttribute('position'), index = fields.index!;
+    let [above, below] = [-Infinity, 0];
+    const near = Array.from({ length: position.count }, (_, i) => slope.locate(position.getX(i), -position.getZ(i)).dist < 26);
+    for (let i = 0; i < index.count; i += 3) if (near[index.getX(i)]) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) for (const t of [0, 0.5]) {
+      const [x, h, z] = (['getX', 'getY', 'getZ'] as const).map((get) => position[get](index.getX(i + a)) * (1 - t) + position[get](index.getX(i + b)) * t);
+      const { s, n } = slope.locate(x, -z), past = pastEdge(alone, n);
+      if (s < 0 || s > alone.length || past < 5 || past > 16) continue;
+      const over = h - slope.at(x, -z, s, 1);
+      above = Math.max(above, over);
+      if (past > 15.9) below = Math.min(below, over);
+    }
+    expect(above).toBeLessThan(0.15);
+    expect(below).toBeGreaterThan(-0.5);
+  }, 30_000);
+
+  it('is never built on top of the road', () => {
+    const fields = finish(makeTerrain(ground, finish(freeWidth(path)), 0.2)), [position, index] = [fields.getAttribute('position'), fields.index!];
+    for (let i = 0; i < index.count; i += 3) {
+      const [x, h, y] = ['getX', 'getY', 'getZ'].map((get) => [0, 1, 2].reduce((sum, k) => sum + position[get as 'getX'](index.getX(i + k)), 0) / 3);
+      const { s, n, dist } = ground.locate(x, -y);
+      if (dist < 8 && s > 0 && s < path.length && n > path.right + 0.6 && n < path.left - 0.6) expect(h - roadHeight(path, s)).toBeLessThan(-0.05);
+    }
+  });
+});
+
+describe('a town', () => {
+  const path = makePath(curve(80));
+  const side = (ground: ReturnType<typeof makeGround>, s: number, past: number) => {
+    const p = pointAt(path, s, path.right - past, { x: 0, y: 0, psi: 0 });
+    return ground.at(p.x, p.y, s, 0);
+  };
+  it('has a kerb and a level pavement where the country has a ditch', () => {
+    const town = makeGround(path, 7, 0, undefined, 1), country = makeGround(path, 7, 0);
+    for (const past of [0.3, 1, 1.9]) expect(side(town, 60, past)).toBeCloseTo(0.13, 1);
+    expect(side(country, 60, 1.9)).toBeLessThan(-0.05);
+    expect(side(town, 60, 9)).toBeCloseTo(side(country, 60, 9), 5);
+  });
+  it('can begin halfway along the road, gently', () => {
+    const ground = makeGround(path, 7, 0, undefined, (x) => (x > 30 ? 1 : 0));
+    expect(ground.town(0, -1)).toBe(0);
+    expect(ground.town(60, -1)).toBe(1);
+    for (let s = 0; s < 80; s++) expect(Math.abs(ground.town(s + 1, 1) - ground.town(s, 1))).toBeLessThan(0.1);
   });
 });
 

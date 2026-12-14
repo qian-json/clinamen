@@ -47,3 +47,7 @@ export function worstGrip(grip: number, id?: SurfaceId): number {
   const { least, grip: usual } = id ? surface(id) : { least: Math.min(0.875, 0.434 + 0.551 * grip), grip: 1 };
   return Math.max(Math.min(grip, SLICKEST), (grip * least) / usual);
 }
+
+/** The grip a setup should be planned for. */
+export const leastGrip = ({ grip, surface: id, least }: { grip: number; surface?: SurfaceId; least?: number }): number =>
+  least ?? worstGrip(grip, id);

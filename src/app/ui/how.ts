@@ -15,6 +15,7 @@ const link = (text: string, href: string) => el('a', { href, target: '_blank', r
 /** What each source gave us, in a few words. */
 const SOURCES: readonly [what: string, name: string, href: string][] = [
   ['Speeds on curve signs', 'MUTCD, 2023, section 2C.59', 'https://mutcd.fhwa.dot.gov/pdfs/11th_Edition/Chapter2c.pdf'],
+  ['Posted curve speeds', 'Sign Faces, Utah Department of Transportation', 'https://services.arcgis.com/pA2nEVnB6tquxgOW/arcgis/rest/services/Sign_Faces/FeatureServer'],
   ['Where curve signs stand', 'Texas Transportation Institute, 2007', 'https://library.ctr.utexas.edu/hostedPDFs/tti/0-5439-1.pdf'],
   ['2.5 seconds to react', 'Texas Roadway Design Manual', 'https://www.txdot.gov/manuals/des/rdw/chapter-4--basic-design-criteria/4-11-sight-distance/4-11-1-stopping-sight-distance.html'],
   ['Grip in rain, and worn tires', 'AAA, 2018', 'https://newsroom.aaa.com/wp-content/uploads/2019/06/Tire-Study-Report.pdf'],
@@ -35,9 +36,10 @@ export function createHow(): How {
     el('h2', { id: 'how-title' }, 'How we know'),
     el('p', '', 'Each sign stands where an ordinary driver would start to slow down for that curve. A bigger sign needs more road. White means that speed is fine.'),
     el('p', '', 'The curve comes from the real shape of your road. Its speed follows the rule US curve signs are set by, or lower when the road is slippery. Then come 2.5 seconds to notice and react, and gentle braking. Downhill counts in full, uphill counts as level.'),
+    el('p', '', 'On dry roads, that speed was within 5 mph of 136 out of 154 real curve signs in Utah. Nobody has checked the distances on a real road.'),
     el('p', '', 'The sign leaves room for a worse day than usual. So on a good day, someone can ignore it and still get round.'),
-    el('p', '', 'On the table, a simulated car with your car’s size and weight checks all that. Your tires matter more.'),
-    el('p', '', 'The map can’t see ice, potholes, other cars or how a curve is banked. Its curves are drawn by hand and its hills are coarse, so a short bend can be off. Grip numbers come from tests, or are our estimates where we found none.'),
+    el('p', '', 'A simulated car checks all that. Your tires matter more than its size.'),
+    el('p', '', 'The map can’t see ice, potholes, other cars or how a curve is banked. Its curves and hills are coarse, so a short bend can be off. Grip numbers come from tests, or are our estimates where we found none.'),
     el('p', 'how-model', 'So this is a model. A real road can be better or worse, and nobody can promise you a safe speed.'),
     el('p', '', 'Your searches, the map’s rough center and the map squares you look at go to VersaTiles, with Photon and OpenStreetMap as spares. Amazon sends heights, and Open-Meteo gets a rough location for weather. Your choices stay in this browser. A link says where its curve is.'),
     unit,
