@@ -4,7 +4,7 @@ import { findCurves, rankTraps, type Trap } from './curves';
 import { keepsLeft } from './leftHand';
 import { RoadError, timeLimit } from './net';
 import { isNameless, Network, sameRoad, snapAll, type Path, type Snap } from './network';
-import { ironed, isCurve, isRealCurve, type Surroundings } from './real';
+import { ironed, isCurve, isRealCurve, windings, type Surroundings } from './real';
 import { GRAIN, LANE, lengthOf, type RealCurve } from './realCurve';
 import { smooth, type SmoothedRoad } from './smooth';
 import { loadTile, ROAD_KINDS, type RoadKind, type RoadLine } from './tiles';
@@ -145,11 +145,15 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
       return oneWay ? [side ? [along(start), along(end)] : [along(-end), along(-start)]] : [];
     }),
   );
-  const traps = rankTraps(findCurves(line), length, { usual: usual ?? USUAL[road.kind] * (road.link ? 0.6 : 1), grip, oneWay: road.oneWay !== 0, split });
   const around = surroundings(network, grid, metres, road, length, [behind, ahead].map(({ pieces }, side) => ({ pieces, along: (units: number) => along(side ? units : -units) })));
+  const all = findCurves(line);
+  const winding = windings(all, around);
+  const traps = rankTraps(all, length, { usual: usual ?? USUAL[road.kind] * (road.link ? 0.6 : 1), grip, oneWay: road.oneWay !== 0, split, winding });
   const curves = traps.flatMap((trap): RoadCurve[] => {
     const [a, b] = trap.forward ? [trap.start, trap.end] : [length - trap.end, length - trap.start];
-    if (a < from - MISMATCH || b > to + MISMATCH || !isCurve(trap) || !isRealCurve({ ...trap, start: a, end: b }, around)) return [];
+    if (a < from - MISMATCH || b > to + MISMATCH) return [];
+    const winds = winding.some(([first, last]) => a >= first - 1 && b <= last + 1);
+    if (!winds && (!isCurve(trap) || !isRealCurve({ ...trap, start: a, end: b }, around))) return [];
     return [{ ...trap, at: path[index((a + b) / 2)], path: path.slice(index(a), index(b) + 1) }];
   });
   return {

@@ -35,7 +35,7 @@ Names in a link come from strangers. `decodeShare` trims them but doesn't remove
 | `cutCurve(road, curve, options)` | One curve with up to 400 m before it and 180 m after, down the middle of your lane. A `RealCurve`. |
 | `toRoad(curve)` | The `Road` from `sim/types.ts`, one point per metre. |
 | `addHeights(curve)` | The same curve with hills. Optional. See limits. |
-| `onMap(curve)` | Its points as `lat` and `lon`, for drawing. Null for shared roads. |
+| `onMap(curve)` | Its points as `lat` and `lon`, for drawing. Null for a road from an old link, which doesn't say where it is. |
 
 Anything that goes wrong is a `RoadError` with a `reason` and a `message` you can show. `wasStopped(error)` means a newer request replaced it, so show nothing.
 
@@ -44,7 +44,7 @@ Good to know about a picked road:
 - Every curve it offers is on the road that was tapped, with the same name or number. The drive itself can start or end on a joining street. `path` covers only the tapped road, `line` the whole drive.
 - It never follows a one-way piece against traffic. Where a two-way road splits into two sides, only the side you'd be on is offered.
 - Street corners are never offered: anything under 16 m radius that turns less than 115 degrees. A drive never includes one under 8 m.
-- Nor is anything else that only looks like a curve in the map's line: roundabouts and the way into them, places to turn back, turns at a junction, slip roads, the spot where a road splits into its two sides, and kinks too short to be a bend. `real.ts` has the rules. They were set by looking at the six worst curves in each of 16 towns, from Katy and San Francisco to Bergen and Canberra.
+- Nor is anything else that only looks like a curve in the map's line: roundabouts and the way into them, places to turn back, turns at a junction, slip roads, the spot where a road splits into its two sides, and kinks too short to be a bend. `real.ts` has the rules. They were set by looking at the six worst curves in each of 16 towns, from Katy and San Francisco to Bergen and Canberra. Two kinds of bends as tight as a corner do count (`windings`): four or more in a row, left and right in turn with no junction between them, like Lombard Street, and a two-way hairpin that turns right back, like the Stelvio's.
 - Where a straight road splits into its two sides, the line is drawn straight through, so nobody brakes for a bend that isn't there.
 - A drive ends at a roundabout. Tapping one throws a `RoadError` that says to tap a road leading into it. A big circle drawn as many separate pieces, like Columbus Circle, isn't recognised and simply has no curves.
 
@@ -109,7 +109,7 @@ A tile is 2 to 100 KB in most places and about 350 KB in the middle of a big cit
 - What someone types goes to VersaTiles, and to Photon if VersaTiles doesn't answer. Nowhere else.
 - The tile servers can tell which map squares were looked at, as with any online map.
 - Nothing is saved. Tiles and answers are kept in memory until the page closes.
-- A link holds the shape of the road, the road name, speed and grip. It leaves out coordinates and the town. A very distinctive shape plus a real road name could still be recognised.
+- A link holds the shape of the road, its hills, its name, its coordinates, speed and grip. Without the place and the hills a friend would see another answer than you did. Old links without them still open. `encodeShare` leaves the place out when the curve has no `at`.
 
 ## Limits
 

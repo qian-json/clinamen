@@ -1,5 +1,8 @@
-/** Miles or kilometres, chosen once and used everywhere. */
-import { metresToFeet, mpsToKmh, mpsToMph, type UnitSystem } from '../core/sim';
+/**
+ * Miles or kilometres, used everywhere. They go by the country of the road someone looks at, because that's what its signs
+ * say, until someone chooses for themselves. Before there's any road they go by the browser's language.
+ */
+import { kmhToMps, metresToFeet, mphToMps, mpsToKmh, mpsToMph, type UnitSystem } from '../core/sim';
 
 const guess = (): UnitSystem => {
   const region = new Intl.Locale(globalThis.navigator?.language || 'en-US').maximize().region ?? 'US';
@@ -8,12 +11,29 @@ const guess = (): UnitSystem => {
 
 export const units = {
   now: guess(),
+  /** They picked these themselves, so no country changes them. */
+  chosen: false,
   listeners: new Set<() => void>(),
   flip(): void {
-    units.now = units.now === 'us' ? 'metric' : 'us';
-    units.listeners.forEach((tell) => tell());
+    units.chosen = true;
+    change(units.now === 'us' ? 'metric' : 'us');
+  },
+  /** They look at a road where the signs are in miles, or aren't. */
+  follow(miles: boolean): void {
+    if (!units.chosen) change(miles ? 'us' : 'metric');
   },
 };
+
+function change(next: UnitSystem): void {
+  if (next === units.now) return;
+  units.now = next;
+  units.listeners.forEach((tell) => tell());
+}
+
+/** What speeds go up in, in metres a second: the steps that speed limits come in. */
+export const speedStep = (): number => (units.now === 'us' ? mphToMps(5) : kmhToMps(10));
+/** The nearest of those. */
+export const roundSpeed = (mps: number): number => Math.max(1, Math.round(mps / speedStep())) * speedStep();
 
 export const speedNumber = (mps: number): string => `${Math.round(units.now === 'us' ? mpsToMph(mps) : mpsToKmh(mps))}`;
 export const speedUnit = (): string => (units.now === 'us' ? 'mph' : 'km/h');

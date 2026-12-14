@@ -74,6 +74,11 @@ export interface LandMap {
   focus(spot: Spot | null): void;
   /** Parts of the page that cover the map, so no name hides half under them. */
   covered: readonly Box[];
+  /**
+   * Draws the same picture again for a moment. After a pause the graphics chip needs a few hundredths of a second to wake up,
+   * and that should be over when something starts to move.
+   */
+  rouse(): void;
   /** Stops drawing while something else has the screen. */
   rest(resting: boolean): void;
   /** Share of the land in view that has arrived. */
@@ -99,6 +104,8 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
   canvas.setAttribute('aria-label', 'Map. Arrow keys move it, plus and minus zoom, and Enter picks the road in the middle.');
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.autoClearColor = false;
+  // Looking for mistakes in the shaders means waiting for each one.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   const chip = renderer.getContext().getParameter(renderer.getContext().getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? renderer.getContext().RENDERER) as string;
   const light = matchMedia('(pointer: coarse)').matches || /intel|swiftshader|llvmpipe|mali|adreno/i.test(chip);
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -124,7 +131,10 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
   Object.assign(eye.pose, homeAt, { distance: 24_000 });
   const route = createRoute(ground);
   const walkers = createWalkers();
-  const signs = createSigns((spot) => options.onSign(spot), (spot) => options.onNear(spot));
+  const signs = createSigns((spot) => options.onSign(spot), (spot) => {
+    map.rouse();
+    options.onNear(spot);
+  });
   scene.add(sky.mesh, land.mesh, roads.group, route.group);
   const pin = document.createElement('div');
   pin.className = 'map-pin';
@@ -142,6 +152,7 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
   let [online, flying] = [false, false];
   let diving = false;
   let walking = false;
+  let rousedUntil = 0;
   let sharpness = makeResolution(1, 1, () => {});
   let pinned: Point | null = null;
   let motion: ((now: number, dt: number) => boolean) | null = null;
@@ -167,7 +178,7 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     const moving = paint(now);
     sharpness.drawn();
     if (sharpness.settle(!(motion || moving || changing || walking || fingers.size))) fitCanvas();
-    if (motion || moving || changing || walking) redraw();
+    if (motion || moving || changing || walking || now < rousedUntil) redraw();
     walking = false;
   }
 
@@ -343,15 +354,15 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     const all = [...fingers.values()];
     return { x: all.reduce((sum, p) => sum + p.x, 0) / all.length, y: all.reduce((sum, p) => sum + p.y, 0) / all.length };
   };
-  canvas.addEventListener('pointerdown', keep);
-  canvas.addEventListener('pointermove', keep);
+  host.addEventListener('pointerdown', keep);
+  host.addEventListener('pointermove', keep);
   const lift = (event: PointerEvent) => fingers.delete(event.pointerId);
   addEventListener('pointerup', lift);
   addEventListener('pointercancel', lift);
 
   let pointer = 'mouse';
   let aimed = () => {};
-  canvas.addEventListener('pointerdown', (event) => {
+  host.addEventListener('pointerdown', (event) => {
     pointer = event.pointerType;
     aimMark.classList.remove('on');
   });
@@ -400,7 +411,7 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     leave() {},
     choose: () => aim(eye.width / 2, eye.height / 2, FINGER)(),
     nudge: (dx, dy, zoom) => glide(dx, dy, zoom),
-  });
+  }, host);
 
   function fitCanvas(): void {
     ratio = sharpness.scale;
@@ -555,6 +566,10 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
       if (!spot || !signs.focus(spot)) canvas.focus({ preventScroll: true });
     },
     covered: [],
+    rouse() {
+      rousedUntil = performance.now() + 300;
+      redraw();
+    },
     rest(quiet) {
       resting = quiet;
       if (quiet) {

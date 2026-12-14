@@ -38,7 +38,7 @@ const GRAVITY = 9.81;
 const WIDEST = 700;
 const SMALLEST_ANGLE = 14;
 const FLAT_SPOT = 16;
-/** Tighter than this, in metres, it's a street corner or a kink in the map. A drive starts after it or ends before it. */
+/** Tighter than this, in metres, it's nearly always a street corner or a kink in the map. A drive starts after it or ends before it. */
 const TIGHTEST = 8;
 /** On a dry day people take bends at about a quarter of a g, and brake for them at about 2 m/s each second. */
 const DRY_CORNER = 0.25 * GRAVITY;
@@ -145,6 +145,8 @@ export interface RankOptions {
   oneWay?: boolean;
   /** Stretches of a two-way road where the way back runs on its own lanes, so these points don't show it. */
   split?: readonly (readonly [number, number])[];
+  /** Stretches where bends as tight as a street corner are part of the road. */
+  winding?: readonly (readonly [number, number])[];
 }
 
 /** The road each curve can use. Null when there's too little of it to judge the curve, or to drive it. */
@@ -162,7 +164,7 @@ function roomFor(trap: Curve & { limit: number }, all: readonly (Curve & { limit
 }
 
 /** All the curves, worst trap first, looking at both directions of travel. */
-export function rankTraps(curves: readonly Curve[], length: number, { usual, grip = 0.12, oneWay = false, split = [] }: RankOptions): Trap[] {
+export function rankTraps(curves: readonly Curve[], length: number, { usual, grip = 0.12, oneWay = false, split = [], winding = [] }: RankOptions): Trap[] {
   const directions = oneWay ? [true] : [true, false];
   return directions
     .flatMap((forward) => {
@@ -176,7 +178,8 @@ export function rankTraps(curves: readonly Curve[], length: number, { usual, gri
         const surprise = brakeAhead - (arrival ** 2 - habit ** 2) / (2 * DRY_BRAKE);
         return { ...curve, forward, arrival, limit, brakeAhead, surprise };
       });
-      const walls = met.filter((c) => c.radius < TIGHTEST).map((c): readonly [number, number] => [c.start, c.end]);
+      const winds = winding.map(([from, to]) => (forward ? [from, to] : [length - to, length - from]));
+      const walls = met.filter((c) => c.radius < TIGHTEST && !winds.some(([from, to]) => c.start >= from - 1 && c.end <= to + 1)).map((c): readonly [number, number] => [c.start, c.end]);
       if (!forward) walls.push(...split.map(([from, to]) => [length - to, length - from] as const));
       return met.flatMap((trap): Trap[] => {
         const room = roomFor(trap, met, length, walls);

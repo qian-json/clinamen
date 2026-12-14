@@ -1,17 +1,13 @@
 /**
- * The page's address: which curve is open, what's set, and whether it's being driven. It holds the curve's shape, so the link
- * opens anywhere without a map. Like the share code inside it, it doesn't say where the road is.
+ * The page's address: which curve is open and what's set. It's also the link people share, so it holds everything the answer
+ * depends on: the curve's shape, its hills and its place. It always opens on the table, also when it was copied on a drive.
  */
 import type { OwnCar } from '../../core/cars';
-import { builtInCurve, decodeShare, encodeShare, type RealCurve } from '../../core/road';
-import { gripOn, SURFACES } from '../../core/sim';
+import { addHeights, builtInCurve, decodeShare, encodeShare, type RealCurve } from '../../core/road';
+import { gripOn, kmhToMps, mphToMps, mpsToKmh, mpsToMph, SURFACES } from '../../core/sim';
+import { settleRoad } from '../drive/course';
 import type { TableVisit } from '../table/table';
 import { aCar, aSurface, aTyre, SPEC_KEYS, starter } from '../ui/choices';
-
-export interface Address {
-  visit: TableVisit;
-  driving: boolean;
-}
 
 /** A starter is just its shape. A real car is its shape, its numbers and its name. */
 const writeCar = ({ name, shape, spec }: OwnCar): string =>
@@ -23,26 +19,39 @@ function readCar(text: string | null): OwnCar | null {
   return aCar({ shape, name: rest.slice(SPEC_KEYS.length).join('~'), spec: Object.fromEntries(SPEC_KEYS.map((key, i) => [key, Number(rest[i])])) });
 }
 
-export function writeAddress({ curve, name, speed, surface, car, tyres }: TableVisit, driving: boolean): string {
-  const code = encodeShare({ road: { ...curve, name }, speed, grip: gripOn(surface, tyres) });
-  const rest = new URLSearchParams({ road: surface, tires: tyres, car: writeCar(car), ...(driving ? { drive: '' } : {}) });
+/** The hills each road was answered with, for curves that don't hold them themselves. */
+const hills = new WeakMap<RealCurve, number[]>();
+
+/** Waits until a curve's road is settled and keeps its hills for the address. Flat ones too, when that's what the answer went by. */
+export async function keepHills(curve: RealCurve): Promise<void> {
+  if (curve.heights || !curve.at || hills.has(curve)) return;
+  const flat = (await settleRoad(curve)).z.every((z) => z === 0);
+  const { heights } = flat ? { heights: curve.points.map(() => 0) } : await addHeights(curve);
+  if (heights) hills.set(curve, heights);
+}
+
+export function writeAddress({ curve, name, speed, surface, car, tyres }: TableVisit): string {
+  const code = encodeShare({ road: { ...curve, name, heights: curve.heights ?? hills.get(curve) }, speed, grip: gripOn(surface, tyres) });
+  const rest = new URLSearchParams({ road: surface, tires: tyres, car: writeCar(car) });
   return `#${code}&${rest}`;
 }
 
+/** Links round speeds to a hundredth, and 35 mph a hair too fast can need a sign where 35 doesn't. So back to the whole number it was. */
+function wholeSpeed(speed: number): number {
+  const near = [mphToMps(Math.round(mpsToMph(speed))), kmhToMps(Math.round(mpsToKmh(speed)))].sort((a, b) => Math.abs(a - speed) - Math.abs(b - speed))[0];
+  return Math.abs(near - speed) < 0.006 ? near : speed;
+}
+
 /** Null for an address without a curve, and for one that's damaged. `fallback` fills in what a short link doesn't say. */
-export function readAddress(hash: string, fallback: Pick<TableVisit, 'car' | 'tyres'>, at?: RealCurve['at']): Address | null {
+export function readAddress(hash: string, fallback: Pick<TableVisit, 'car' | 'tyres'>): TableVisit | null {
   const [code, ...rest] = hash.replace(/^#/, '').split('&');
   const shared = decodeShare(code);
-  const road = shared && (typeof shared.road === 'string' ? builtInCurve(shared.road) : shared.road);
-  if (!shared || !road) return null;
+  const curve = shared && (typeof shared.road === 'string' ? builtInCurve(shared.road) : shared.road);
+  if (!shared || !curve) return null;
   const said = new URLSearchParams(rest.join('&'));
-  const curve: RealCurve = at ? { ...road, at } : road;
   return {
-    visit: {
-      curve, name: curve.name, place: curve.place, speed: shared.speed,
-      surface: aSurface(said.get('road')) ?? [...SURFACES].sort((a, b) => Math.abs(a.grip - shared.grip) - Math.abs(b.grip - shared.grip))[0].id,
-      car: readCar(said.get('car')) ?? fallback.car, tyres: aTyre(said.get('tires')) ?? fallback.tyres,
-    },
-    driving: said.has('drive'),
+    curve, name: curve.name, place: curve.place, speed: wholeSpeed(shared.speed),
+    surface: aSurface(said.get('road')) ?? [...SURFACES].sort((a, b) => Math.abs(a.grip - shared.grip) - Math.abs(b.grip - shared.grip))[0].id,
+    car: readCar(said.get('car')) ?? fallback.car, tyres: aTyre(said.get('tires')) ?? fallback.tyres,
   };
 }

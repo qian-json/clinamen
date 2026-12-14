@@ -14,13 +14,15 @@ export interface Place extends LatLon {
   detail: string;
   /** True when the result is itself a road, so it's worth snapping to straight away. */
   isRoad: boolean;
+  /** Two letters, when the answer says. */
+  country?: string;
 }
 
 export interface SearchOptions {
   signal?: AbortSignal;
   /** Set this when searching on each keystroke. It keeps the spare out of it. */
   typing?: boolean;
-  /** Prefer results near here. Only pass a spot the person is already looking at on the map. */
+  /** Prefer roads near here. Only pass a place the person went to themselves. Towns don't go by it, so New York is always New York. */
   near?: LatLon;
   limit?: number;
 }
@@ -42,11 +44,14 @@ const NOT_DRIVEN = new Set(['cycleway', 'path', 'footway', 'steps', 'pedestrian'
 /** Words that say someone means a road. As a first word they're usually something else, as in St Louis or Pass Christian. */
 const ROAD_WORDS = /\S\s+(road|rd|street|st|drive|dr|avenue|ave|lane|ln|highway|hwy|freeway|fwy|boulevard|blvd|parkway|pkwy|pass|way|route|expressway|turnpike|trail|loop)\b|^(us|i|fm|sr|cr|route|highway|hwy|[a-z]{2})[ -]?\d+\b/i;
 
+/** Is that the name of a road, as far as anyone can tell from the words? */
+export const isRoadName = (text: string): boolean => ROAD_WORDS.test(text);
+
 /** Roads first for someone who typed a road, and towns first for anyone else. Otherwise the server's own order stays. */
 function inOrder(query: string, places: readonly Found[]): Place[] {
-  const wantsRoad = ROAD_WORDS.test(query);
+  const wantsRoad = isRoadName(query);
   const worth = ({ isRoad, isTown, isQuiet }: Found) => (wantsRoad ? (isRoad ? (isQuiet ? 1 : 2) : 0) : isTown ? 2 : isRoad && !isQuiet ? 1 : 0);
-  return [...places].sort((a, b) => worth(b) - worth(a)).map(({ name, detail, lat, lon, isRoad }) => ({ name, detail, lat, lon, isRoad }));
+  return [...places].sort((a, b) => worth(b) - worth(a)).map(({ name, detail, lat, lon, isRoad, country }) => ({ name, detail, lat, lon, isRoad, country }));
 }
 
 interface Found extends Place {
@@ -68,7 +73,7 @@ export function readPlaces(answer: unknown): Found[] {
     const isRoad = about.osm_key === 'highway';
     if (isRoad && NOT_DRIVEN.has(word(about.osm_value))) return [];
     const isTown = about.osm_key === 'place' && ['city', 'district', 'county', 'state'].includes(word(about.type));
-    return [{ name, detail: detail.join(', '), lat, lon, isRoad, isTown, isQuiet: about.osm_value === 'service' }];
+    return [{ name, detail: detail.join(', '), lat, lon, isRoad, isTown, isQuiet: about.osm_value === 'service', country: word(about.countrycode) || undefined }];
   });
 }
 
@@ -85,8 +90,10 @@ function withoutRepeats<T extends Place>(places: readonly T[]): T[] {
 }
 
 async function ask(query: string, { typing, near, limit = 6 }: SearchOptions, signal: AbortSignal): Promise<Place[]> {
-  const params = new URLSearchParams({ q: query, limit: `${limit * 2}`, lang: 'en' });
-  if (near) {
+  const wantsRoad = isRoadName(query);
+  // The same street name comes back once per block, so it takes more answers to hear of other towns.
+  const params = new URLSearchParams({ q: query, limit: `${limit * (wantsRoad ? 6 : 2)}`, lang: 'en' });
+  if (near && wantsRoad) {
     // Rounded to about 10 km. Plenty for "which Main Street", and no more exact than it needs to be.
     params.set('lat', near.lat.toFixed(1));
     params.set('lon', near.lon.toFixed(1));

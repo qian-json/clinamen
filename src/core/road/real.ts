@@ -20,6 +20,40 @@ export function isCurve({ start, end, radius, angle }: Pick<Curve, 'start' | 'en
   return radius >= CORNER.radius || angle > CORNER.angle;
 }
 
+/**
+ * Bends as tight as a street corner that are real all the same. Either a few of them in a row, one way and the other, like
+ * Lombard Street's, or a road that turns right back on itself, like the top of the Stelvio. The gap is in metres.
+ */
+const WINDING = { radius: 27, angle: 35, gap: 45, least: 4 } as const;
+const HAIRPIN = { angle: 140, clear: 15 } as const;
+
+/** The stretches of the road, in metres along, where tight bends count. No other road may join or leave in between, or it's corners after all. */
+export function windings(curves: readonly Curve[], near: Surroundings): [number, number][] {
+  const found: [number, number][] = [];
+  const close = (row: readonly Curve[]) => {
+    if (row.length >= WINDING.least && !joined(near, row[0].end, row[row.length - 1].start)) found.push([row[0].start, row[row.length - 1].end]);
+  };
+  let row: Curve[] = [];
+  for (const curve of curves) {
+    const last = row[row.length - 1];
+    if (curve.radius < WINDING.radius && curve.angle > WINDING.angle) {
+      if (last && (curve.start - last.end > WINDING.gap || curve.left === last.left)) {
+        close(row);
+        row = [];
+      }
+      row.push(curve);
+    } else {
+      close(row);
+      row = [];
+    }
+    const { start, end, angle, radius } = curve;
+    const oneWay = near.oneWay.some(([a, b]) => a <= end && b >= start);
+    if (radius < CORNER.radius && angle > HAIRPIN.angle && !oneWay && !joined(near, start - HAIRPIN.clear, end + HAIRPIN.clear)) found.push([start, end]);
+  }
+  close(row);
+  return found;
+}
+
 /** Any road around there, in the same metres. */
 export interface Neighbour {
   points: readonly Point[];
@@ -109,6 +143,15 @@ function spot({ path, along }: Pick<Surroundings, 'path' | 'along'>, s: number):
   while (i < along.length - 1 && along[i] < s) i++;
   const t = Math.max(0, Math.min(1, (s - along[i - 1]) / (along[i] - along[i - 1] || 1)));
   return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, y: path[i - 1].y + (path[i].y - path[i - 1].y) * t };
+}
+
+/** Does any other road join, cross or leave between these two spots? */
+function joined(near: Surroundings, from: number, to: number): boolean {
+  const here = near.path.filter((_, i) => near.along[i] > from && near.along[i] < to);
+  return near.roads.some(({ points }) => points.some((p, i) => here.some((q) => apart(p, q) < 2) && [-1, 1].some((way) => {
+    const next = reach(points, i, way);
+    return next && !onPath(near, next, from - 60, to + 60);
+  })));
 }
 
 /** Does another road, at least as big, join or leave close to this spot? */

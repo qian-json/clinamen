@@ -25,7 +25,7 @@ export function liftFor(curve: RealCurve, back: number, width: number, height: n
   const shape = shapeFor(width, height);
   const block = BLOCKS[shape];
   const real = toRoad(curve);
-  const cut = cutOut(wholeRoad(curve), shape, !!curve.leftHand);
+  const cut = cutOut(wholeRoad(curve), shape, !!curve.leftHand, curve.start);
   const view = viewFor(block, cut, back);
 
   const angle = angleFor(shape, cut.left);

@@ -1,4 +1,4 @@
-.map-page { position: fixed; inset: 0; overflow: hidden; background: var(--sky); }
+.map-page { position: fixed; inset: 0; overflow: hidden; }
 #map { position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s; }
 .ready #map { opacity: 1; }
 #map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -12,9 +12,15 @@
 /* Thick enough to hide a jump to somewhere far away. */
 .cloud { position: absolute; inset: 0; z-index: 4; pointer-events: none; opacity: 0; background: var(--sky); transition: opacity 0.55s; }
 .cloud.on { opacity: 1; transition-duration: 0.22s; }
+/* A sign that keeps being planted, for the moment there's no land to see yet. */
+.cloud i { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px; border-radius: 7px; background: var(--yellow); box-shadow: inset 0 0 0 2px var(--yellow), inset 0 0 0 4.5px var(--ink); opacity: 0; transform: rotate(45deg); }
+.cloud.on i { animation: planting 0.7s 0.15s infinite alternate cubic-bezier(0.4, 0, 0.3, 1); }
+@keyframes planting { from { opacity: 0.35; transform: translateY(10px) rotate(45deg) scale(0.72); } to { opacity: 1; transform: rotate(45deg); } }
 
-.top { position: absolute; z-index: 10; left: var(--edge); top: max(26px, env(safe-area-inset-top)); width: min(400px, calc(100vw - 2 * var(--edge))); }
-.name { display: block; margin: 0 0 clamp(14px, 2.4vh, 26px); padding: 4px 0 0; border: 0; background: none; font-weight: 800; font-size: 19px; line-height: 1.2; letter-spacing: -0.01em; }
+.top { position: absolute; z-index: 10; left: var(--edge); top: max(26px, env(safe-area-inset-top)); width: min(400px, calc(100vw - 2 * var(--edge))); pointer-events: none; }
+/* Between the words, a finger reaches the map, and on a phone the link in the corner. */
+.name, .search-box { pointer-events: auto; }
+.name { display: block; width: fit-content; margin: 0 0 clamp(14px, 2.4vh, 26px); padding: 4px 0 0; border: 0; background: none; font-weight: 800; font-size: 19px; line-height: 1.2; letter-spacing: -0.01em; }
 h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(16px, 3vh, 30px); font-weight: 850; font-size: clamp(40px, min(5.6vw, 11.5vh), 88px); line-height: 0.95; letter-spacing: -0.035em; text-wrap: balance; }
 .used h1 { display: none; }
 .used .name { margin-bottom: 10px; }
@@ -36,7 +42,7 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .search-clear:hover { background: rgb(255 255 255 / 0.16); }
 .busy .search > .icon { animation: look 0.9s infinite alternate ease-in-out; }
 @keyframes look { from { transform: translate(-2px, 1px); } to { transform: translate(3px, -2px); } }
-.places { list-style: none; position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); border-radius: 12px; overflow: hidden; background: var(--lacquer); box-shadow: 0 18px 40px -14px rgb(20 33 43 / 0.6); }
+.places { list-style: none; position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); border-radius: 12px; overflow: hidden auto; overscroll-behavior: contain; background: var(--lacquer); box-shadow: 0 18px 40px -14px rgb(20 33 43 / 0.6); }
 .places li { min-height: 52px; padding: 10px 18px 7px; cursor: pointer; display: grid; align-content: center; line-height: 1.2; }
 .places li + li { border-top: 1px solid #d3dde5; }
 .places b { font-weight: 750; font-size: 18px; }
@@ -52,7 +58,7 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .signs.gone { opacity: 0; }
 /* The foot of the pole is at 0, 0. The button is at least a fingertip wide, whatever the size of the drawing. */
 .sign { --size: 1; --wide: max(44px, 44px * var(--size)); position: absolute; left: calc(var(--wide) / -2); top: calc(var(--size) * -57px); width: var(--wide); height: max(44px, 57px * var(--size)); padding: 0; border: 0; background: none; pointer-events: none; will-change: transform; }
-.sign.up { pointer-events: auto; }
+.sign.up { pointer-events: auto; touch-action: none; }
 .sign svg { position: absolute; left: 50%; top: 0; width: 44px; height: 57.2px; margin-left: -22px; overflow: visible; transform-origin: 50% 0; opacity: 0; transform: translateY(calc(57px * var(--size))) scale(0.1); transition: transform 0.24s ease-in, opacity 0.12s 0.1s; filter: drop-shadow(0 2px 2px rgb(10 25 45 / 0.35)); }
 .sign.up svg { opacity: 1; transform: scale(var(--size)); transition: transform 0.5s var(--plant) var(--late, 0ms), opacity 0.08s var(--late, 0ms); }
 .pole { fill: none; stroke: #47525d; stroke-width: 6; }
@@ -61,14 +67,16 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .way { fill: none; stroke: var(--ink); stroke-width: 9; stroke-linejoin: round; }
 .tip { fill: var(--ink); }
 .fine .back { fill: #fff; }
-.sign::after { content: "Tap"; position: absolute; left: 50%; top: calc(var(--size) * 44px - 6px); translate: -50% 0; margin-left: calc(var(--size) * 22px + 8px); padding: 5px 10px 2px; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 750; font-size: 15px; line-height: 1.2; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+.sign::after { content: attr(data-at); white-space: nowrap; position: absolute; left: 50%; top: calc(var(--size) * 44px - 6px); translate: -50% 0; margin-left: calc(var(--size) * 22px + 8px); padding: 5px 10px 2px; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 750; font-size: 15px; line-height: 1.2; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 /* Only until somebody does. */
 .hint .first { z-index: 9999 !important; }
-.hint .first.up::after { opacity: 1; transition-delay: 1.2s; animation: nudge 0.6s var(--out) 1.6s 2 alternate both; }
+.hint .first.up::after { content: "Tap"; opacity: 1; transition-delay: 1.2s; animation: nudge 0.6s var(--out) 1.6s 2 alternate both; }
 @keyframes nudge { from { transform: none; } to { transform: translateX(5px); } }
 .sign:focus-visible { outline: none; box-shadow: none; }
 .sign:focus-visible .back { fill: #fff; stroke: var(--ink); stroke-width: 9; }
-@media (hover: hover) { .sign.up:hover svg { transform: scale(calc(var(--size) * 1.14)); } }
+/* How fast this sign thinks you come, because it isn't the knob's number on a slower road. */
+.sign.up:focus-visible::after { opacity: 1; }
+@media (hover: hover) { .sign.up:hover { z-index: 9998 !important; } .sign.up:hover svg { transform: scale(calc(var(--size) * 1.14)); } .sign.up:hover::after { opacity: 1; } }
 
 .map-pin { position: absolute; left: 0; top: 0; pointer-events: none; opacity: 0; z-index: 4; }
 .map-pin.on { opacity: 1; }
@@ -84,8 +92,8 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 
 /* ---- the road dial, on a strip of the table's birch ---- */
 .dial {
-  --cell: 88px; --at: 0;
-  position: absolute; z-index: 10; left: 50%; bottom: max(26px, calc(env(safe-area-inset-bottom) + 14px)); width: calc(var(--cell) * 5 + 20px); margin-left: calc(var(--cell) * -2.5 - 10px); padding: 13px 10px 16px;
+  --cell: 88px; --knob: 84px; --at: 0;
+  position: absolute; z-index: 10; left: 50%; bottom: max(26px, calc(env(safe-area-inset-bottom) + 14px)); width: calc(var(--cell) * 5 + var(--knob) + 20px); margin-left: calc((var(--cell) * 5 + var(--knob) + 20px) / -2); padding: 13px 10px 16px;
 }
 .dial-wood {
   position: relative; display: flex; isolation: isolate;
@@ -115,19 +123,35 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .dial input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--cell); height: 130px; cursor: grab; }
 .dial input::-moz-range-thumb { width: var(--cell); height: 130px; border: 0; }
 .dial input:active { cursor: grabbing; }
+.dial > input:focus-visible { outline: none; box-shadow: none; }
+/* ---- the speed knob, the table's in small ---- */
+.knob { --size: 56px; position: absolute; right: 10px; top: 0; bottom: 0; width: var(--knob); padding-top: 12px; display: grid; justify-items: center; align-content: start; gap: 14px; cursor: grab; touch-action: none; }
+.knob::before { content: ""; position: absolute; left: 0; top: 16px; bottom: 20px; width: 1.5px; background: rgb(90 60 25 / 0.3); }
+.knob.held { cursor: grabbing; }
+.knob-face { position: relative; width: var(--size); height: var(--size); border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle closest-side, #f9fbfd 72%, #dfe7ed 75%, #fff 80%, #cfd9e1 100%); box-shadow: 0 0 0 1px rgb(20 33 43 / 0.12), 3px 7px 9px rgb(70 42 10 / 0.5), 1px 2px 3px rgb(70 42 10 / 0.5); }
+.knob-face b { font-weight: 800; font-size: 23px; line-height: 1; padding-top: 4px; font-variant-numeric: tabular-nums; }
+/* The mark on the rim that turns. */
+.knob-face i { position: absolute; inset: 0; transform: rotate(var(--turn)); transition: transform 0.2s var(--out); }
+.held .knob-face i { transition: none; }
+.knob-face i::before { content: ""; position: absolute; left: 50%; top: 1px; width: 4px; height: 8px; margin-left: -2px; border-radius: 2px; background: var(--ink); }
+.knob-unit { font-weight: 700; font-size: 16px; line-height: 1; white-space: nowrap; }
+.knob input { position: absolute; inset: 4px 6px; width: auto; height: auto; margin: 0; opacity: 0; pointer-events: none; }
 .dial:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 16px; box-shadow: 0 0 0 3px #fff; }
 
 .foot { position: absolute; z-index: 9; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 12px; font-size: 12px; border-radius: 10px 0 0 0; background: color-mix(in srgb, var(--lacquer) 88%, transparent); }
 .foot .credits { color: var(--ink-soft); }
 .how-link { position: absolute; z-index: 9; right: calc(var(--edge) - 12px); top: max(16px, env(safe-area-inset-top)); min-height: 44px; padding: 4px 12px 0; font-size: 16px; }
 /* The same, over the table and the drive, where there's hardly room for words. */
-.how-aside { position: fixed; z-index: 5; right: max(4px, calc(var(--edge) - 16px)); top: max(12px, env(safe-area-inset-top)); width: 44px; height: 44px; padding: 0; border: 0; background: none; font-weight: 800; font-size: 16px; line-height: 1; }
-.how-aside::before { content: ""; position: absolute; z-index: -1; inset: 9px; border-radius: 50%; background: rgb(246 250 253 / 0.72); box-shadow: inset 0 0 0 1.5px rgb(20 33 43 / 0.55); }
-.how-aside:hover::before { background: var(--lacquer); }
+.aside { position: fixed; z-index: 5; right: max(4px, calc(var(--edge) - 16px)); top: max(12px, env(safe-area-inset-top)); display: flex; }
+.aside-mark { position: relative; width: 44px; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; font-weight: 800; font-size: 16px; line-height: 1; }
+.aside-mark::before { content: ""; position: absolute; z-index: -1; inset: 9px; border-radius: 50%; background: rgb(246 250 253 / 0.72); box-shadow: inset 0 0 0 1.5px rgb(20 33 43 / 0.55); }
+.aside-mark:hover::before { background: var(--lacquer); }
+.aside-mark .icon { width: 17px; height: 17px; stroke-width: 3; }
 
 /* Going into a curve, the page steps aside. */
 .top, .dial, .foot, .how-link { transition: opacity 0.3s, transform 0.5s var(--out); }
-.away .top, .away .how-link { opacity: 0; transform: translateY(-16px); pointer-events: none; }
+.away .top, .away .how-link { opacity: 0; transform: translateY(-16px); }
+.away .how-link, .away .name, .away .search-box { pointer-events: none; }
 .away .dial { opacity: 0; transform: translateY(30px); pointer-events: none; }
 .away .foot { opacity: 0; pointer-events: none; }
 .away .haze { opacity: 0; }
@@ -139,19 +163,32 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
   .haze { background: linear-gradient(currentColor 0, color-mix(in srgb, currentColor 84%, transparent) 24%, color-mix(in srgb, currentColor 36%, transparent) 38%, transparent 50%); }
   .search { height: 56px; }
   .how-link { right: 4px; top: max(6px, calc(env(safe-area-inset-top) - 8px)); font-size: 15px; }
-  .dial { --cell: min(88px, calc((100vw - 40px) / 5)); bottom: calc(36px + env(safe-area-inset-bottom)); padding: 12px 10px 15px; }
-  .dial-stop { font-size: 15px; }
+  .dial { --knob: min(84px, 18vw); --cell: min(88px, calc((100vw - 34px - var(--knob)) / 5)); bottom: calc(36px + env(safe-area-inset-bottom)); padding: 12px 10px 15px; }
+  .dial-stop { font-size: 14px; gap: 12px; }
+  .dial-stop canvas { width: min(54px, calc(var(--cell) - 10px)); height: auto; aspect-ratio: 1; }
+  .dial-ring, .dial-wood::after { width: min(72px, calc(var(--cell) + 6px)); height: min(72px, calc(var(--cell) + 6px)); left: calc((var(--cell) - min(72px, calc(var(--cell) + 6px))) / 2); top: calc((min(54px, var(--cell) - 10px) - min(72px, var(--cell) + 6px)) / 2); }
+  .knob { --size: min(56px, calc(var(--cell) - 6px)); gap: 8px; }
+  .knob-unit { font-size: 14px; }
   .foot { left: 0; justify-content: center; gap: 8px; height: calc(24px + env(safe-area-inset-bottom)); padding: 0 4px env(safe-area-inset-bottom); border-radius: 0; font-size: 11px; white-space: nowrap; }
+}
+/* While someone types on a phone, the keyboard takes half of it and the search gets the rest. */
+@media (max-width: 760px), (max-height: 520px) {
+  .map-page:has(.search input:focus) :is(h1, .how-link) { display: none; }
+  .map-page:has(.search input:focus) .dial { opacity: 0; visibility: hidden; }
 }
 @media (max-height: 520px) {
   .top { width: min(340px, 44vw); top: 12px; }
   .name { margin-bottom: 8px; }
   h1 { font-size: 34px; margin-bottom: 12px; }
   .search { height: 50px; }
-  .dial { --cell: 64px; bottom: 30px; left: auto; right: var(--edge); margin: 0; padding: 9px 10px 12px; }
-  .dial-stop { font-size: 13px; gap: 5px; }
+  .map-page:has(.search input:focus) .name { display: none; }
+  .dial { --cell: 64px; --knob: 72px; bottom: 30px; left: auto; right: var(--edge); margin: 0; padding: 9px 10px 12px; }
+  .dial-stop { font-size: 13px; gap: 10px; }
   .dial-stop canvas { width: 42px; height: 42px; }
   .dial-ring, .dial-wood::after { width: 56px; height: 56px; left: calc(var(--cell) / 2 - 28px); top: -7px; }
+  .knob { --size: 46px; padding-top: 7px; gap: 8px; }
+  .knob-face b { font-size: 20px; }
+  .knob-unit { font-size: 13px; }
 }
 
 /* ---- rain and snow in the air ---- */

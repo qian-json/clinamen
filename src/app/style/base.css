@@ -13,7 +13,8 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sky); }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+html { background: var(--sky); }
 body {
   font: 500 17px/1.4 "Overpass Variable", Overpass, system-ui, sans-serif;
   color: var(--ink);

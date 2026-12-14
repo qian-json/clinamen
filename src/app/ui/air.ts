@@ -73,8 +73,10 @@ export function createAir(): Air {
   const element = el('div', { class: 'air', 'aria-hidden': 'true' });
   const made = new Map<SurfaceId, HTMLElement>();
   let timer = 0;
+  let showing: SurfaceId | null = null;
   const still = () => {
     clearTimeout(timer);
+    showing = null;
     for (const one of made.values()) one.classList.remove('on');
   };
   function make(id: SurfaceId, paint: () => [string, string]): HTMLElement {
@@ -98,12 +100,12 @@ export function createAir(): Air {
     },
     blow(id) {
       still();
+      showing = id;
       const paint = KINDS[id];
       if (!paint || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const weather = made.get(id) ?? make(id, paint);
-      // So its first picture has something to fade in from.
-      void weather.offsetWidth;
-      weather.classList.add('on');
+      // A picture later, so the first one has something to fade in from and the map's own change is under way.
+      requestAnimationFrame(() => requestAnimationFrame(() => showing === id && weather.classList.add('on')));
       timer = window.setTimeout(still, LASTS);
     },
   };

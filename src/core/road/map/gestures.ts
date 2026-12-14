@@ -26,14 +26,19 @@ const WOBBLE = 9;
 const LONGEST_TAP = 600;
 const SECOND_TAP = 300;
 
-/** Starts listening. Returns a function that stops. */
-export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () => void {
+/**
+ * Starts listening. Returns a function that stops. `around` holds the canvas and whatever stands on it: a drag or a pinch may
+ * begin on one of those things too, and only a tap there belongs to them.
+ */
+export function listen(canvas: HTMLCanvasElement, actions: GestureActions, around: HTMLElement = canvas): () => void {
   const fingers = new Map<number, { x: number; y: number }>();
   const stopper = new AbortController();
   const { signal } = stopper;
   let moved = 0;
   let pressedAt = 0;
   let wasPinch = false;
+  /** It began on something standing on the canvas, and hasn't turned into a drag yet. */
+  let isTheirs = false;
   let firstTap: { x: number; y: number; clock: ReturnType<typeof setTimeout> } | null = null;
   let isSecond = false;
   let trail: { at: number; x: number; y: number }[] = [];
@@ -42,14 +47,20 @@ export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () =
     const box = canvas.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   };
+  const take = () => {
+    if (isTheirs) for (const id of fingers.keys()) canvas.setPointerCapture(id);
+    isTheirs = false;
+  };
   const pinch = () => {
     const [a, b] = [...fingers.values()];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
   };
 
-  canvas.addEventListener('pointerdown', (event) => {
+  around.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
-    canvas.setPointerCapture(event.pointerId);
+    if (!fingers.size) isTheirs = event.target !== canvas;
+    // A finger held by the canvas can't press anything else any more.
+    if (!isTheirs || fingers.size) canvas.setPointerCapture(event.pointerId);
     if (!fingers.size) {
       const here = spot(event);
       isSecond = !!firstTap && Math.hypot(here.x - firstTap.x, here.y - firstTap.y) < 30;
@@ -65,15 +76,18 @@ export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () =
       trail = [];
     }
     fingers.set(event.pointerId, spot(event));
-    if (fingers.size > 1) wasPinch = true;
+    if (fingers.size > 1) {
+      wasPinch = true;
+      take();
+    }
     actions.hold();
   }, { signal });
 
-  canvas.addEventListener('pointermove', (event) => {
+  around.addEventListener('pointermove', (event) => {
     const now = spot(event);
     const before = fingers.get(event.pointerId);
     if (!before) {
-      if (event.pointerType === 'mouse') actions.hover(now.x, now.y);
+      if (event.pointerType === 'mouse' && event.target === canvas) actions.hover(now.x, now.y);
       return;
     }
     if (fingers.size === 1) {
@@ -81,7 +95,10 @@ export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () =
       fingers.set(event.pointerId, now);
       trail.push({ at: event.timeStamp, ...now });
       if (trail.length > 8) trail.shift();
-      if (moved > WOBBLE || wasPinch) actions.pan(now.x - before.x, now.y - before.y);
+      if (moved > WOBBLE || wasPinch) {
+        take();
+        actions.pan(now.x - before.x, now.y - before.y);
+      }
     } else if (fingers.size === 2) {
       const from = pinch();
       fingers.set(event.pointerId, now);
@@ -96,6 +113,7 @@ export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () =
     if (event.type === 'pointercancel' || wasPinch) return;
     const here = spot(event);
     if (moved <= WOBBLE) {
+      if (isTheirs) return;
       if (isSecond) return actions.doubleTap(here.x, here.y);
       if (event.timeStamp - pressedAt > LONGEST_TAP) return;
       const clock = setTimeout(() => {
@@ -111,11 +129,11 @@ export function listen(canvas: HTMLCanvasElement, actions: GestureActions): () =
     const seconds = Math.max(0.016, (last.at - first.at) / 1000);
     actions.fling((last.x - first.x) / seconds, (last.y - first.y) / seconds);
   };
-  canvas.addEventListener('pointerup', release, { signal });
-  canvas.addEventListener('pointercancel', release, { signal });
-  canvas.addEventListener('pointerleave', () => actions.leave(), { signal });
+  around.addEventListener('pointerup', release, { signal });
+  around.addEventListener('pointercancel', release, { signal });
+  around.addEventListener('pointerleave', () => actions.leave(), { signal });
 
-  canvas.addEventListener('wheel', (event) => {
+  around.addEventListener('wheel', (event) => {
     event.preventDefault();
     const { x, y } = spot(event);
     const lines = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 300 : 1;

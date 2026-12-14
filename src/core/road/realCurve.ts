@@ -8,7 +8,7 @@ export interface RealCurve {
   name: string;
   /** Town and state, or an empty string when unknown. */
   place: string;
-  /** The middle of the curve, in your lane. Missing when it came from a share link, which leaves it out on purpose. */
+  /** The middle of the curve, in your lane. Missing when it came from an old share link. */
   at?: LatLon;
   /** The middle of your lane in metres, in the direction you drive. Starts at 0, 0, with x east and y north. */
   points: Point[];

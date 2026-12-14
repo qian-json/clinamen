@@ -4,6 +4,8 @@ import { flatGrid, toUnits, type LatLon, type Point } from '../../core/road/geo'
 import type { PickedRoad, RoadCurve } from '../../core/road/pick';
 import { smooth } from '../../core/road/smooth';
 import type { RoadKind } from '../../core/road/tiles';
+import { kmhToMps, mphToMps } from '../../core/sim/units';
+import { units } from '../units';
 
 export interface WholeRoad extends PickedRoad {
   /** Town and state, or an empty string. */
@@ -29,7 +31,10 @@ export const awayFrom = (road: WholeRoad, place: LatLon): number =>
   road.path.reduce((least, p, i) => (i % 5 ? least : Math.min(least, gap(place, p))), Infinity);
 
 /** How fast people drive each kind of road, in miles an hour. A rule of thumb: nobody does 45 down a side street. */
-export const PACE: Partial<Record<RoadKind, number>> = { motorway: 65, trunk: 55, primary: 50, secondary: 45, tertiary: 40, minor: 30 };
+export const PACE: Record<RoadKind, number> = { motorway: 65, trunk: 55, primary: 50, secondary: 45, tertiary: 40, minor: 30, service: 15 };
+/** The same where signs are in km/h. */
+const METRIC: Record<RoadKind, number> = { motorway: 110, trunk: 90, primary: 80, secondary: 70, tertiary: 60, minor: 50, service: 20 };
+export const usualSpeed = (kind: RoadKind): number => (units.now === 'us' ? mphToMps(PACE[kind]) : kmhToMps(METRIC[kind]));
 
 /** The points of a stretch of road, in metres along it the way you drive, as places on the map. */
 export function stretch(road: WholeRoad, forward: boolean, from: number, to: number): Point[] {

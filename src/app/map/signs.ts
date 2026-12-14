@@ -2,12 +2,13 @@
  * The yellow signs. Each stands where you'd start to slow down for its curve, and the farther back that is, the bigger it
  * is. A curve that needs nothing on this road has a small white one. Real buttons, so keys and screen readers work.
  */
+import type { Point } from '../../core/road/geo';
 import { keepsLeft } from '../../core/road/leftHand';
 import type { SurfaceId } from '../../core/sim/surfaces';
 import { arrowFor, arrowPath } from '../route/shape';
 import { NOWHERE, type Spot } from '../route/spots';
 import { placeAt, stretch } from '../route/wholeRoad';
-import { distance } from '../units';
+import { distance, speed as speedOf } from '../units';
 import { el } from '../ui/dom';
 import type { Eye } from './eye';
 import type { Box } from './labels';
@@ -17,6 +18,8 @@ interface Standing {
   button: HTMLButtonElement;
   walker: Walker;
   size: number;
+  /** The middle of its drawing, in pixels. */
+  middle: Point;
   /** 1 on the right of the road, -1 where people drive on the left. */
   side: 1 | -1;
   up: boolean;
@@ -49,6 +52,14 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
   let boxes: Box[] = [];
   const [foot, ahead] = [{ x: 0, y: 0, w: 0 }, { x: 0, y: 0, w: 0 }];
 
+  /** Small signs are easier to hit than they look, so two can lie over each other. The one whose picture is nearer gets the tap. */
+  function meant(made: Standing, { clientX, clientY, detail }: MouseEvent): Spot {
+    if (!detail) return made.walker.spot;
+    const { left, top } = element.getBoundingClientRect();
+    const off = ({ middle }: Standing) => Math.hypot(clientX - left - middle.x, clientY - top - middle.y);
+    return order.filter(({ up }) => up).reduce((best, one) => (off(one) < off(best) ? one : best), made).walker.spot;
+  }
+
   return {
     element,
     get boxes() {
@@ -78,8 +89,8 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
           const button = el('button', { class: 'sign', type: 'button' });
           button.inert = true;
           button.innerHTML = signSvg(spot);
-          const made: Standing = { button, walker, size: 1, side: keepsLeft(spot.curve.at) ? -1 : 1, up: false };
-          button.addEventListener('click', () => choose(made.walker.spot));
+          const made: Standing = { button, walker, size: 1, middle: { x: 0, y: 0 }, side: keepsLeft(spot.curve.at) ? -1 : 1, up: false };
+          button.addEventListener('click', (event) => choose(meant(made, event)));
           // While the press is still down nothing moves, so nobody sees the work it starts.
           button.addEventListener('pointerdown', () => near(made.walker.spot));
           let resting = 0;
@@ -98,7 +109,11 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
         sign.button.style.setProperty('--size', sign.size.toFixed(3));
         sign.button.classList.toggle('fine', !goal);
         sign.button.classList.toggle('first', rank === 0 && goal > 0);
-        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${!goal ? 'Fine' : spot.back[surface] === NOWHERE ? 'Too slippery to drive' : goal < spot.back[surface] - 1 ? 'Start slowing before the bend on the way' : `Start slowing ${distance(goal)} before`} on ${surface}.`);
+        // The same two ways of saying it as on the table: it matters where holding on would throw you off, and it's only nicer where it wouldn't.
+        const verb = surface === 'ice' || spot.late[surface] > 0 ? 'Start slowing' : 'Ease off';
+        const what = !goal ? 'Fine' : spot.back[surface] === NOWHERE ? 'Nobody could slow down here in time' : goal < spot.back[surface] - 1 ? `${verb} before the bend on the way` : `${verb} ${distance(goal)} before`;
+        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${what} on ${surface} at ${speedOf(spot.speed)}.`);
+        sign.button.dataset.at = speedOf(spot.speed);
       }
       // Signs that matter most get their place first.
       order = [...standing.values()].sort((a, b) => a.walker.rank - b.walker.rank);
@@ -130,6 +145,7 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
           sign.button.inert = !up;
         }
         if (!inView) continue;
+        sign.middle = { x, y: y - high * 0.62 };
         sign.button.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
         sign.button.style.zIndex = `${Math.round(y)}`;
       }

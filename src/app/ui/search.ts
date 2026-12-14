@@ -1,5 +1,5 @@
 /** The green sign you type your town into. */
-import { typeAhead, type Place } from '../../core/road/places';
+import { isRoadName, typeAhead, type Place } from '../../core/road/places';
 import { matchKnown } from '../route/known';
 import type { LatLon } from '../../core/road/geo';
 import { button, el, icon } from './dom';
@@ -10,7 +10,8 @@ const MOST = 6;
 export interface SearchOptions {
   /** Roads to try, for someone who hasn't typed anything. */
   ideas: readonly Place[];
-  near(): LatLon;
+  /** Where they chose to look, if they did. */
+  near(): LatLon | undefined;
   onPlace(place: Place): void;
 }
 
@@ -25,6 +26,8 @@ export interface Search {
   /** The magnifying glass looks around. */
   busy: boolean;
   clear(): void;
+  /** Puts a name in the box, as if it had been picked. */
+  name: string;
 }
 
 export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
@@ -64,7 +67,9 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
       show(foundFor ? all : ideas);
       if (hurried && all.length) return choose(0);
       hurried = false;
-      say(!all.length && text.trim().length > 2 ? `Can’t find “${text.trim()}”. Try the town.` : '');
+      // Half the towns there are have an Elm Street.
+      const which = isRoadName(text) && !near() && all.filter(({ name }) => name === all[0].name).length > 1;
+      say(!all.length && text.trim().length > 2 ? `Can’t find “${text.trim()}”. Try the town.` : which ? 'Add the town.' : '');
     },
     (error) => {
       hurried = false;
@@ -77,6 +82,13 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
 
   const say = (text: string) => void (note.textContent = text);
 
+  /** A phone's keyboard lies over the page without making it smaller, so the list ends where the keyboard begins. */
+  function fitList(): void {
+    const seen = window.visualViewport;
+    if (seen && found.length) list.style.maxHeight = `${Math.max(84, seen.offsetTop + seen.height - list.getBoundingClientRect().top - 10)}px`;
+  }
+  for (const type of ['resize', 'scroll']) window.visualViewport?.addEventListener(type, fitList);
+
   function show(places: readonly Place[]): void {
     found = places;
     marked = -1;
@@ -87,6 +99,8 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
       return item;
     });
     list.replaceChildren(...rows);
+    fitList();
+    list.scrollTop = 0;
     input.setAttribute('aria-expanded', `${places.length > 0}`);
     input.removeAttribute('aria-activedescendant');
   }
@@ -158,6 +172,13 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   return {
     element, say, clear: empty,
     sayWeather: (text, credit) => weather.replaceChildren(...(text ? [text, ...(credit ? [' ', credit] : [])] : [])),
+    get name() {
+      return input.value;
+    },
+    set name(name) {
+      input.value = name;
+      element.classList.toggle('filled', name !== '');
+    },
     get saying() {
       return note.textContent ?? '';
     },

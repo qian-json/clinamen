@@ -1,4 +1,4 @@
-/** The road dial: the same five pictures in the same order as on the table's board, on a strip of the same birch. */
+/** The road dial: the same five pictures in the same order as on the table's board, on a strip of the same birch, with the speed knob at its end. */
 import { SURFACES, type SurfaceId } from '../../core/sim/surfaces';
 import { drawPicture } from '../table/model/pictures';
 import { el } from './dom';
@@ -8,11 +8,12 @@ export interface Dial {
   value: SurfaceId;
 }
 
-export function createDial(first: SurfaceId, onTurn: (id: SurfaceId) => void): Dial {
+/** `near` hears when a hand comes to it, a moment before it turns. */
+export function createDial(first: SurfaceId, onTurn: (id: SurfaceId) => void, near: () => void, knob: HTMLElement): Dial {
   const index = (id: SurfaceId) => SURFACES.findIndex((one) => one.id === id);
   const input = el('input', { type: 'range', min: '0', max: `${SURFACES.length - 1}`, step: '1', 'aria-label': 'Road' });
   const stops = SURFACES.map(({ id, name }) => el('span', 'dial-stop', picture(id), name.toLowerCase()));
-  const element = el('div', { class: 'dial' }, el('div', { class: 'dial-wood', 'aria-hidden': 'true' }, ...stops, el('span', 'dial-ring')), input);
+  const element = el('div', { class: 'dial' }, el('div', { class: 'dial-wood', 'aria-hidden': 'true' }, ...stops, el('span', 'dial-ring')), input, knob);
 
   function show(): void {
     const at = input.valueAsNumber;
@@ -23,6 +24,7 @@ export function createDial(first: SurfaceId, onTurn: (id: SurfaceId) => void): D
     show();
     onTurn(SURFACES[input.valueAsNumber].id);
   });
+  for (const type of ['pointerenter', 'pointerdown', 'focus']) input.addEventListener(type, near);
   input.valueAsNumber = index(first);
   show();
 

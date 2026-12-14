@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flatGrid, TILE_UNITS, toLatLon, toUnits, type LatLon, type Point } from '../src/core/road/geo';
 import { keepsLeft } from '../src/core/road/leftHand';
+import { milesAt, milesIn } from '../src/core/road/miles';
 import { listen } from '../src/core/road/map/gestures';
 import { cutCurve, pickRoad } from '../src/core/road/pick';
 import { readPlaces, searchPlace, typeAhead } from '../src/core/road/places';
@@ -353,5 +354,14 @@ describe('tapping the map', () => {
     send('pointerup', 90);
     vi.advanceTimersByTime(400);
     expect(done.slice(4)).toEqual(['maybe', 'pan']);
+  });
+});
+
+describe('miles or kilometres', () => {
+  it('goes by the country', () => {
+    const at = (lat: number, lon: number) => milesAt({ lat, lon });
+    for (const [lat, lon] of [[39.7, -105.9], [37.8, -122.42], [61.2, -149.9], [21.3, -157.9], [18.4, -66.1], [51.5, -0.13], [54.6, -3.13], [54.6, -5.93], [25.8, -80.2], [47.6, -122.3], [42.9, -78.85]]) expect(at(lat, lon)).toBe(true);
+    for (const [lat, lon] of [[43.65, -79.38], [49.28, -123.1], [45.5, -73.6], [53.35, -6.26], [35.23, 139.1], [48.85, 2.35], [25.67, -100.3], [60.4, 5.3], [-33.9, 151.2]]) expect(at(lat, lon)).toBe(false);
+    expect([milesIn('us'), milesIn('GB'), milesIn('IE')]).toEqual([true, true, false]);
   });
 });

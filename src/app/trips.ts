@@ -4,15 +4,17 @@
  * the two are taken one at a time.
  */
 import type { RealCurve } from '../core/road';
+import { milesAt } from '../core/road/miles';
 import type { SurfaceId } from '../core/sim';
 import type { Drive } from './drive/drive';
 import type { Pose } from './map/eye';
 import type { LandMap } from './map/landMap';
-import { readAddress, writeAddress } from './route/address';
+import { keepHills, readAddress, writeAddress } from './route/address';
 import { openCurve, realCurve, type Spot } from './route/spots';
 import type { Table, TableChoice, TableVisit } from './table/table';
 import type { Choices } from './ui/choices';
 import { quiet } from './ui/quiet';
+import { units } from './units';
 
 export interface TripOptions {
   map: LandMap;
@@ -21,8 +23,12 @@ export interface TripOptions {
   choices(): Choices;
   /** Something was changed on the table. */
   onChoice(choice: TableChoice, before: TableChoice): void;
-  /** A curve was opened on this road. A link can say something else than the dial. */
+  /** A curve is open on this road. A link can say something else than the dial. */
   onSurface(surface: SurfaceId): void;
+  /** A curve is open that a link or a reload brought, so the map doesn't have it yet. */
+  onBrought(curve: RealCurve): void;
+  /** The line on the table, whenever it says something new. */
+  onSays(line: string): void;
   /** The curve to offer after this one, at the speed to come to it. */
   after(curve: RealCurve): Spot | null;
   /** They asked for the next curve and there isn't one, so they're on their way back to the map. */
@@ -43,6 +49,11 @@ export interface Trips {
   /** Lays this curve out on the table right away, if the table is here. */
   layOut(spot: Spot): void;
   readonly away: boolean;
+  /** Where they are, or are on the way to. */
+  readonly at: 'map' | 'table' | 'drive';
+  /** The address of the open curve, to send to somebody, and its road's name. */
+  readonly link: string;
+  readonly name: string;
 }
 
 type Want = { place: 'map' } | { place: 'table' | 'drive'; visit: TableVisit };
@@ -51,11 +62,12 @@ type Want = { place: 'map' } | { place: 'table' | 'drive'; visit: TableVisit };
 interface Page {
   /** How many pages back the map is. Missing when the first page was a link to a curve. */
   toMap?: number;
+  /** It's the drive. The address doesn't say, so that a copied one opens on the table. */
+  driving?: boolean;
   /** A drive with its own table on the page before. */
   fromTable?: boolean;
-  /** Which of the curves opened here it was, and where that is. The address doesn't say. */
+  /** Which of the curves opened here it was. */
   id?: number;
-  at?: RealCurve['at'];
 }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -105,6 +117,8 @@ export function createTrips(options: TripOptions): Trips {
       onBack: back, onChange: changed,
     });
     add(made.element);
+    const line = made.element.querySelector('[role="status"]');
+    if (line) new MutationObserver(() => line.textContent && options.onSays(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
     return { table: made, liftFor };
   }).catch((error) => {
     table = null;
@@ -152,12 +166,12 @@ export function createTrips(options: TripOptions): Trips {
   }
 
   // ---- the address and the browser's history ----
-  const addressOf = (next: Want) => (next.place === 'map' ? location.pathname + location.search : writeAddress(next.visit, next.place === 'drive'));
+  const addressOf = (next: Want) => (next.place === 'map' ? location.pathname + location.search : writeAddress(next.visit));
   const page = () => (history.state ?? {}) as Page;
 
   function go(next: Want & { visit: TableVisit }, id = page().id): void {
     const { toMap } = page();
-    const state: Page = { toMap: want.place === 'map' ? 1 : toMap && toMap + 1, fromTable: next.place === 'drive', id, at: next.visit.curve.at };
+    const state: Page = { toMap: want.place === 'map' ? 1 : toMap && toMap + 1, driving: next.place === 'drive', fromTable: next.place === 'drive', id };
     history.pushState(state, '', addressOf(next));
     want = next;
     void settle();
@@ -169,7 +183,7 @@ export function createTrips(options: TripOptions): Trips {
     if (want.place === 'table') return home();
     // The first page was a link, so there's nothing of ours to go back to.
     want = { place: 'table', visit: want.visit };
-    history.replaceState(page(), '', addressOf(want));
+    history.replaceState({ ...page(), driving: false }, '', addressOf(want));
     void settle();
   }
   /** All the way back to the map. */
@@ -179,6 +193,11 @@ export function createTrips(options: TripOptions): Trips {
     want = { place: 'map' };
     history.replaceState({}, '', addressOf(want));
     void settle();
+  }
+  /** The hills often come in after a curve was opened, and whoever opens this link should get the same ones. */
+  async function sayHills(curve: RealCurve): Promise<void> {
+    await keepHills(curve);
+    if (want.place !== 'map' && want.visit.curve === curve) history.replaceState(page(), '', addressOf(want));
   }
   let writing = 0;
   function changed(choice: TableChoice): void {
@@ -194,11 +213,10 @@ export function createTrips(options: TripOptions): Trips {
   }
   function follow(): void {
     clearTimeout(writing);
-    const { id, at } = page();
-    const said = readAddress(location.hash, options.choices(), at);
+    const said = readAddress(location.hash, options.choices());
     if (said) {
-      const curve = opened.get(id ?? 0)?.curve ?? said.visit.curve;
-      want = { place: said.driving ? 'drive' : 'table', visit: { ...said.visit, curve, name: curve.name, place: curve.place } };
+      const curve = opened.get(page().id ?? 0)?.curve ?? said.curve;
+      want = { place: page().driving ? 'drive' : 'table', visit: { ...said, curve, name: curve.name, place: curve.place } };
       if (want.place === 'table' && switched?.curve === curve) {
         want.visit.surface = switched.surface;
         history.replaceState(page(), '', addressOf(want));
@@ -232,10 +250,21 @@ export function createTrips(options: TripOptions): Trips {
     while (!there()) {
       const next = want;
       try {
-        if (next.place !== 'map') options.onAway(true);
+        if (next.place !== 'map') {
+          options.onAway(true);
+          if (next.visit.curve.at) units.follow(milesAt(next.visit.curve.at));
+        }
         await step(next);
         here = next;
-        if (next.place !== 'map') options.onSurface(next.visit.surface);
+        if (next.place !== 'map') {
+          options.onSurface(next.visit.surface);
+          if (next.visit.curve.at && ![...opened.values()].some(({ curve }) => curve === next.visit.curve)) {
+            // The way back goes to this curve, not to where the map happened to be.
+            left = null;
+            options.onBrought(next.visit.curve);
+          }
+          void sayHills(next.visit.curve);
+        }
       } catch (error) {
         if (import.meta.env.DEV) console.error(error);
         options.onTrouble('That didn’t load. Check your connection and try again.');
@@ -254,7 +283,7 @@ export function createTrips(options: TripOptions): Trips {
       here = { place: 'map' };
     }
     want = here;
-    history.replaceState(here.place === 'map' ? {} : { ...page(), fromTable: false }, '', addressOf(here));
+    history.replaceState(here.place === 'map' ? {} : { ...page(), driving: false, fromTable: false }, '', addressOf(here));
     if (here.place === 'map') await toMap(null);
     else options.onCloud(false);
   }
@@ -412,7 +441,17 @@ export function createTrips(options: TripOptions): Trips {
     get away() {
       return want.place !== 'map';
     },
+    get at() {
+      return want.place;
+    },
+    get name() {
+      return want.place === 'map' ? '' : want.visit.name;
+    },
+    get link() {
+      return location.origin + addressOf(want).replace(/^#/, `${location.pathname}#`);
+    },
   };
-  if (location.hash) follow();
+  // Once the page has all its parts, because a link opens its curve right away.
+  if (location.hash) queueMicrotask(follow);
   return trips;
 }

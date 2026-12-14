@@ -32,9 +32,9 @@ interface Bend {
 
 /** Bends on one line, straight from the map's points. */
 function bendsOn(line: RoadLine, scale: number): Bend[] {
-  const pace = (PACE[line.kind] ?? 0) * MPH;
+  const pace = PACE[line.kind] * MPH;
   const { points } = line;
-  if (!pace || line.kind === 'motorway' || line.link || line.ring || points.length < 6 || CREEP.test(line.name)) return [];
+  if (line.kind === 'service' || line.kind === 'motorway' || line.link || line.ring || points.length < 6 || CREEP.test(line.name)) return [];
   const found: Bend[] = [];
   let [first, turned, length, gap] = [0, 0, 0, 0];
   const close = (last: number) => {

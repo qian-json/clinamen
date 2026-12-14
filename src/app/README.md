@@ -25,19 +25,25 @@ Three places, one picture turning into the next: the map, the table and the driv
 | `route/nearby.ts`, `around.ts`, `wholeRoad.ts` | finding curves around a town or along a road |
 | `route/weather.ts`, `unpaved.ts` | today's weather, and whether a road is gravel |
 | `route/address.ts` | what the page's address says |
-| `ui/` | search, dial, rain and snow in the air, what's remembered, the credits every screen shows, "How we know" |
+| `ui/` | search, dial, speed knob, rain and snow in the air, what's remembered, the credits every screen shows, "How we know" |
 
 ## Good to know
 
 - The map and the table ask the same question of the same code (`roughSlowDown`), so a sign is as far from its curve on both. The table then lets a simulated car check it. The map only does that where a speed is just barely fine, because there the car sometimes disagrees.
-- A curve is met on its real road (`wholeRoad` in `drive/course.ts`, the same for all three places), at your speed or at the speed people usually drive that kind of road if that's slower. The map doesn't know how steep it is. The table does, so on a hill its sign can stand a bit farther back.
+- A curve is met on its real road (`wholeRoad` in `drive/course.ts`, the same for all three places), at your speed or at the speed people usually drive that kind of road if that's slower. Its hills come from the map's own land. Until those are in, the map assumes a slight way down, so a sign only ever moves closer to its curve.
 - Nothing on the graphics chip has a season baked in. The land keeps its light, heights and cover, and the shader picks colours from a list of five. That's why the dial costs nothing.
 - `map/lift.ts` takes its numbers from `table/model/stand.ts`. How high and how far off the block starts is in `table/model/model.ts` too. If that changes, the land and the block stop lining up.
 - After a few quiet seconds the table and the drive get ready behind the map with the biggest sign's curve. That's the first time the page asks anyone else for anything: a few map squares around it.
-- The table and the drive know where a curve is from `visit.curve.at`. It's missing when the curve came by a link, because links don't say.
+- The table and the drive know where a curve is from `visit.curve.at`. It's missing only when the curve came by an old link. Newer ones say where the curve is and hold the hills its answer went by (`keepHills` in `route/address.ts`), so everyone who opens one gets the same answer. The distance is worked out in the reader's own units, so it can differ a little between miles and kilometers.
 - "Next curve" goes down the same ranking and skips what's been seen and what's fine. When nothing is left it goes back to the map and says so.
 - A sign only shows where its road can be seen, so none stands on the wrong side of a mountain.
-- The page's address holds the curve's shape and the choices. It never holds where the road is. The browser's history does, on this device only, so Back can sink the block into the right spot.
+- The page's address is the link people share. It holds the curve's shape, hills and place, and the choices. It doesn't say when someone was driving: the browser's history does, so a reload stays on the drive and a copied address opens on the table. The history also keeps the place that was searched, for a reload of the map.
+- A curve that came by a link isn't on the map yet. `bring` in `main.ts` finds its road behind the table, so "Next curve" stays on that road and Back goes to it.
+- The tab's title is the table's own line, read off the page, so the two can't differ.
+- Units follow the country of the road someone looks at (`core/road/miles.ts`) until they choose for themselves in "How we know".
+- The knob on the map is the fastest they go. A sign on a slower road goes by what people drive there (`usualSpeed` in `route/wholeRoad.ts`), and says so when a mouse or the keyboard is on it.
+- Search only leans on the map's place once someone has picked one, and then only for roads.
+- `public/preview.jpg` is what other sites show for a link. Its address is in `index.html`.
 - The dial follows the weather, or a gravel road, only until someone turns it. Neither is remembered as their own choice. While the weather sets it, the line that says so stays, with its credit.
 - `public/licences.txt` holds the licences of what ships with the page: three.js and the typeface.
 - The rain and snow are two pictures the browser slides by itself. They stop after a few seconds, and then the page is completely still.

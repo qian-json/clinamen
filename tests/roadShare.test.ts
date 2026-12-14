@@ -47,10 +47,13 @@ describe('share links', () => {
     expect(road).toMatchObject({ name: 'The bend by the school', start: picked.start, end: picked.end, radius: picked.radius, left: picked.left });
   });
 
-  it('never says where the road is', () => {
-    const road = decodeShare(encodeShare({ road: { ...picked, place: 'Springfield' }, speed: 15, grip: 0.1 }))!.road as RealCurve;
-    expect(road.at).toBeUndefined();
-    expect(road.place).toBe('');
+  it('says where the road is, to about 10 cm, and opens without it', () => {
+    for (const at of [loveland.at, { lat: -33.865143, lon: 151.2099 }]) {
+      const road = decodeShare(encodeShare({ road: { ...picked, at }, speed: 15, grip: 0.1 }))!.road as RealCurve;
+      expect(road.at!.lat).toBeCloseTo(at.lat, 6);
+      expect(road.at!.lon).toBeCloseTo(at.lon, 6);
+    }
+    expect((decodeShare(encodeShare({ road: { ...picked, at: undefined }, speed: 15, grip: 0.1 }))!.road as RealCurve).at).toBeUndefined();
   });
 
   it('stays short', () => {

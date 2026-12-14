@@ -5,11 +5,13 @@
 import type { Sim } from '../../core/sim';
 import { iceQuestion, NOWHERE, ranked, type Driving, type Spot } from './spots';
 
+/** Time between two times the map hears about it, in ms, because it lays all its paint again each time. */
+const APART = 300;
 /** More curves than this and the rest are too small to see anyway. */
 const MOST = 24;
 
 export interface IceCheck {
-  /** Looks at these until they're done or something newer is asked. `learned` hears after each one, and `spot.late.ice` has been filled in. */
+  /** Looks at these until they're done or something newer is asked. `learned` hears every now and then, and `spot.late.ice` has been filled in. */
   look(spots: readonly Spot[], driving: Driving, learned: () => void): void;
   stop(): void;
 }
@@ -21,6 +23,8 @@ export function createIceCheck(): IceCheck {
   return {
     async look(spots, driving, learned) {
       const mine = ++newest;
+      let told = 0;
+      let more = false;
       const here = await (sim ??= import('../../core/sim/client').then(({ createSim }) => createSim()));
       for (const spot of ranked(spots, 'ice').slice(0, MOST)) {
         if (mine !== newest) return;
@@ -31,8 +35,12 @@ export function createIceCheck(): IceCheck {
         done.add(spot);
         if (answer.kind !== 'slow') continue;
         spot.late.ice = Math.min(spot.stand.ice, Math.max(0, road.curve.start - answer.tooLate));
+        more = performance.now() - told < APART;
+        if (more) continue;
         learned();
+        told = performance.now();
       }
+      if (more) learned();
     },
     stop: () => void newest++,
   };

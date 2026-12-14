@@ -7,7 +7,7 @@
 import type { LatLon } from './geo';
 
 /** Each outline is longitude, latitude, longitude, latitude and so on. */
-const OUTLINES: readonly (readonly number[])[] = [
+export const OUTLINES: readonly (readonly number[])[] = [
   // Britain and Ireland
   [-11, 51, -6, 49.7, -2, 50.1, 0.5, 50.55, 1.45, 50.95, 1.65, 51.3, 2.2, 52.5, 0.5, 54, -1, 56, 0, 61.5, -9, 61],
   // Pakistan, India, Nepal, Bhutan, Bangladesh, Sri Lanka
@@ -50,7 +50,7 @@ const BOXES: readonly (readonly [number, number, number, number])[] = [
 ];
 
 /** Counts how many edges of the outline lie to the east. An odd number means you're inside. */
-function isInside(outline: readonly number[], { lat, lon }: LatLon): boolean {
+export function isInside(outline: readonly number[], { lat, lon }: LatLon): boolean {
   let inside = false;
   for (let i = 0, j = outline.length - 2; i < outline.length; j = i, i += 2) {
     const [ax, ay, bx, by] = [outline[i], outline[i + 1], outline[j], outline[j + 1]];

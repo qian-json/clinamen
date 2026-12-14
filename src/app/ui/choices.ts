@@ -1,10 +1,10 @@
 /** What someone picked last time: speed, road, car, tyres and units. Kept in this browser and nowhere else. */
 import { STARTERS, type BodyShape, type OwnCar } from '../../core/cars';
 import { mphToMps, SURFACES, type CarSpec, type SurfaceId, type TyreId } from '../../core/sim';
-import { units } from '../units';
+import { roundSpeed, units } from '../units';
 
 export interface Choices {
-  /** Metres a second. */
+  /** The fastest they go, in metres a second. Many roads are slower. */
   speed: number;
   surface: SurfaceId;
   car: OwnCar;
@@ -46,9 +46,9 @@ export function loadChoices(): Choices {
   } catch {
     // A browser that keeps nothing still works, it just starts fresh.
   }
-  if (kept.units === 'us' || kept.units === 'metric') units.now = kept.units;
+  if (kept.units === 'us' || kept.units === 'metric') [units.now, units.chosen] = [kept.units, true];
   return {
-    speed: aSpeed(kept.speed) ?? FIRST.speed,
+    speed: roundSpeed(aSpeed(kept.speed) ?? FIRST.speed),
     surface: aSurface(kept.surface) ?? FIRST.surface,
     car: aCar(kept.car) ?? FIRST.car,
     tyres: aTyre(kept.tyres) ?? FIRST.tyres,
@@ -58,7 +58,7 @@ export function loadChoices(): Choices {
 
 export function saveChoices(choices: Choices): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...choices, units: units.now }));
+    localStorage.setItem(KEY, JSON.stringify({ ...choices, units: units.chosen ? units.now : undefined }));
   } catch {
     // Full, or not allowed. Nothing to do about it.
   }

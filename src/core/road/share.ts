@@ -1,8 +1,8 @@
 /**
  * Share links: a curve and how it's driven, packed into a short piece of text.
  *
- * A link holds the shape of the road, its name, a speed and a grip. It never holds where the road is. Put it after
- * a # in the address: browsers keep that part to themselves, so no server ever sees it.
+ * A link holds the shape of the road and its hills, its name, where it is, a speed and a grip, so whoever opens it gets the
+ * same answer. Put it after a # in the address: browsers keep that part to themselves, so no server ever sees it.
  */
 import type { Point } from './geo';
 import { GRAIN, HEIGHT_GRAIN, lengthOf, type RealCurve } from './realCurve';
@@ -21,7 +21,12 @@ const HAS_ID = 1;
 const HAS_HEIGHTS = 8;
 const CURVES_LEFT = 16;
 const LEFT_HAND = 32;
-const KNOWN = HAS_ID | HAS_HEIGHTS | CURVES_LEFT | LEFT_HAND;
+const HAS_PLACE = 64;
+/** Hills are so even that most steps are nothing. Then a zero is followed by how many more there are, which saves a third of a link. */
+const COUNTS_ZEROS = 128;
+const KNOWN = HAS_ID | HAS_HEIGHTS | CURVES_LEFT | LEFT_HAND | HAS_PLACE | COUNTS_ZEROS;
+/** Places are stored in millionths of a degree, about 10 cm. */
+const DEGREE = 1e6;
 
 const LONGEST_NAME = 48;
 const MOST_POINTS = 400;
@@ -107,32 +112,48 @@ function checksum(bytes: ArrayLike<number>): number {
 }
 
 /** Straight roads change direction slowly, so storing the change of the change keeps numbers tiny. */
-function writeSteps(out: Writer, values: readonly number[], grain: number): void {
+function writeSteps(out: Writer, values: readonly number[], grain: number, counted = false): void {
   let [last, step] = [0, 0];
-  for (const value of values) {
+  const changes = values.map((value) => {
     const now = Math.round(value / grain);
-    out.signed(now - last - step);
-    step = now - last;
-    last = now;
+    const change = now - last - step;
+    [last, step] = [now, now - last];
+    return change;
+  });
+  for (let i = 0; i < changes.length; i++) {
+    out.signed(changes[i]);
+    if (!counted || changes[i]) continue;
+    const first = i;
+    while (changes[i + 1] === 0) i++;
+    out.whole(i - first);
   }
 }
 
-function readSteps(from: Reader, count: number, grain: number): number[] {
-  let [last, step] = [0, 0];
+function readSteps(from: Reader, count: number, grain: number, counted = false): number[] {
+  let [last, step, zeros] = [0, 0, 0];
   return Array.from({ length: count }, () => {
-    step += from.signed(5000);
+    if (zeros) zeros--;
+    else {
+      const change = from.signed(5000);
+      if (counted && !change) zeros = from.whole(count);
+      step += change;
+    }
     last += step;
     return last * grain;
   });
 }
 
-function writeCurve(out: Writer, curve: RealCurve, name: string): void {
+function writeCurve(out: Writer, curve: RealCurve, name: string, counted = false): void {
   out.text(tidyName(name));
   for (const value of [curve.start * 10, curve.end * 10, curve.radius * 10, curve.angle, (curve.speedLimit ?? 0) * 100]) out.whole(value);
   out.whole(curve.points.length);
   writeSteps(out, curve.points.slice(1).map((p) => p.x), GRAIN);
   writeSteps(out, curve.points.slice(1).map((p) => p.y), GRAIN);
-  if (curve.heights) writeSteps(out, curve.heights.slice(1), HEIGHT_GRAIN);
+  if (curve.heights) writeSteps(out, curve.heights.slice(1), HEIGHT_GRAIN, counted);
+  if (curve.at) {
+    out.signed(curve.at.lat * DEGREE);
+    out.signed(curve.at.lon * DEGREE);
+  }
 }
 
 /** True when the points really hold the curve the numbers describe. A link is easy to make up. */
@@ -173,14 +194,15 @@ function readCurve(from: Reader, flags: number): RealCurve {
   if (speedLimit) curve.speedLimit = speedLimit;
   if (flags & LEFT_HAND) curve.leftHand = true;
   if (flags & HAS_HEIGHTS) {
-    curve.heights = [0, ...readSteps(from, count - 1, HEIGHT_GRAIN)];
+    curve.heights = [0, ...readSteps(from, count - 1, HEIGHT_GRAIN, !!(flags & COUNTS_ZEROS))];
     if (curve.heights.some((z) => Math.abs(z) > 2000)) throw new BadLink();
   }
+  if (flags & HAS_PLACE) curve.at = { lat: from.signed(85 * DEGREE) / DEGREE, lon: from.signed(180 * DEGREE) / DEGREE };
   return curve;
 }
 
-/** Packs a curve alone. This is how the built-in curves are stored. */
-export function packCurve(curve: RealCurve): string {
+/** Packs a curve alone, without its place. This is how the built-in curves are stored. */
+export function packCurve({ at: _, ...curve }: RealCurve): string {
   const out = new Writer();
   out.whole(VERSION);
   out.whole(flagsFor(curve));
@@ -188,7 +210,7 @@ export function packCurve(curve: RealCurve): string {
   return out.finish();
 }
 
-const flagsFor = (curve: RealCurve) => (curve.heights ? HAS_HEIGHTS : 0) | (curve.left ? CURVES_LEFT : 0) | (curve.leftHand ? LEFT_HAND : 0);
+const flagsFor = (curve: RealCurve) => (curve.heights ? HAS_HEIGHTS : 0) | (curve.left ? CURVES_LEFT : 0) | (curve.leftHand ? LEFT_HAND : 0) | (curve.at ? HAS_PLACE : 0);
 
 function open(code: string): Reader {
   const clean = code.trim();
@@ -221,11 +243,11 @@ export const unpackCurve = (code: string): RealCurve | null =>
 export function encodeShare({ road, speed, grip }: Shared): string {
   const out = new Writer();
   out.whole(VERSION);
-  out.whole(typeof road === 'string' ? HAS_ID : flagsFor(road));
+  out.whole(typeof road === 'string' ? HAS_ID : flagsFor(road) | COUNTS_ZEROS);
   out.whole(speed * 100);
   out.whole(grip * 1000);
   if (typeof road === 'string') out.text(road);
-  else writeCurve(out, road, road.name);
+  else writeCurve(out, road, road.name, true);
   return out.finish();
 }
 

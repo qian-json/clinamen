@@ -1,8 +1,17 @@
-/** The roads that ship with the page, by name. They need no server, and "Tail of the Dragon" should never end up in Iowa. */
+/** Roads everyone knows, by name: the ones that ship with the page, and a few more. "Tail of the Dragon" should never end up in Iowa, or "Lombard Street" in London. */
 import { builtInCurves } from '../../core/road';
 import type { Place } from '../../core/road/places';
 
-export const knownRoads: readonly Place[] = builtInCurves.map(({ name, place, at }) => ({ name, detail: place, ...at, isRoad: true }));
+const FAMOUS: readonly [name: string, detail: string, lat: number, lon: number, country: string][] = [
+  ['Lombard Street', 'San Francisco, California', 37.8021, -122.4188, 'US'],
+  ['Snake Alley', 'Burlington, Iowa', 40.81185, -91.1048, 'US'],
+  ['Stelvio Pass', 'Italy', 46.5297, 10.4518, 'IT'],
+  ['Trollstigen', 'Norway', 62.4571, 7.6661, 'NO'],
+];
+export const knownRoads: readonly Place[] = [
+  ...builtInCurves.map(({ name, place, at }) => ({ name, detail: place, ...at, isRoad: true })),
+  ...FAMOUS.map(([name, detail, lat, lon, country]) => ({ name, detail, lat, lon, country, isRoad: true })),
+];
 
 const SMALL = new Set(['the', 'of', 'a', 'and']);
 const words = (text: string) => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter((word) => word && !SMALL.has(word));

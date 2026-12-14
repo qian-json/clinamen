@@ -9,10 +9,10 @@ import { gradeRoad } from '../../core/road/elevation';
 import type { LatLon } from '../../core/road/geo';
 import { lengthOf } from '../../core/road/realCurve';
 import type { RoadCurve } from '../../core/road/pick';
-import { mphToMps, roughSlowDown, slowDown, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
+import { roughSlowDown, slowDown, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
 import { questionOf, settleRoad, wholeRoad } from '../drive/course';
 import { units } from '../units';
-import { PACE, type WholeRoad } from './wholeRoad';
+import { usualSpeed, type WholeRoad } from './wholeRoad';
 
 export interface Driving {
   /** Metres a second. */
@@ -48,7 +48,7 @@ export interface Spot extends Bend {
 export type Ground = (at: LatLon) => number | null;
 
 /** As fast as asked, but no faster than people drive that kind of road. */
-export const speedOn = (road: WholeRoad, speed: number): number => Math.min(speed, mphToMps(PACE[road.kind] ?? 65));
+export const speedOn = (road: WholeRoad, speed: number): number => Math.min(speed, usualSpeed(road.kind));
 
 /** Stands for "too slippery": no spot is early enough. The road is red for a good way before such a curve, in metres. */
 export const NOWHERE = 900;
@@ -189,6 +189,8 @@ export function createSpotFinder(ground: Ground, found: (spots: readonly Spot[])
           known.set(bend.curve, spotFor(bend, driving, ground));
         }
         found(bends.map(({ curve }) => known.get(curve)!));
+        // Hearing that, they may have asked for others already.
+        if (mine !== round) return;
         if (bends.some(({ curve }) => !known.get(curve)!.grounded)) timer = setTimeout(() => void settle(), UNSETTLED) as unknown as number;
       };
       // The map's own land didn't reach all the way back along these, so their hills come from the map server.

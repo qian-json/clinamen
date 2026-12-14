@@ -3,7 +3,8 @@ import '@fontsource-variable/overpass/wght.css';
 import './style/base.css';
 import './style/map.css';
 import './style/how.css';
-import { builtInCurves } from '../core/road';
+import { builtInCurves, type RealCurve } from '../core/road';
+import { milesAt, milesIn } from '../core/road/miles';
 import { toUnits, type LatLon } from '../core/road/geo';
 import type { Place } from '../core/road/places';
 import type { SurfaceId } from '../core/sim';
@@ -23,10 +24,11 @@ import { createAir } from './ui/air';
 import { loadChoices, saveChoices } from './ui/choices';
 import { createCredits } from './ui/credits';
 import { createDial } from './ui/dial';
-import { button, el } from './ui/dom';
+import { button, el, icon } from './ui/dom';
 import { createHow } from './ui/how';
+import { createKnob } from './ui/knob';
 import { createSearch } from './ui/search';
-import { far, units } from './units';
+import { far, roundSpeed, units } from './units';
 
 const choices = loadChoices();
 const home = homeRoad();
@@ -44,27 +46,39 @@ let there: { weather: Weather | null; loose: boolean } = { weather: null, loose:
 let paced = false;
 /** The curves opened since the map was last in view, so the next one is always a new one. */
 let passed: Spot['curve'][] = [];
+/** The table's line about the curve that's open. */
+let says = '';
 /** How dry the country on the map is, 0 to 1. */
 let dry = 0;
 /** Roads farther apart than this, in metres, aren't in the same picture. */
 const NEIGHBOURS = 15_000;
 /** The latest thing looked for. Anything newer calls it off. */
 let looking = new AbortController();
+/** The place they picked: a town, or a road. Until then the map is only showing what it does. */
+let place: Place | null = null;
 
 // ---- the page ----
 const host = el('div', { id: 'map' });
 const search = createSearch({
   ideas: ['tail-of-the-dragon', 'kancamagus', 'million-dollar-highway'].flatMap((id) => builtInCurves.filter((curve) => curve.id === id))
     .map((curve) => ({ name: curve.name, detail: curve.place, ...curve.at, isRoad: true })),
-  near: () => map.centre, onPlace: goTo,
+  near: () => (place ? map.centre : undefined), onPlace: goTo,
 });
+const knob = createKnob(choices.speed, (speed) => {
+  choices.speed = speed;
+  paced = false;
+  remember();
+  // One round of answers takes longer than a step of the knob, so the next one waits for it, and the signs keep walking meanwhile.
+  if (working) again = true;
+  else refresh();
+}, () => map.rouse());
 const dial = createDial(choices.surface, (id) => {
   turnTo(id);
   remember();
-});
+}, () => map.rouse(), knob.element);
 const how = createHow();
 const haze = el('div', 'haze');
-const cloud = el('div', { class: 'cloud', 'aria-hidden': 'true' });
+const cloud = el('div', { class: 'cloud', 'aria-hidden': 'true' }, el('i'));
 const air = createAir();
 const foot = el('footer', 'foot', createCredits());
 const howLink = button('How we know', 'link how-link', () => how.open());
@@ -72,9 +86,9 @@ const headline = el('h1', '', 'See where to slow down');
 const top = el('header', 'top', button('Already Crashed', 'name', goHome), headline, search.element);
 const page = el('main', 'map-page', haze, top, dial.element, host, air.element, cloud, howLink, foot);
 const toast = el('p', { class: 'toast', role: 'status' });
-// On the table and the drive it's only a small mark in the corner.
-const aside = button('?', 'how-aside', () => how.open(), 'How we know');
-aside.hidden = true;
+// On the table and the drive it's only a small mark in the corner, and on the table there's one for sending the curve to somebody.
+const sender = button(icon('share'), 'aside-mark', () => void share(), 'Share this curve');
+const aside = el('div', { class: 'aside', hidden: '' }, sender, button('?', 'aside-mark', () => how.open(), 'How we know'));
 document.body.prepend(page, toast, aside, how.element);
 
 const map = drawn(() => createLandMap(host, {
@@ -105,7 +119,7 @@ const trips = createTrips({
   choices: () => choices,
   onChoice(choice, before) {
     // A speed nobody touched is only how fast people drive that road, and isn't worth remembering.
-    if (choice.speed !== before.speed) [choices.speed, paced] = [choice.speed, true];
+    if (choice.speed !== before.speed) [knob.value, choices.speed, paced] = [choice.speed, choice.speed, true];
     if (choice.surface !== before.surface) turnTo(choice.surface);
     Object.assign(choices, { car: choice.car, tyres: choice.tyres });
     remember();
@@ -113,7 +127,16 @@ const trips = createTrips({
     clearTimeout(asking);
     asking = window.setTimeout(refresh, 500);
   },
-  onSurface: dress,
+  onSurface(surface) {
+    dress(surface);
+    entitle();
+  },
+  onBrought: bring,
+  // The board's own words, so the tab can't say something else.
+  onSays(line) {
+    says = line;
+    entitle();
+  },
   after(curve) {
     const here = spots.find((spot) => realCurve(spot) === curve);
     if (here && !passed.includes(here.curve)) passed.push(here.curve);
@@ -130,9 +153,14 @@ const trips = createTrips({
     document.body.classList.toggle('away', away);
     page.inert = away;
     aside.hidden = !away;
+    entitle();
     if (away) return air.still();
     if (trips.away) return;
     passed = [];
+    // After a reload on a curve, the map behind it still has to be found again.
+    const before = rememberedPlace();
+    if (before && before.name !== place?.name) return goTo(before);
+    stay(place);
     // A link may have brought a road of its own along. The map goes back to theirs.
     decide();
     refresh();
@@ -144,6 +172,51 @@ let asking = 0;
 function tell(message: string): void {
   toast.textContent = message;
   setTimeout(() => (toast.textContent = ''), 6000);
+}
+
+// ---- the tab, the link, and what a reload brings back ----
+function entitle(): void {
+  const [first] = says.split('.');
+  document.title = trips.at !== 'map' && first ? `${trips.name}: ${first[0].toLowerCase()}${first.slice(1)}` : 'Already Crashed';
+  sender.hidden = trips.at !== 'table';
+}
+
+/** The phone's own way to send something, or else the clipboard. */
+async function share(): Promise<void> {
+  const url = trips.link;
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ title: document.title, url });
+    await navigator.clipboard.writeText(url);
+    tell('Link copied.');
+  } catch (error) {
+    if ((error as Error).name !== 'AbortError') tell('Copy the address of this page to share it.');
+  }
+}
+
+/** Keeps the place with the map's own page in the browser's history, so a reload finds it. The address doesn't say it. */
+function stay(where: Place | null): void {
+  place = where;
+  if (!trips.away) history.replaceState({ ...history.state, where }, '');
+}
+function rememberedPlace(): Place | null {
+  const where = history.state?.where as Place | undefined;
+  return where && Number.isFinite(where.lat) && Number.isFinite(where.lon) ? where : null;
+}
+
+/** A curve came by a link. Its road is found behind the table, so Next curve stays on it and Back goes to it. */
+function bring({ at, name }: RealCurve): void {
+  if (!at) return;
+  leaveHome();
+  // It's the curve they came for, not all of its road.
+  framing = false;
+  [roads, bends] = [[], []];
+  map.show(roads);
+  refresh();
+  place = { name, detail: '', ...at, isRoad: true };
+  search.name = name;
+  map.jump(over(at, 15));
+  map.goOnline();
+  void map.pickAt(at, 90, name);
 }
 
 /** Without WebGL there's no map, no table and no drive, so all that's left is to say so. */
@@ -185,17 +258,21 @@ function dress(id: SurfaceId): void {
   if (!document.body.classList.contains('away')) air.blow(id);
 }
 
-/** The page behind the map has the sky's colour, and so has the browser's own frame. */
+/** The page behind the map has the sky's colour, and so has the browser's own frame. Told only to the parts that show it, or every sign on the map would have to look at it too. */
 function paintSky(): void {
   const { sky } = paletteAt(dial.value, dry);
-  document.documentElement.style.setProperty('--sky', sky);
+  document.documentElement.style.backgroundColor = sky;
+  for (const part of [haze, cloud, top, howLink]) part.style.setProperty('--sky', sky);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', sky);
 }
 
 // ---- the signs ----
 /** The signs wait for the land to show, so everyone sees them come up. */
 let landed = false;
+let [working, again] = [false, false];
 const finder = createSpotFinder((at) => map.groundAt(at), (found) => {
+  working = false;
+  if (again) refresh();
   if (found.length === spots.length && found.every((spot, i) => spot === spots[i])) return settled();
   spots = found;
   if (landed) map.mark(spots);
@@ -208,6 +285,7 @@ function checkIce(): void {
   iceCheck.look(spots, { ...choices }, () => landed && map.mark(spots));
 }
 function refresh(): void {
+  [working, again] = [true, false];
   finder.ask(bends, { ...choices });
   map.covered = [top, headline, dial.element, howLink, foot].map((part) => {
     const { left, top: above, right, bottom } = part.getBoundingClientRect();
@@ -221,8 +299,7 @@ function settled(): void {
   const [first] = ranked(spots, map.season);
   if (!first) return;
   readying = window.setTimeout(() => {
-    void air.getReady();
-    void trips.getReady(first);
+    void air.getReady().then(() => trips.getReady(first));
   }, 2600);
 }
 
@@ -233,11 +310,19 @@ function free(): Room {
   if (innerWidth < 760) return { left: 34, right: 34, top: top.getBoundingClientRect().bottom + 74, bottom };
   return { left: innerWidth * 0.12, right: innerWidth * 0.1, top: 150, bottom };
 }
-const frame = (places: readonly LatLon[], seconds: number) => void map.fly(map.fit(places, free()), seconds);
+const frame = (places: readonly LatLon[], seconds: number) => {
+  framed = true;
+  void map.fly(map.fit(places, free()), seconds);
+};
+/** The view has been fitted to what was found. Coming down from the clouds after that would undo it. */
+let framed = false;
+
+const over = (place: LatLon, zoom: number): Pose => ({ ...toUnits(place), distance: map.eye.distanceFor(zoom, place.lat, 30), tilt: TILT, bearing: 0, fov: 30 });
 
 /** Puts the camera over a place, through a cloud when it's too far to fly. */
 function travel(place: LatLon, zoom: number): void {
-  const pose: Pose = { ...toUnits(place), distance: map.eye.distanceFor(zoom, place.lat, 30), tilt: TILT, bearing: 0, fov: 30 };
+  const pose = over(place, zoom);
+  framed = false;
   const away = Math.hypot(pose.x - map.eye.pose.x, pose.y - map.eye.pose.y) * map.eye.unit;
   if (away < 60_000) {
     map.goOnline();
@@ -245,13 +330,13 @@ function travel(place: LatLon, zoom: number): void {
   }
   cloud.classList.add('on');
   setTimeout(() => {
-    map.jump({ ...pose, distance: pose.distance * 1.15 });
+    if (!framed) map.jump({ ...pose, distance: pose.distance * 1.15 });
     map.goOnline();
     // Come down once there's land to see, but never keep anyone waiting for it.
     const began = performance.now();
     const clear = () => {
       if (map.ready < 0.6 && performance.now() - began < 2500) return void setTimeout(clear, 80);
-      void map.fly(pose, 1.8, { ease: (t) => 1 - (1 - t) ** 3 });
+      if (!framed) void map.fly(pose, 1.8, { ease: (t) => 1 - (1 - t) ** 3 });
       cloud.classList.remove('on');
     };
     setTimeout(clear, 200);
@@ -269,6 +354,9 @@ function leaveHome(): AbortSignal {
 
 function goTo(place: Place): void {
   const signal = leaveHome();
+  stay(place);
+  search.name = place.name;
+  units.follow(place.country ? milesIn(place.country) : milesAt(place));
   if (navigator.onLine === false) {
     const known = builtInCurves.find(({ at }) => at.lat === place.lat && at.lon === place.lon);
     if (known) return trips.openCurve(known);
@@ -299,9 +387,8 @@ async function lookAround(place: LatLon & { name: string }, signal: AbortSignal,
   map.show(roads);
   refresh();
   search.busy = true;
-  const waiting = setTimeout(() => !search.saying && search.say(`Looking around ${place.name}`), 2500);
+  if (!search.saying) search.say(`Looking around ${place.name}`);
   const add = (road: WholeRoad) => {
-    clearTimeout(waiting);
     if (search.saying.startsWith('Looking')) search.say('');
     roads = [...roads, road];
     bends = bendsAround(place, roads);
@@ -317,15 +404,25 @@ async function lookAround(place: LatLon & { name: string }, signal: AbortSignal,
     if (!nearest) return search.say(`No curves near ${place.name}.`);
     if (!close || isRoad) sayNearest(place, isRoad);
     // The last answers take a moment, and the curves that matter most have to be in the picture.
-    await new Promise((done) => setTimeout(done, 200));
+    for (let tries = 0; tries < 15 && (working || !tries); tries++) await new Promise((done) => setTimeout(done, 150));
     if (signal.aborted || !framing || trips.away) return;
-    frame(isRoad || !close ? [place, nearest.curve.at] : [place, ...ranked(spots, map.season).slice(0, 8).map(({ curve }) => curve.at)], 1.6);
+    const worst = ranked(spots, map.season).slice(0, WORST).map(({ curve }) => curve.at);
+    frame(isRoad || !close || !worst.length ? [place, nearest.curve.at] : together(worst), 1.6);
   } catch (error) {
     if (!signal.aborted) search.say((error as Error).message);
   } finally {
-    clearTimeout(waiting);
     if (!signal.aborted) search.busy = false;
   }
+}
+
+/** A town opens on the curves that matter most, less the few farthest from the rest, or one of those would pull the view out over empty land or a lake. */
+const [WORST, FRAMED] = [9, 6];
+function together(places: readonly LatLon[]): LatLon[] {
+  const nearTo = (place: LatLon) => [...places].sort((a, b) => gap(place, a) - gap(place, b)).slice(0, FRAMED);
+  const spread = (group: LatLon[]) => group.reduce((sum, place) => sum + gap(group[0], place), 0);
+  const [closest] = places.map(nearTo).sort((a, b) => spread(a) - spread(b));
+  // The very worst one always belongs in the picture.
+  return closest.includes(places[0]) ? closest : [places[0], ...closest];
 }
 
 const nearestTo = (place: LatLon): Bend | undefined => [...bends].sort((a, b) => gap(place, a.curve.at) - gap(place, b.curve.at))[0];
@@ -349,6 +446,10 @@ function showRoad(road: WholeRoad): void {
   [roads, bends] = [[...others, road], [...own, ...kept]];
   map.show(roads, again ? undefined : road);
   refresh();
+  if (!framing) {
+    stay({ name: road.name, detail: '', ...road.at, isRoad: true });
+    units.follow(milesAt(road.at));
+  }
   if (framing) frame(road.path.filter((_, i, all) => i % 24 === 0 || i === all.length - 1), 1.5);
   if (!again && !turned) void isUnpaved(road.path).then((loose) => {
     if (trips.away || !roads.includes(road) || there.loose === loose) return;
@@ -362,14 +463,17 @@ function showRoad(road: WholeRoad): void {
 function opening(): Pose {
   const tall = innerWidth < innerHeight;
   const { x, y } = toUnits(home.at);
-  // A narrow window looks a bit farther to the right, so the hairpins at the top are in it.
-  const aside = tall ? 900 / map.eye.unit : 0;
-  return { x: x + aside * 0.74, y: y + aside * 0.67, distance: tall ? 13_000 : 8_500, tilt: tall ? 66 : 73, bearing: 42, fov: 30 };
+  // The shorter the phone, the more of it the words take, so it looks farther up the valley and the biggest sign still stands under them.
+  const onward = tall ? (Math.max(0, 800 - innerHeight) * 9) / map.eye.unit : 0;
+  // On a phone on its side the words take the left half, so the road goes to the right one.
+  const aside = !tall && innerHeight < 520 ? -2400 / map.eye.unit : 0;
+  return { x: x + onward * 0.67 + aside * 0.74, y: y - onward * 0.74 + aside * 0.67, distance: tall ? 15_000 : 8_500, tilt: tall ? 66 : 73, bearing: 42, fov: 30 };
 }
 function goHome(): void {
   leaveHome();
   page.classList.remove('used');
   search.clear();
+  stay(null);
   there = { weather: null, loose: false };
   decide();
   [roads, bends] = [[home], bendsAlong(home)];
@@ -379,8 +483,9 @@ function goHome(): void {
 }
 
 units.listeners.add(() => {
+  knob.value = choices.speed = roundSpeed(choices.speed);
   remember();
-  map.mark(spots);
+  refresh();
 });
 addEventListener('resize', refresh);
 
@@ -402,6 +507,8 @@ void homeLand().then(({ heights, squares }) => {
       map.jump(pose);
       return map.rest(true);
     }
+    const before = rememberedPlace();
+    if (before) return goTo(before);
     map.jump({ ...pose, distance: pose.distance * 1.16 });
     void map.fly(pose, 2.4, { ease: (t) => 1 - (1 - t) ** 3 });
   });

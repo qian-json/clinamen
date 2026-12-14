@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../src/core/road/geo';
-import { ironed, isCurve, isRealCurve, type Surroundings } from '../src/core/road/real';
+import { findCurves } from '../src/core/road/curves';
+import { smooth } from '../src/core/road/smooth';
+import { ironed, isCurve, isRealCurve, windings, type Surroundings } from '../src/core/road/real';
 
 const distances = (path: readonly Point[]) => path.reduce<number[]>((all, p, i) => [...all, i ? all[i - 1] + Math.hypot(p.x - path[i - 1].x, p.y - path[i - 1].y) : 0], []);
 /** East for 200 m, round an arc to the left, and 200 m on. */
@@ -71,5 +73,40 @@ describe('ironing out a split', () => {
     const real = bend(90, 60);
     expect(ironed(real, distances(real), [230])).toEqual(real);
     expect(ironed(aside, distances(aside), [])).toEqual(aside);
+  });
+});
+
+describe('tight bends that are real', () => {
+  /** Straight bits with a turn of `radius` between them, one way and then the other. */
+  function zigzag(turns: number, radius: number, leg: number): Point[] {
+    const points: Point[] = [{ x: 0, y: 0 }, { x: 60, y: 0 }];
+    let heading = 0;
+    for (let i = 0; i < turns; i++) {
+      const way = i % 2 ? -1 : 1;
+      for (let k = 0; k < 8; k++) {
+        heading += (way * 110 * Math.PI) / 180 / 8;
+        const last = points[points.length - 1], step = (radius * 110 * Math.PI) / 180 / 8;
+        points.push({ x: last.x + step * Math.cos(heading), y: last.y + step * Math.sin(heading) });
+      }
+      const last = points[points.length - 1], far = i === turns - 1 ? 60 : leg;
+      points.push({ x: last.x + far * Math.cos(heading), y: last.y + far * Math.sin(heading) });
+    }
+    return points;
+  }
+  const found = (path: Point[], more: Partial<Surroundings> = {}) => windings(findCurves(smooth(path)), around(path, more));
+
+  it('finds a row of them with no junction in between', () => {
+    expect(found(zigzag(6, 6, 12))).toHaveLength(1);
+    expect(found(zigzag(6, 6, 12), { oneWay: [[0, 400]] })).toHaveLength(1);
+  });
+  it('leaves two street corners alone, and a row with a street in it', () => {
+    expect(found(zigzag(2, 6, 12))).toHaveLength(0);
+    const path = zigzag(6, 6, 12), middle = path[Math.floor(path.length / 2)];
+    expect(found(path, { roads: [{ points: [middle, { x: middle.x + 40, y: middle.y - 40 }], oneWay: false, lesser: true }] })).toHaveLength(0);
+  });
+  it('finds a hairpin that turns right back, but not on a divided road', () => {
+    expect(found(bend(6, 170))).toHaveLength(1);
+    expect(found(bend(6, 170), { oneWay: [[0, 500]] })).toHaveLength(0);
+    expect(found(bend(6, 90))).toHaveLength(0);
   });
 });
