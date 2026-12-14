@@ -210,6 +210,38 @@ export interface CutOptions {
 }
 
 /**
+ * The middle of a lane never bends tighter than this, in metres, because hardly any car could follow it. Maps draw
+ * hairpins as a thin line that turns on the spot. The real ones are wider.
+ */
+const TIGHTEST_LANE = 5.5;
+/** In degrees. With less of a turn than this it's the rest of a street corner where the road was cut off. */
+const TURNS_BACK = 100;
+/** How far before and after a hairpin the lane takes to move over for it, in metres. Long enough to add no bend of its own. */
+const MOVES_OVER = 40;
+
+/**
+ * How far left of the road's middle your lane runs at each point of `kappa`, the road's bend as you drive it. That's half a
+ * lane to one side, except where a hairpin would then be too tight. There it swings as wide as it has to.
+ */
+export function laneOffsets(kappa: Float64Array, ds: number, usual: number): Float64Array {
+  const moves = findCurves({ ds, kappa }).flatMap(({ start, end, radius, angle, left }) => {
+    const way = left ? 1 : -1;
+    const missing = TIGHTEST_LANE - (radius - usual * way);
+    return missing > 0 && angle > TURNS_BACK ? [{ start, end, by: -way * missing }] : [];
+  });
+  return Float64Array.from(kappa, (_, i) => {
+    let [by, weights] = [0, 0];
+    for (const move of moves) {
+      const t = Math.max(0, 1 - Math.max(0, move.start - i * ds, i * ds - move.end) / MOVES_OVER);
+      const weight = t * t * t * (t * (t * 6 - 15) + 10);
+      by += weight * move.by;
+      weights += weight;
+    }
+    return usual + by / Math.max(1, weights);
+  });
+}
+
+/**
  * Cuts out one curve with a run-up and some road after it, moves from the centre line to the middle of
  * your lane, and turns it to face the way you drive.
  *
@@ -226,8 +258,9 @@ export function cutCurve(road: PickedRoad, trap: RoadCurve, { before = 400, afte
   const shift = road.oneWay ? 0 : (leftHand ? 1 : -1) * (LANE / 2);
   const first = Math.round(from / line.ds);
   const final = Math.round(to / line.ds);
-  let tightest = 0;
-  for (let i = first; i <= final; i++) tightest = Math.max(tightest, Math.abs(line.kappa[trap.forward ? i : last - i]));
+  const kappa = Float64Array.from({ length: final - first + 1 }, (_, i) => (trap.forward ? line.kappa[first + i] : -line.kappa[last - first - i]));
+  const offsets = shift ? laneOffsets(kappa, line.ds, shift) : null;
+  const tightest = kappa.reduce((most, bend) => Math.max(most, Math.abs(bend)), 0);
   // Wider spacing keeps links short and the bend smooth. Hairpins need more points.
   const stride = tightest > 1 / 35 ? 2 : tightest > 1 / 70 ? 3 : 5;
   const points: Point[] = [];
@@ -237,7 +270,8 @@ export function cutCurve(road: PickedRoad, trap: RoadCurve, { before = 400, afte
   const laneAt = (i: number): Point => {
     const k = trap.forward ? i : last - i;
     const heading = line.psi[k] + (trap.forward ? 0 : Math.PI);
-    return { x: line.x[k] - Math.sin(heading) * shift, y: line.y[k] + Math.cos(heading) * shift };
+    const aside = offsets?.[i - first] ?? 0;
+    return { x: line.x[k] - Math.sin(heading) * aside, y: line.y[k] + Math.cos(heading) * aside };
   };
   for (let i = first; i <= final; i += stride) {
     const { x, y } = laneAt(i);
@@ -251,15 +285,16 @@ export function cutCurve(road: PickedRoad, trap: RoadCurve, { before = 400, afte
     if (here <= trap.start) start = along + trap.start - here;
     if (here <= trap.end) end = along + trap.end - here;
   }
+  const middle = Math.round((trap.start + trap.end) / 2 / line.ds);
   return {
     name: road.name,
     place,
-    at: flatGrid(road.at).toLatLon(laneAt(Math.round((trap.start + trap.end) / 2 / line.ds))),
+    at: flatGrid(road.at).toLatLon(laneAt(middle)),
     points,
     start: Math.round(start * 10) / 10,
     end: Math.round(end * 10) / 10,
     // The map gives the middle of the road. Your lane is a little tighter or wider than that.
-    radius: Math.round((trap.radius - shift * (trap.left ? 1 : -1)) * 10) / 10,
+    radius: Math.round((trap.radius - (offsets?.[middle - first] ?? 0) * (trap.left ? 1 : -1)) * 10) / 10,
     angle: Math.round(trap.angle),
     left: trap.left,
     ...(speedLimit ? { speedLimit } : {}),

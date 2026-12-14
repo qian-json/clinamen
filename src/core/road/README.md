@@ -72,7 +72,7 @@ How close the radius comes, tested on roads whose true shape is known:
 
 So a gentle short bend is a rough guess on any real map. Say "about".
 
-The line is moved half a lane to the side you drive on. Points are rounded to 1 cm and stored 4 to 10 m apart, so a friend opening a link drives exactly the same road.
+The line is moved half a lane to the side you drive on. Maps draw hairpins as a thin line that turns on the spot, so on the inside that would be tighter than a car can turn. There the lane swings wide enough for a radius of about 5.5 m (`laneOffsets` in `pick.ts`), taking 40 m before and after to move over. Points are rounded to 1 cm and stored 4 to 10 m apart, so a friend opening a link drives exactly the same road.
 
 ## Services
 
