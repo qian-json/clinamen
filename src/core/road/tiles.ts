@@ -52,7 +52,7 @@ export interface MapTile {
 /** Show this wherever the map is drawn. */
 export const MAP_CREDIT = [
   { text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' },
-  { text: 'Map tiles: VersaTiles', url: 'https://versatiles.org' },
+  { text: 'VersaTiles', url: 'https://versatiles.org' },
 ] as const;
 
 const SERVERS = [

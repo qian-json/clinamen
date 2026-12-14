@@ -5,7 +5,7 @@
 import { keepsLeft } from '../../core/road/leftHand';
 import type { SurfaceId } from '../../core/sim/surfaces';
 import { arrowFor, arrowPath } from '../route/shape';
-import type { Spot } from '../route/spots';
+import { NOWHERE, type Spot } from '../route/spots';
 import { placeAt, stretch } from '../route/wholeRoad';
 import { distance } from '../units';
 import { el } from '../ui/dom';
@@ -32,8 +32,8 @@ const [NEAR, FAR] = [40, 340];
 export interface Signs {
   readonly element: HTMLElement;
   set(walkers: readonly Walker[], surface: SurfaceId): void;
-  /** `covered` is where the page lies over the map. No sign stands there. */
-  update(eye: Eye, heightAt: (x: number, y: number) => number, covered: readonly Box[]): void;
+  /** `covered` is where the page lies over the map. No sign stands there, or where a mountain hides its road. */
+  update(eye: Eye, heightAt: (x: number, y: number) => number, inSight: (x: number, y: number, height: number) => boolean, covered: readonly Box[]): void;
   /** Where signs stand right now, so names can keep clear. */
   readonly boxes: readonly Box[];
   hide(hidden: boolean): void;
@@ -41,7 +41,7 @@ export interface Signs {
   focus(spot: Spot): boolean;
 }
 
-/** `near` hears when a mouse rests on a sign, or the keyboard reaches one. */
+/** `near` hears when a mouse rests on a sign, a finger lands on it, or the keyboard reaches it. */
 export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => void): Signs {
   const element = el('div', { class: 'signs' });
   const standing = new Map<Spot['curve'], Standing>();
@@ -71,9 +71,8 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
         sign.button.remove();
         standing.delete(curve);
       }
-      const most = Math.max(...walkers.map(({ goal }) => goal));
       for (const walker of walkers) {
-        const { spot, goal } = walker;
+        const { spot, rank, sign: { goal } } = walker;
         let sign = standing.get(spot.curve);
         if (!sign) {
           const button = el('button', { class: 'sign', type: 'button' });
@@ -81,6 +80,8 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
           button.innerHTML = signSvg(spot);
           const made: Standing = { button, walker, size: 1, side: keepsLeft(spot.curve.at) ? -1 : 1, up: false };
           button.addEventListener('click', () => choose(made.walker.spot));
+          // While the press is still down nothing moves, so nobody sees the work it starts.
+          button.addEventListener('pointerdown', () => near(made.walker.spot));
           let resting = 0;
           const rest = () => (resting = window.setTimeout(() => near(made.walker.spot), 90));
           for (const type of ['pointerenter', 'focus']) button.addEventListener(type, rest);
@@ -93,23 +94,26 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
         }
         const share = Math.max(0, Math.min(1, (goal - NEAR) / (FAR - NEAR)));
         sign.walker = walker;
-        sign.size = goal ? (0.8 + 0.6 * share) * (goal === most ? 1.45 : 1) : 0.58;
+        sign.size = goal ? (0.8 + 0.6 * share) * (rank ? 1 : 1.45) : 0.58;
         sign.button.style.setProperty('--size', sign.size.toFixed(3));
         sign.button.classList.toggle('fine', !goal);
-        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${goal ? `Start slowing ${distance(goal)} before` : 'Fine'} on ${surface}.`);
+        sign.button.classList.toggle('first', rank === 0 && goal > 0);
+        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${!goal ? 'Fine' : spot.back[surface] === NOWHERE ? 'Too slippery to drive' : goal < spot.back[surface] - 1 ? 'Start slowing before the bend on the way' : `Start slowing ${distance(goal)} before`} on ${surface}.`);
       }
       // Signs that matter most get their place first.
-      order = [...standing.values()].sort((a, b) => b.walker.goal - a.walker.goal);
+      order = [...standing.values()].sort((a, b) => a.walker.rank - b.walker.rank);
     },
-    update(eye, heightAt, covered) {
+    update(eye, heightAt, inSight, covered) {
       boxes = [];
       const spot = (s: number, out: typeof foot, { road, curve }: Spot) => {
         const { x, y } = placeAt(road, curve.forward, s);
-        eye.toPage(x, y, heightAt(x, y), out);
+        const height = heightAt(x, y);
+        eye.toPage(x, y, height, out);
+        return { x, y, height };
       };
       for (const sign of order) {
-        const { walker: { spot: one, now }, size, side } = sign;
-        spot(one.curve.start - now, foot, one);
+        const { walker: { spot: one, sign: { now } }, size, side } = sign;
+        const at = spot(one.curve.start - now, foot, one);
         spot(one.curve.start - now + 12, ahead, one);
         const long = Math.hypot(ahead.x - foot.x, ahead.y - foot.y) || 1;
         // Beside the road, on the side you drive on.
@@ -118,7 +122,7 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
         const box: Box = [x - half, y - high, x + half, y];
         const inView = foot.w > 0 && box[2] > 0 && box[0] < eye.width && box[3] > 0 && box[1] < eye.height;
         // They may overlap a little. More than that and the lesser one stays down.
-        const up = inView && !boxes.some((b) => over(box, b)) && !covered.some((b) => over(box, b));
+        const up = inView && !boxes.some((b) => over(box, b)) && !covered.some((b) => over(box, b)) && inSight(at.x, at.y, at.height);
         if (up) boxes.push(box);
         if (up !== sign.up) {
           sign.up = up;

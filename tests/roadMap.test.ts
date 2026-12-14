@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flatGrid, TILE_UNITS, toLatLon, toUnits, type LatLon, type Point } from '../src/core/road/geo';
 import { keepsLeft } from '../src/core/road/leftHand';
 import { listen } from '../src/core/road/map/gestures';
-import { cutCurve, curveNearest, pickRoad, roadsNear } from '../src/core/road/pick';
+import { cutCurve, pickRoad } from '../src/core/road/pick';
 import { readPlaces, searchPlace, typeAhead } from '../src/core/road/places';
 import { onMap } from '../src/core/road/realCurve';
 import { cutAtUTurns, cutToTile, isRing } from '../src/core/road/tiles';
@@ -150,12 +150,9 @@ describe('picking a road', () => {
     expect(cut.start).toBeGreaterThan(380);
     // A left curve from the right-hand lane is wider than the middle of the road by half a lane.
     expect(cut.radius - curve.radius).toBeCloseTo(1.8, 0);
-    expect(curveNearest(road, corner)).toBeDefined();
     // Drawn back on the map, the lane runs half a lane to the right of the line it came from.
     const along = onMap(cut)!.map(grid.toMetres).filter((p) => p.x < -100);
     for (const { y } of along) expect(Math.abs(y + 1.8)).toBeLessThan(1);
-    const names = (await roadsNear(tap.lat, tap.lon)).map((r) => r.name);
-    expect(names).toEqual(['Mill Road']);
   });
 
   it('only offers curves on the road that was tapped', async () => {
@@ -240,8 +237,29 @@ describe('place search', () => {
   }
 
   it('reads an answer and ignores nonsense', () => {
-    expect(readPlaces({ features: [feature, { geometry: null }, 7, {}] })).toEqual([{ name: 'Duluth', detail: 'Minnesota, United States', lat: 46.78, lon: -92.1, isRoad: false }]);
+    expect(readPlaces({ features: [feature, { geometry: null }, 7, {}] })).toMatchObject([{ name: 'Duluth', detail: 'Minnesota, United States', lat: 46.78, lon: -92.1, isRoad: false }]);
     for (const junk of [null, 5, 'x', {}, []]) expect(readPlaces(junk)).toEqual([]);
+  });
+
+  it('puts the road first for a road, the town first for a town, and leaves out bike paths', async () => {
+    const place = (name: string, osm_key: string, osm_value: string, type: string) => ({ geometry: { coordinates: [1, 2] }, properties: { name, osm_key, osm_value, type } });
+    listenIn(() => new Response(JSON.stringify({ features: [
+      place('Memorial Park', 'leisure', 'park', 'locality'), place('Memorial Drive', 'highway', 'secondary', 'street'), place('Memorial', 'place', 'town', 'city'), place('Memorial Trail', 'highway', 'cycleway', 'street'),
+    ] })));
+    expect((await searchPlace('Memorial Drive Houston')).map(({ name }) => name)).toEqual(['Memorial Drive', 'Memorial Park', 'Memorial']);
+    expect((await searchPlace('Memorial, Texas')).map(({ name }) => name)).toEqual(['Memorial', 'Memorial Drive', 'Memorial Park']);
+    // "St" at the start isn't a street.
+    expect((await searchPlace('St Memorial')).map(({ name }) => name)[0]).toBe('Memorial');
+  });
+
+  it('asks again without limits when no town or street fits', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return new Response(url.includes('layer=') ? '{"features":[]}' : duluth);
+    });
+    expect(await searchPlace('Some Lighthouse')).toHaveLength(1);
+    expect(urls).toHaveLength(2);
   });
 
   it('asks for the same text only once, and takes short names', async () => {

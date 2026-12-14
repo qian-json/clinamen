@@ -1,47 +1,38 @@
 /**
- * Share links: the whole challenge packed into a short piece of text.
+ * Share links: a curve and how it's driven, packed into a short piece of text.
  *
- * A link holds the shape of the road, a name the sender can edit, the two sliders, the guess, and a
- * first name if they typed one. It never holds where the road is. Put it after a # in the address:
- * browsers keep that part to themselves, so no server ever sees it.
+ * A link holds the shape of the road, its name, a speed and a grip. It never holds where the road is. Put it after
+ * a # in the address: browsers keep that part to themselves, so no server ever sees it.
  */
 import type { Point } from './geo';
 import { GRAIN, HEIGHT_GRAIN, lengthOf, type RealCurve } from './realCurve';
 import { turn } from './smooth';
 
-export interface Challenge {
+export interface Shared {
   /** The id of a built-in curve, or a whole curve someone picked. */
   road: string | RealCurve;
   /** m/s. */
   speed: number;
   grip: number;
-  /** The sender's guess for the last chance, in metres before the curve starts. Below zero is inside it. */
-  guess?: number;
-  /** First name, only if they typed one. */
-  from?: string;
 }
 
 const VERSION = 1;
 const HAS_ID = 1;
-const HAS_GUESS = 2;
-const HAS_NAME = 4;
 const HAS_HEIGHTS = 8;
 const CURVES_LEFT = 16;
 const LEFT_HAND = 32;
+const KNOWN = HAS_ID | HAS_HEIGHTS | CURVES_LEFT | LEFT_HAND;
 
-export const LONGEST_ROAD_NAME = 48;
-export const LONGEST_FIRST_NAME = 20;
+const LONGEST_NAME = 48;
 const MOST_POINTS = 400;
 const LONGEST_CODE = 4000;
 /** What a real picked road can look like, with room to spare: metres, metres between points, and radians at one point. */
 const LONGEST_ROAD = 2500;
 const WIDEST_GAP = 12;
 const SHARPEST = 1;
-/** Metres either side of the start of the curve. */
-const FARTHEST_GUESS = 1000;
 
 /** Keeps names short and plain: no line breaks, hidden characters or text that runs backwards. */
-export function tidyName(text: string, longest: number): string {
+export function tidyName(text: string, longest = LONGEST_NAME): string {
   const clean = text.normalize('NFC').replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
   return Array.from(clean).slice(0, longest).join('').trim();
 }
@@ -136,7 +127,7 @@ function readSteps(from: Reader, count: number, grain: number): number[] {
 }
 
 function writeCurve(out: Writer, curve: RealCurve, name: string): void {
-  out.text(tidyName(name, LONGEST_ROAD_NAME));
+  out.text(tidyName(name));
   for (const value of [curve.start * 10, curve.end * 10, curve.radius * 10, curve.angle, (curve.speedLimit ?? 0) * 100]) out.whole(value);
   out.whole(curve.points.length);
   writeSteps(out, curve.points.slice(1).map((p) => p.x), GRAIN);
@@ -168,7 +159,7 @@ function isHonest({ points, start, end, radius, angle, left }: RealCurve): boole
 }
 
 function readCurve(from: Reader, flags: number): RealCurve {
-  const name = from.text(LONGEST_ROAD_NAME) || 'Unnamed road';
+  const name = from.text(LONGEST_NAME) || 'Unnamed road';
   const [start, end, radius] = [from.whole(50000) / 10, from.whole(50000) / 10, from.whole(30000) / 10];
   const angle = from.whole(720);
   const speedLimit = from.whole(6000) / 100;
@@ -226,32 +217,28 @@ export const unpackCurve = (code: string): RealCurve | null =>
     return from.done() ? curve : null;
   });
 
-/** Packs a challenge into letters, numbers, - and _. About 250 to 400 characters for a picked road. */
-export function encodeShare({ road, speed, grip, guess, from }: Challenge): string {
-  const sender = tidyName(from ?? '', LONGEST_FIRST_NAME);
+/** Packs it all into letters, numbers, - and _. About 250 to 400 characters for a picked road. */
+export function encodeShare({ road, speed, grip }: Shared): string {
   const out = new Writer();
   out.whole(VERSION);
-  out.whole((typeof road === 'string' ? HAS_ID : flagsFor(road)) | (guess === undefined ? 0 : HAS_GUESS) | (sender ? HAS_NAME : 0));
+  out.whole(typeof road === 'string' ? HAS_ID : flagsFor(road));
   out.whole(speed * 100);
   out.whole(grip * 1000);
-  if (guess !== undefined) out.signed(guess * 10);
-  if (sender) out.text(sender);
   if (typeof road === 'string') out.text(road);
   else writeCurve(out, road, road.name);
   return out.finish();
 }
 
-/** Reads a challenge back. Returns null when the link is damaged, made up, or from a newer version. */
-export const decodeShare = (code: string): Challenge | null =>
+/** Reads it back. Returns null when the link is damaged, made up, or from another version. */
+export const decodeShare = (code: string): Shared | null =>
   orNull(() => {
     const from = open(code);
     const flags = from.whole(255);
+    if (flags & ~KNOWN) return null;
     const speed = from.whole(7000) / 100;
     const grip = from.whole(1500) / 1000;
     if (speed < 1 || grip < 0.02) return null;
-    const guess = flags & HAS_GUESS ? from.signed(FARTHEST_GUESS * 10) / 10 : undefined;
-    const sender = flags & HAS_NAME ? from.text(LONGEST_FIRST_NAME) : '';
-    const road = flags & HAS_ID ? from.text(LONGEST_ROAD_NAME) : readCurve(from, flags);
+    const road = flags & HAS_ID ? from.text(LONGEST_NAME) : readCurve(from, flags);
     if (!road || !from.done()) return null;
-    return { road, speed, grip, ...(guess === undefined ? {} : { guess }), ...(sender ? { from: sender } : {}) };
+    return { road, speed, grip };
   });

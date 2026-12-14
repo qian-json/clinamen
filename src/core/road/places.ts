@@ -37,22 +37,46 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const word = (value: unknown) => (typeof value === 'string' ? value : '');
 const unique = (words: string[]) => words.filter((w, i) => w && words.indexOf(w) === i);
 
+/** Roads a car can't use, or wouldn't be on. */
+const NOT_DRIVEN = new Set(['cycleway', 'path', 'footway', 'steps', 'pedestrian', 'track', 'bridleway', 'corridor', 'construction', 'proposed']);
+/** Words that say someone means a road. As a first word they're usually something else, as in St Louis or Pass Christian. */
+const ROAD_WORDS = /\S\s+(road|rd|street|st|drive|dr|avenue|ave|lane|ln|highway|hwy|freeway|fwy|boulevard|blvd|parkway|pkwy|pass|way|route|expressway|turnpike|trail|loop)\b|^(us|i|fm|sr|cr|route|highway|hwy|[a-z]{2})[ -]?\d+\b/i;
+
+/** Roads first for someone who typed a road, and towns first for anyone else. Otherwise the server's own order stays. */
+function inOrder(query: string, places: readonly Found[]): Place[] {
+  const wantsRoad = ROAD_WORDS.test(query);
+  const worth = ({ isRoad, isTown, isQuiet }: Found) => (wantsRoad ? (isRoad ? (isQuiet ? 1 : 2) : 0) : isTown ? 2 : isRoad && !isQuiet ? 1 : 0);
+  return [...places].sort((a, b) => worth(b) - worth(a)).map(({ name, detail, lat, lon, isRoad }) => ({ name, detail, lat, lon, isRoad }));
+}
+
+interface Found extends Place {
+  isTown: boolean;
+  /** A driveway or an access road. */
+  isQuiet: boolean;
+}
+
 /** Both servers answer in the same format. */
-export function readPlaces(answer: unknown): Place[] {
+export function readPlaces(answer: unknown): Found[] {
   const features = isObject(answer) && Array.isArray(answer.features) ? answer.features : [];
-  return features.flatMap((feature): Place[] => {
+  return features.flatMap((feature): Found[] => {
     const about = isObject(feature) && isObject(feature.properties) ? feature.properties : null;
     const spot = isObject(feature) && isObject(feature.geometry) && Array.isArray(feature.geometry.coordinates) ? feature.geometry.coordinates : [];
     const [lon, lat] = spot.map(Number);
     const name = word(about?.name) || [word(about?.housenumber), word(about?.street)].filter(Boolean).join(' ') || word(about?.postcode);
     if (!about || !name || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
     const detail = unique([word(about.city) || word(about.county), word(about.state), word(about.country)].filter((w) => w !== name));
-    return [{ name, detail: detail.join(', '), lat, lon, isRoad: about.osm_key === 'highway' }];
+    const isRoad = about.osm_key === 'highway';
+    if (isRoad && NOT_DRIVEN.has(word(about.osm_value))) return [];
+    const isTown = about.osm_key === 'place' && ['city', 'district', 'county', 'state'].includes(word(about.type));
+    return [{ name, detail: detail.join(', '), lat, lon, isRoad, isTown, isQuiet: about.osm_value === 'service' }];
   });
 }
 
+/** What a search is about: towns, parts of towns, and streets. */
+const LAYERS = ['city', 'district', 'locality', 'street', 'county'];
+
 /** The same street often comes back once per block. Keep the first of each. */
-function withoutRepeats(places: readonly Place[]): Place[] {
+function withoutRepeats<T extends Place>(places: readonly T[]): T[] {
   const seen = new Set<string>();
   return places.filter((p) => {
     const key = `${p.name}|${p.detail}`;
@@ -67,8 +91,15 @@ async function ask(query: string, { typing, near, limit = 6 }: SearchOptions, si
     params.set('lat', near.lat.toFixed(1));
     params.set('lon', near.lon.toFixed(1));
   }
-  const find = async (server: string) =>
-    withoutRepeats(readPlaces(await fetchJson(`${server}?${params}`, { signal, tries: 1 }))).slice(0, limit);
+  const look = async (server: string, layers: readonly string[]) => {
+    const only = layers.map((layer) => `&layer=${layer}`).join('');
+    return inOrder(query, withoutRepeats(readPlaces(await fetchJson(`${server}?${params}${only}`, { signal, tries: 1 })))).slice(0, limit);
+  };
+  // Shops, parks and clubs named after a town would push the town itself out. They only count when there's nothing else.
+  const find = async (server: string) => {
+    const places = await look(server, /^\d/.test(query) ? [] : LAYERS);
+    return places.length ? places : look(server, []);
+  };
   if (typing) return find(VERSA_TILES);
   const spare = async () => {
     if (Date.now() < photonFreeAt) throw new RoadError('busy');

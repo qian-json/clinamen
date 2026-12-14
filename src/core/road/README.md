@@ -5,49 +5,37 @@ Map data in, a drivable `Road` out. No keys, no accounts, no server of our own. 
 ## Start here
 
 ```ts
-import { builtInCurves, createRoadMap, cutCurve, toRoad, decodeShare, encodeShare } from '../../core/road';
+import { builtInCurves, cutCurve, decodeShare, encodeShare, pickRoad, toRoad } from '../../core/road';
 
 // 1. Instant, no network: 15 real curves.
-const road = toRoad(builtInCurves[0]);          // the Road the simulation takes
+const road = toRoad(builtInCurves[0]);              // the Road the simulation takes
 
-// 2. Their own road: put a map in any element that has a size.
-const map = createRoadMap(element, {
-  centre: { lat: 46.79, lon: -92.1 },
-  zoom: 14,
-  look: { land: '#101820', chosen: '#ff6b35' }, // any colours you like, or NIGHT_MAP
-  onRoad(picked, curve) {                       // they tapped a road
-    if (!curve) return say(`We didn't find a curve to drive near here on ${picked.name}. Try another spot.`);
-    const mine = cutCurve(picked, curve);       // plain data, safe to keep and share
-    start(toRoad(mine));
-  },
-  onCurve(curve) {},                            // they tapped another marked curve
-  onBusy(busy) {},
-  onTrouble(error) { say(error.message); },     // already written for people
-});
-map.dispose();                                  // when its screen goes away
+// 2. Any road on Earth.
+const picked = await pickRoad(46.79, -92.1);        // the road there, with its curves
+const mine = cutCurve(picked, picked.curves[0]);    // plain data, safe to keep and share. `curves` can be empty
 
-// 3. A link for a friend. Keep it after the #, so no server ever sees it.
-location.hash = encodeShare({ road: mine, speed: 16, grip: 0.12, guess: 35, from: 'Sam' });
-const challenge = decodeShare(location.hash.slice(1)); // null if the link is damaged
+// 3. A link. Keep it after the #, so no server ever sees it.
+location.hash = encodeShare({ road: mine, speed: 16, grip: 0.12 });
+const shared = decodeShare(location.hash.slice(1)); // null if the link is damaged
 ```
+
+The site's own map is `src/app/map`. It uses `map/gestures.ts` from here: mouse, touch, trackpad and keyboard turned into a few simple actions.
 
 Names in a link come from strangers. `decodeShare` trims them but doesn't remove things like `<` and `>`, so only ever show them with `textContent`.
 
-`challenge.road` is a string for a built-in curve (`builtInCurve(id)`, which can be undefined) and a whole `RealCurve` for a picked one.
+`shared.road` is a string for a built-in curve (`builtInCurve(id)`, which can be undefined) and a whole `RealCurve` for a picked one.
 
 ## The pieces
 
 | Call | What you get |
 | --- | --- |
-| `searchPlace(text, { signal, typing, near })` | Places with `name`, `detail`, `lat`, `lon`, `isRoad`. Empty when nothing matched. |
+| `searchPlace(text, { signal, typing, near })` | Places with `name`, `detail`, `lat`, `lon`, `isRoad`. Roads first when the words say a road, towns first otherwise, and shops, parks and clubs only when there's no town or street at all. Empty when nothing matched. |
 | `typeAhead(show, fail)` | `{ input(text), stop() }` for a search box. Waits for a pause, keeps requests at least 1.2 s apart, drops stale answers. `fail` only comes once they've stopped typing, so leave the last results up until then. |
-| `roadsNear(lat, lon, { radius })` | Named roads close to a spot, nearest first. |
 | `pickRoad(lat, lon, options)` | The road at a spot, followed about 1.5 km each way, with its curves. Answers or gives up within 10 s. |
 | `cutCurve(road, curve, options)` | One curve with up to 400 m before it and 180 m after, down the middle of your lane. A `RealCurve`. |
 | `toRoad(curve)` | The `Road` from `sim/types.ts`, one point per metre. |
 | `addHeights(curve)` | The same curve with hills. Optional. See limits. |
 | `onMap(curve)` | Its points as `lat` and `lon`, for drawing. Null for shared roads. |
-| `createRoadMap(element, options)` | The map. `goTo`, `zoomBy`, `pickAt`, `choose`, `clear`, `setLook`, `dispose`. |
 
 Anything that goes wrong is a `RoadError` with a `reason` and a `message` you can show. `wasStopped(error)` means a newer request replaced it, so show nothing.
 
@@ -55,10 +43,10 @@ Good to know about a picked road:
 
 - Every curve it offers is on the road that was tapped, with the same name or number. The drive itself can start or end on a joining street. `path` covers only the tapped road, `line` the whole drive.
 - It never follows a one-way piece against traffic. Where a two-way road splits into two sides, only the side you'd be on is offered.
-- Street corners (under 8 m radius) are never offered, and a drive never includes one.
+- Street corners are never offered: anything under 16 m radius that turns less than 115 degrees. A drive never includes one under 8 m.
+- Nor is anything else that only looks like a curve in the map's line: roundabouts and the way into them, places to turn back, turns at a junction, slip roads, the spot where a road splits into its two sides, and kinks too short to be a bend. `real.ts` has the rules. They were set by looking at the six worst curves in each of 16 towns, from Katy and San Francisco to Bergen and Canberra.
+- Where a straight road splits into its two sides, the line is drawn straight through, so nobody brakes for a bend that isn't there.
 - A drive ends at a roundabout. Tapping one throws a `RoadError` that says to tap a road leading into it. A big circle drawn as many separate pieces, like Columbus Circle, isn't recognised and simply has no curves.
-
-The map works by touch, mouse, trackpad and keyboard: arrows move, plus and minus zoom, Enter picks the road in the middle. It takes over touch on its own area, so leave some page around it on phones. A tap is held for 0.3 s in case it's a double tap, which zooms. The pin shows straight away. Add zoom buttons with `zoomBy(1)` and `zoomBy(-1)`. Give the canvas a focus ring with `canvas:focus-visible`. The credit line in the corner has the class `road-map-credit`. Restyle it, but keep it.
 
 ## Which curve is the trap
 
@@ -68,7 +56,7 @@ Curves come sorted by `surprise`: how much further ahead you'd have to start bra
 - how fast you'd be going. That's a guess from the kind of road, slowed down after earlier bends. Pass `usual` in m/s to replace the guess;
 - grip 0.12 unless you pass another.
 
-`limit` and `brakeAhead` come from those formulas. They're for ranking and for the map. The simulation has the real answer, so use that for anything you tell people.
+`limit` and `brakeAhead` come from those formulas. They're for ranking. The simulation has the real answer, so use that for anything you tell people.
 
 ## How the shape is made
 
@@ -110,16 +98,18 @@ A tile is 2 to 100 KB in most places and about 350 KB in the middle of a big cit
 
 ## Credits you have to show
 
-- The map shows its own.
-- Any screen with a real road, including the built-in ones: `CURVE_CREDIT`, linked.
-- If you use `addHeights`: `HEIGHT_CREDIT`, linked.
+- Map squares: `MAP_CREDIT`, linked.
+- Any screen with a real road, including the built-in ones: `CURVE_CREDIT`, linked, or the first line of `MAP_CREDIT`, which covers it.
+- Heights, from `addHeights` or the same tiles: `HEIGHT_CREDIT`, linked.
+
+`src/app/ui/credits.ts` puts them all in one small row for any screen.
 
 ## Privacy
 
 - What someone types goes to VersaTiles, and to Photon if VersaTiles doesn't answer. Nowhere else.
 - The tile servers can tell which map squares were looked at, as with any online map.
 - Nothing is saved. Tiles and answers are kept in memory until the page closes.
-- A link holds the shape of the road, the road name, speed, grip, the guess, and a first name if one was typed. It leaves out coordinates and the town. A very distinctive shape plus a real road name could still be recognised, so let people edit `name` before they share.
+- A link holds the shape of the road, the road name, speed and grip. It leaves out coordinates and the town. A very distinctive shape plus a real road name could still be recognised.
 
 ## Limits
 

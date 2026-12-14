@@ -7,19 +7,21 @@ import { builtInCurves } from '../core/road';
 import { toUnits, type LatLon } from '../core/road/geo';
 import type { Place } from '../core/road/places';
 import type { SurfaceId } from '../core/sim';
-import { palette } from '../core/world/palette';
+import { paletteAt } from '../core/world/palette';
 import { homeLand, homeRoad } from './home/home';
 import type { Pose } from './map/eye';
 import { createLandMap, TILT, type Room } from './map/landMap';
 import { bendsAlong, bendsAround } from './route/around';
+import { createIceCheck } from './route/iceCheck';
 import { roadsWithCurves } from './route/nearby';
-import { createSpotFinder, realCurve, type Bend, type Spot } from './route/spots';
+import { createSpotFinder, NOWHERE, ranked, realCurve, spotFor, type Bend, type Spot } from './route/spots';
 import { isUnpaved } from './route/unpaved';
-import { weatherAt, WEATHER_CREDIT } from './route/weather';
+import { weatherAt, WEATHER_CREDIT, type Weather } from './route/weather';
 import { gap, type WholeRoad } from './route/wholeRoad';
 import { createTrips } from './trips';
 import { createAir } from './ui/air';
 import { loadChoices, saveChoices } from './ui/choices';
+import { createCredits } from './ui/credits';
 import { createDial } from './ui/dial';
 import { button, el } from './ui/dom';
 import { createHow } from './ui/how';
@@ -34,8 +36,16 @@ let bends: readonly Bend[] = bendsAlong(home);
 let spots: readonly Spot[] = [];
 /** True while the page picks the view. A hand on the map ends that. */
 let framing = true;
-/** Someone turned the dial themselves, so nothing else may. */
+/** The road someone picked themselves, or last time. Until they turn the dial, the place they look at may say something else. */
+let own = choices.surface;
 let turned = false;
+let there: { weather: Weather | null; loose: boolean } = { weather: null, loose: false };
+/** Someone turned the speed knob, so it stays where they put it on the next curve too. */
+let paced = false;
+/** The curves opened since the map was last in view, so the next one is always a new one. */
+let passed: Spot['curve'][] = [];
+/** How dry the country on the map is, 0 to 1. */
+let dry = 0;
 /** Roads farther apart than this, in metres, aren't in the same picture. */
 const NEIGHBOURS = 15_000;
 /** The latest thing looked for. Anything newer calls it off. */
@@ -49,37 +59,45 @@ const search = createSearch({
   near: () => map.centre, onPlace: goTo,
 });
 const dial = createDial(choices.surface, (id) => {
-  turned = true;
-  choices.surface = id;
-  saveChoices(choices);
-  dress(id);
+  turnTo(id);
+  remember();
 });
 const how = createHow();
 const haze = el('div', 'haze');
 const cloud = el('div', { class: 'cloud', 'aria-hidden': 'true' });
 const air = createAir();
-const credit = (text: string, href: string) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
-const foot = el('footer', 'foot',
-  credit('© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), credit('VersaTiles', 'https://versatiles.org'),
-  credit('Heights: Mapzen, USGS', 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md'));
+const foot = el('footer', 'foot', createCredits());
 const howLink = button('How we know', 'link how-link', () => how.open());
 const headline = el('h1', '', 'See where to slow down');
 const top = el('header', 'top', button('Already Crashed', 'name', goHome), headline, search.element);
 const page = el('main', 'map-page', haze, top, dial.element, host, air.element, cloud, howLink, foot);
 const toast = el('p', { class: 'toast', role: 'status' });
-document.body.prepend(page, toast, how.element);
+// On the table and the drive it's only a small mark in the corner.
+const aside = button('?', 'how-aside', () => how.open(), 'How we know');
+aside.hidden = true;
+document.body.prepend(page, toast, aside, how.element);
 
-const map = createLandMap(host, {
+const map = drawn(() => createLandMap(host, {
   home, season: choices.surface,
   onRoad: showRoad,
-  onSign: (spot) => trips.open(spot),
+  onSign(spot) {
+    map.hint = false;
+    choices.tapped = true;
+    remember();
+    trips.open(spot);
+  },
   onNear: (spot) => trips.layOut(spot),
+  onLand: () => trips.away || refresh(),
+  onDry(here) {
+    dry = here;
+    paintSky();
+  },
   onBusy(busy) {
     page.classList.toggle('finding', busy);
     search.busy = busy;
   },
   onTrouble: (error) => search.say(error.message),
-});
+}));
 host.addEventListener('pointerdown', () => (framing = false));
 
 const trips = createTrips({
@@ -87,52 +105,110 @@ const trips = createTrips({
   choices: () => choices,
   onChoice(choice, before) {
     // A speed nobody touched is only how fast people drive that road, and isn't worth remembering.
-    if (choice.speed !== before.speed) choices.speed = choice.speed;
-    if (choice.surface !== before.surface) turned = true;
-    Object.assign(choices, { surface: choice.surface, car: choice.car, tyres: choice.tyres });
-    saveChoices(choices);
-    dress(choice.surface);
+    if (choice.speed !== before.speed) [choices.speed, paced] = [choice.speed, true];
+    if (choice.surface !== before.surface) turnTo(choice.surface);
+    Object.assign(choices, { car: choice.car, tyres: choice.tyres });
+    remember();
+    // The signs on the map follow, once the knob has stopped.
+    clearTimeout(asking);
+    asking = window.setTimeout(refresh, 500);
   },
   onSurface: dress,
   after(curve) {
-    const worst = [...spots].sort((a, b) => b.back[map.season] - a.back[map.season]);
-    const at = worst.findIndex((spot) => realCurve(spot) === curve);
-    const next = worst[(at + 1) % worst.length];
-    return next && realCurve(next) !== curve ? next : null;
+    const here = spots.find((spot) => realCurve(spot) === curve);
+    if (here && !passed.includes(here.curve)) passed.push(here.curve);
+    const left = ranked(spots, map.season).filter((spot) => !passed.includes(spot.curve));
+    for (const spot of left) {
+      const next = paced ? spotFor(spot, choices, (at) => map.groundAt(at), choices.speed) : spot;
+      // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps.
+      if (next.back[map.season] && next.back[map.season] !== NOWHERE) return next;
+    }
+    return null;
   },
+  onLast: () => search.say('That’s every curve here. Try another road.'),
   onAway(away) {
     document.body.classList.toggle('away', away);
     page.inert = away;
-    if (away) air.still();
-    else if (!trips.away) refresh();
+    aside.hidden = !away;
+    if (away) return air.still();
+    if (trips.away) return;
+    passed = [];
+    // A link may have brought a road of its own along. The map goes back to theirs.
+    decide();
+    refresh();
   },
   onCloud: (on) => cloud.classList.toggle('on', on),
   onTrouble: tell,
 });
+let asking = 0;
 function tell(message: string): void {
   toast.textContent = message;
   setTimeout(() => (toast.textContent = ''), 6000);
 }
 
+/** Without WebGL there's no map, no table and no drive, so all that's left is to say so. */
+function drawn<T>(draw: () => T): T {
+  try {
+    return draw();
+  } catch (error) {
+    page.replaceChildren(haze, el('header', 'top', el('p', 'name', 'Already Crashed'), headline, el('p', { class: 'note', role: 'alert' }, 'This browser can’t draw in 3D. Try another one, or turn on graphics acceleration.')));
+    throw error;
+  }
+}
+
 // ---- the season ----
+/** They turned the dial, so nothing else may from now on. */
+function turnTo(id: SurfaceId): void {
+  turned = true;
+  own = id;
+  decide();
+}
+/** The weather and the gravel where they look aren't theirs, so they aren't kept for next time. */
+const remember = () => saveChoices({ ...choices, surface: own });
+
+/** What the road is like: what they picked, or what's known about the place. Snow lies on gravel too. */
+function decide(): void {
+  const { weather, loose } = there;
+  const winter = weather?.surface === 'snow' || weather?.surface === 'ice';
+  const id = turned ? own : loose && !winter ? 'gravel' : weather?.surface ?? own;
+  choices.surface = id;
+  const says = !turned && weather?.surface === id ? weather : null;
+  search.sayWeather(says?.line ?? '', says ? el('a', { href: WEATHER_CREDIT.url, target: '_blank', rel: 'noopener' }, WEATHER_CREDIT.text) : undefined);
+  dress(id);
+}
+
 function dress(id: SurfaceId): void {
-  document.documentElement.style.setProperty('--sky', palette[id].sky);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', palette[id].sky);
   dial.value = id;
   map.season = id;
+  paintSky();
+  if (landed) checkIce();
   if (!document.body.classList.contains('away')) air.blow(id);
+}
+
+/** The page behind the map has the sky's colour, and so has the browser's own frame. */
+function paintSky(): void {
+  const { sky } = paletteAt(dial.value, dry);
+  document.documentElement.style.setProperty('--sky', sky);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', sky);
 }
 
 // ---- the signs ----
 /** The signs wait for the land to show, so everyone sees them come up. */
 let landed = false;
-const finder = createSpotFinder((found) => {
+const finder = createSpotFinder((at) => map.groundAt(at), (found) => {
+  if (found.length === spots.length && found.every((spot, i) => spot === spots[i])) return settled();
   spots = found;
   if (landed) map.mark(spots);
+  checkIce();
   settled();
 });
+const iceCheck = createIceCheck();
+function checkIce(): void {
+  if (map.season !== 'ice') return iceCheck.stop();
+  iceCheck.look(spots, { ...choices }, () => landed && map.mark(spots));
+}
 function refresh(): void {
-  finder.ask(bends, choices);
+  finder.ask(bends, { ...choices });
   map.covered = [top, headline, dial.element, howLink, foot].map((part) => {
     const { left, top: above, right, bottom } = part.getBoundingClientRect();
     return [left, above, right, bottom];
@@ -142,11 +218,11 @@ function refresh(): void {
 let readying = 0;
 function settled(): void {
   clearTimeout(readying);
-  const [first, ...rest] = spots;
+  const [first] = ranked(spots, map.season);
   if (!first) return;
   readying = window.setTimeout(() => {
     void air.getReady();
-    void trips.getReady(rest.reduce((most, spot) => (most.back[map.season] >= spot.back[map.season] ? most : spot), first));
+    void trips.getReady(first);
   }, 2600);
 }
 
@@ -197,6 +273,7 @@ function goTo(place: Place): void {
     const known = builtInCurves.find(({ at }) => at.lat === place.lat && at.lon === place.lon);
     if (known) return trips.openCurve(known);
   }
+  there = { weather: null, loose: false };
   void checkWeather(place, signal);
   if (place.isRoad) {
     travel(place, 14);
@@ -210,9 +287,10 @@ function goTo(place: Place): void {
 async function checkWeather(place: LatLon, signal: AbortSignal): Promise<void> {
   if (turned) return;
   const weather = await weatherAt(place, signal);
-  if (!weather || signal.aborted || turned || trips.away) return;
-  dress((choices.surface = weather.surface));
-  if (!search.saying || search.saying.startsWith('Looking')) search.say(weather.line, credit(WEATHER_CREDIT.text, WEATHER_CREDIT.url));
+  if (signal.aborted || trips.away) return;
+  // Without an answer, the weather of the place before has to go too.
+  there.weather = weather;
+  decide();
 }
 
 /** Puts signs on the worst curves around a place as they're found. */
@@ -238,7 +316,10 @@ async function lookAround(place: LatLon & { name: string }, signal: AbortSignal,
     const nearest = nearestTo(place);
     if (!nearest) return search.say(`No curves near ${place.name}.`);
     if (!close || isRoad) sayNearest(place, isRoad);
-    if (framing && !trips.away) frame(isRoad || !close ? [place, nearest.curve.at] : [place, ...bends.slice(0, 10).map(({ curve }) => curve.at)], 1.6);
+    // The last answers take a moment, and the curves that matter most have to be in the picture.
+    await new Promise((done) => setTimeout(done, 200));
+    if (signal.aborted || !framing || trips.away) return;
+    frame(isRoad || !close ? [place, nearest.curve.at] : [place, ...ranked(spots, map.season).slice(0, 8).map(({ curve }) => curve.at)], 1.6);
   } catch (error) {
     if (!signal.aborted) search.say((error as Error).message);
   } finally {
@@ -270,7 +351,9 @@ function showRoad(road: WholeRoad): void {
   refresh();
   if (framing) frame(road.path.filter((_, i, all) => i % 24 === 0 || i === all.length - 1), 1.5);
   if (!again && !turned) void isUnpaved(road.path).then((loose) => {
-    if (loose && !turned && !trips.away && roads.includes(road)) dress((choices.surface = 'gravel'));
+    if (trips.away || !roads.includes(road) || there.loose === loose) return;
+    there.loose = loose;
+    decide();
   });
 }
 
@@ -287,6 +370,8 @@ function goHome(): void {
   leaveHome();
   page.classList.remove('used');
   search.clear();
+  there = { weather: null, loose: false };
+  decide();
   [roads, bends] = [[home], bendsAlong(home)];
   map.show(roads);
   map.jump(opening());
@@ -294,16 +379,17 @@ function goHome(): void {
 }
 
 units.listeners.add(() => {
-  saveChoices(choices);
+  remember();
   map.mark(spots);
 });
 addEventListener('resize', refresh);
 
+map.hint = !choices.tapped;
 map.show(roads);
 dress(choices.surface);
-refresh();
 void homeLand().then(({ heights, squares }) => {
   map.stock(heights, squares);
+  refresh();
   requestAnimationFrame(() => {
     const pose = opening();
     document.body.classList.add('ready');

@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { STARTERS } from '../src/core/cars';
 import { toUnits } from '../src/core/road/geo';
 import type { Layer } from '../src/core/road/vectorTile';
-import { mphToMps, SURFACES } from '../src/core/sim';
+import { cutCurve } from '../src/core/road';
+import { gripOn, mphToMps, slowDown, SURFACES } from '../src/core/sim';
+import { wholeRoad } from '../src/app/drive/course';
 import { homeRoad } from '../src/app/home/home';
 import { createSeasons } from '../src/app/map/seasons';
 import { createWalkers } from '../src/app/map/walkers';
 import { bendsAlong, bendsAround } from '../src/app/route/around';
-import { speedOn, spotFor, type Driving } from '../src/app/route/spots';
+import { matchKnown } from '../src/app/route/known';
+import { ranked, speedOn, spotFor, type Driving } from '../src/app/route/spots';
 import { looseNear } from '../src/app/route/unpaved';
 import { roadIn } from '../src/app/route/weather';
-import { gap, placeAt } from '../src/app/route/wholeRoad';
+import { gap, placeAt, roadFromLine } from '../src/app/route/wholeRoad';
 
 const road = homeRoad();
 const driving: Driving = { speed: mphToMps(40), car: STARTERS[2], tyres: 'allSeason' };
@@ -40,6 +43,39 @@ describe('the signs', () => {
     expect(speedOn({ ...road, kind: 'minor' }, mphToMps(60))).toBeCloseTo(mphToMps(30));
     expect(speedOn({ ...road, kind: 'minor' }, mphToMps(20))).toBeCloseTo(mphToMps(20));
   });
+  it('are never white where the simulated car needs more room', () => {
+    // A wide bend on ice, where the formula and the car have disagreed around 35 mph.
+    const points = Array.from({ length: 120 }, (_, i) => {
+      const turned = Math.max(0, Math.min(0.5, (i * 8 - 400) / 540));
+      const past = Math.max(0, i * 8 - 400 - 0.5 * 540);
+      return i * 8 < 400 ? { x: i * 8, y: 0 } : { x: 400 + 540 * Math.sin(turned) + past * Math.cos(turned), y: 540 * (1 - Math.cos(turned)) + past * Math.sin(turned) };
+    });
+    const wide = roadFromLine(points, { name: 'Wide', place: '', ref: '', kind: 'tertiary', at: road.at });
+    const curve = wide.curves[0];
+    for (let mph = 26; mph <= 46; mph++) {
+      const speed = mphToMps(mph);
+      const full = slowDown(wholeRoad(cutCurve(wide, curve)), { speed, grip: gripOn('ice', 'allSeason'), surface: 'ice', car: STARTERS[2].spec });
+      if (full.kind !== 'fine') expect(spotFor({ road: wide, curve }, { ...driving, speed }).back.ice).toBeGreaterThan(0);
+    }
+  });
+  it('know the hills once the map does, and stand farther back until then', () => {
+    const level = spotFor(bends[12], driving, () => 3000);
+    expect(level.grounded).toBe(true);
+    const unknown = spotFor(bends[13], driving, () => null);
+    expect(unknown.grounded).toBe(false);
+    const known = spotFor(bends[13], driving, () => 3000);
+    expect(known.grounded).toBe(true);
+    expect(unknown.back.snow).toBeGreaterThanOrEqual(known.back.snow);
+  });
+  it('lead with the curves that throw you off, and end with the ones that are fine', () => {
+    for (const { id } of SURFACES) {
+      const order = ranked(spots, id);
+      expect(order).toHaveLength(spots.length);
+      const needs = order.map(({ stand }) => stand[id] > 0);
+      expect(needs.lastIndexOf(true)).toBe(needs.filter(Boolean).length - 1);
+      if (id === 'dry') expect(order.findIndex(({ late }) => late.dry < 1)).toBeGreaterThanOrEqual(order.filter(({ late }) => late.dry > 3).length);
+    }
+  });
   it('count a bend that two directions share once around a town', () => {
     const around = bendsAround(road.at, [road]);
     for (const a of around) for (const b of around) if (a !== b) expect(gap(a.curve.at, b.curve.at)).toBeGreaterThanOrEqual(70);
@@ -60,15 +96,15 @@ describe('a walk along the road', () => {
     const walkers = createWalkers();
     walkers.set(spots, 'dry');
     while (walkers.step(1 / 60, false));
-    expect(walkers.all.map(({ now }) => now)).toEqual(spots.map(({ back }) => back.dry));
+    expect(walkers.all.map(({ sign }) => sign.now)).toEqual(spots.map(({ stand }) => stand.dry));
     walkers.set(spots, 'ice');
-    let [before, pictures] = [walkers.all[4].now, 0];
+    let [before, pictures] = [walkers.all[4].sign.now, 0];
     while (walkers.step(1 / 60, false)) {
-      expect(walkers.all[4].now).toBeGreaterThanOrEqual(before - 1e-6);
-      before = walkers.all[4].now;
+      expect(walkers.all[4].sign.now).toBeGreaterThanOrEqual(before - 1e-6);
+      before = walkers.all[4].sign.now;
       pictures++;
     }
-    expect(before).toBe(spots[4].back.ice);
+    expect(before).toBe(spots[4].stand.ice);
     expect(pictures / 60).toBeLessThan(2.5);
   });
   it('jumps when motion is turned off', () => {
@@ -88,6 +124,18 @@ describe('the seasons', () => {
     while (seasons.step(1 / 60)) time += 1 / 60;
     expect(time).toBeLessThan(1.6);
     expect((seasons.uniforms.uChange.value as number[]).slice(0, 2)).toEqual([1, 4]);
+  });
+});
+
+describe('the roads that ship with the page', () => {
+  it('are found by name', () => {
+    expect(matchKnown('tail of the dragon')).toMatchObject({ sure: true, places: [{ name: 'Tail of the Dragon, US 129' }] });
+    expect(matchKnown('Tail of the dr')).toMatchObject({ sure: false, places: [{ name: 'Tail of the Dragon, US 129' }] });
+    expect(matchKnown('kancamagus highway').sure).toBe(true);
+  });
+  it('stay out of the way of towns and other roads', () => {
+    for (const text of ['Duluth', 'Cleveland', 'Colorado', 'the', 'us 6 denver', 'Dragon Street', 'Highway']) expect(matchKnown(text).sure).toBe(false);
+    expect(matchKnown('Duluth').places).toEqual([]);
   });
 });
 

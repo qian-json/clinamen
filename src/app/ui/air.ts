@@ -89,7 +89,11 @@ export function createAir(): Air {
     async getReady() {
       for (const [id, paint] of Object.entries(KINDS) as [SurfaceId, () => [string, string]][]) {
         await quiet();
-        if (!made.has(id)) make(id, paint);
+        if (made.has(id)) continue;
+        // Shown so faintly that nobody sees it, or the browser would put off painting it until it's needed.
+        const weather = make(id, paint);
+        weather.classList.add('faint');
+        setTimeout(() => weather.classList.remove('faint'), 400);
       }
     },
     blow(id) {

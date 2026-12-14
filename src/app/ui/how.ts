@@ -1,5 +1,7 @@
 /** "How we know": what this does, where the numbers come from, and what it leaves out. The only place with more than a line to read. */
 import { CAR_CREDIT } from '../../core/cars';
+import { HEIGHT_CREDIT } from '../../core/road';
+import { CLIMATE_CREDIT } from '../../core/world/climate';
 import { units } from '../units';
 import { button, el, icon } from './dom';
 
@@ -16,7 +18,7 @@ const SOURCES: readonly [what: string, name: string, href: string][] = [
   ['Where curve signs stand', 'Texas Transportation Institute, 2007', 'https://library.ctr.utexas.edu/hostedPDFs/tti/0-5439-1.pdf'],
   ['2.5 seconds to react', 'Texas Roadway Design Manual', 'https://www.txdot.gov/manuals/des/rdw/chapter-4--basic-design-criteria/4-11-sight-distance/4-11-1-stopping-sight-distance.html'],
   ['Grip in rain, and worn tires', 'AAA, 2018', 'https://newsroom.aaa.com/wp-content/uploads/2019/06/Tire-Study-Report.pdf'],
-  ['Grip on gravel', 'Forkenbrock and others, 1999', 'https://saemobilus.sae.org/content/1999-01-1287'],
+  ['Longer stops on gravel with anti-lock brakes', 'Forkenbrock and others, 1999', 'https://saemobilus.sae.org/content/1999-01-1287'],
   ['Grip on snow and ice', 'Navin and others, 1996', 'https://saemobilus.sae.org/papers/vehicle-traction-experiments-snow-ice-960652'],
   ['Stops on glare ice', 'National Safety Council, 1947', 'https://onlinepubs.trb.org/onlinepubs/hrbproceedings/27/27-034.pdf'],
 ];
@@ -34,16 +36,18 @@ export function createHow(): How {
     el('p', '', 'Each sign stands where an ordinary driver would start to slow down for that curve. A bigger sign needs more road. A white one means that speed is already fine.'),
     el('p', '', 'The curve comes from the real shape of your road. Its speed follows the rule US curve signs are set by, or lower when the road is slippery. Then there are 2.5 seconds to notice and react, and normal, gentle braking. The sign also leaves room for the same road on a worse day than usual.'),
     el('p', '', 'On the table, a simulated car checks all of that before the sign settles. It has your car’s size and weight. Your tires matter much more.'),
-    el('p', '', 'The map can’t see ice, potholes, other cars or how a curve is banked. Curve shapes are drawn by people, so a short bend can be off. Roads are flat in the model, and the grip numbers are typical ones from tests.'),
+    el('p', '', 'The map can’t see ice, potholes, other cars or how a curve is banked. Curve shapes are drawn by people, so a short bend can be off. Roads are flat in the model. The grip numbers come from tests, and where we found none they’re our estimates.'),
     el('p', 'how-model', 'So this is a model. A real road can be better or worse, and nobody can promise you a safe speed.'),
-    el('p', '', 'What you search goes to the map service, and a rough location goes to the weather service. Your choices stay in this browser.'),
+    el('p', '', 'Your search and the map’s rough center go to VersaTiles, and so do the map squares you look at, with Photon and OpenStreetMap as spares. Heights come from Amazon, and Open-Meteo gets a rough location for the weather. Your choices stay in this browser.'),
     unit,
     el('h3', '', 'Sources'),
     el('ul', '', ...SOURCES.map(([what, name, href]) => el('li', '', `${what}: `, link(name, href))),
       el('li', '', 'Roads, woods and water: © ', link('OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'), ', served by ', link('VersaTiles', 'https://versatiles.org')),
-      el('li', '', 'Heights: ', link('Mapzen, USGS and others', 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md')),
+      el('li', '', link(HEIGHT_CREDIT.text, HEIGHT_CREDIT.url)),
       el('li', '', 'Weather: ', link('Open-Meteo', 'https://open-meteo.com/'), ', ', link('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/')),
-      el('li', '', link(CAR_CREDIT.text, CAR_CREDIT.licence))));
+      el('li', '', link(CLIMATE_CREDIT.text, CLIMATE_CREDIT.url)),
+      el('li', '', link(CAR_CREDIT.text, CAR_CREDIT.licence)),
+      el('li', '', 'Code and letters: ', link('three.js and Overpass', './licences.txt'))));
   element.addEventListener('click', (event) => event.target === element && element.close());
 
   return {

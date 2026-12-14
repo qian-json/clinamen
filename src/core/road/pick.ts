@@ -4,17 +4,10 @@ import { findCurves, rankTraps, type Trap } from './curves';
 import { keepsLeft } from './leftHand';
 import { RoadError, timeLimit } from './net';
 import { isNameless, Network, sameRoad, snapAll, type Path, type Snap } from './network';
+import { ironed, isCurve, isRealCurve, type Surroundings } from './real';
 import { GRAIN, LANE, lengthOf, type RealCurve } from './realCurve';
 import { smooth, type SmoothedRoad } from './smooth';
-import { loadTile, type RoadKind, type RoadLine } from './tiles';
-
-export interface NearbyRoad extends LatLon {
-  name: string;
-  ref: string;
-  kind: RoadKind;
-  /** Metres from the point you asked about. */
-  distance: number;
-}
+import { loadTile, ROAD_KINDS, type RoadKind, type RoadLine } from './tiles';
 
 export interface RoadCurve extends Trap {
   /** The middle of the curve. */
@@ -63,6 +56,8 @@ const MOST_TILES = 16;
 const PATIENCE = 10_000;
 /** The smoothed line and the map's own can disagree by about this many metres on where a road name ends. */
 const MISMATCH = 5;
+/** How far beside the road other roads can matter for what a curve is, in metres. */
+const ASIDE = 150;
 /** A one-way loop up to this many metres round is a roundabout or a circle. */
 const CIRCLE = 700;
 
@@ -81,24 +76,6 @@ async function tilesAround(network: Network, at: Point, reach: number, signal?: 
     }
   }
   return (await Promise.all(jobs)).flat();
-}
-
-/** The roads close to a point, closest first, each listed once. Ramps and nameless driveways are left out. */
-export async function roadsNear(lat: number, lon: number, { radius = 150, signal }: { radius?: number; signal?: AbortSignal } = {}): Promise<NearbyRoad[]> {
-  const at = toUnits({ lat, lon });
-  const scale = metresPerUnit(lat);
-  const lines = await tilesAround(new Network(), at, radius / scale, signal);
-  const seen = new Set<string>();
-  const roads: NearbyRoad[] = [];
-  for (const snap of snapAll(lines, at, radius / scale)) {
-    const { name, refs: [ref = ''], kind, link } = snap.line;
-    if (link || (kind === 'service' && !name)) continue;
-    const key = name || ref || `${kind} ${snap.index} ${snap.at.x}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    roads.push({ name: name || ref || 'Unnamed road', ref, kind, distance: snap.distance * scale, ...toLatLon(snap.at) });
-  }
-  return roads;
 }
 
 /** A tap near a driveway beside a highway nearly always means the highway. */
@@ -154,7 +131,7 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
   const grid = flatGrid(toLatLon(snap.at));
   const metres = [...behind.points.reverse(), ...ahead.points.slice(1)].map((p) => grid.toMetres(toLatLon(p)));
   if (lengthOf(metres) < 60) throw new RoadError('nothing', 'That road is too short to drive. Try a longer one.');
-  const line = smooth(metres);
+  const line = smooth(ironed(metres, distances(metres), splitsOf([behind.pieces, ahead.pieces], behind.pieces[behind.pieces.length - 1].end, scale)));
   const path = Array.from(line.mapX, (x, i) => grid.toLatLon({ x, y: line.mapY[i] }));
   const length = line.ds * (line.x.length - 1);
   const index = (s: number) => Math.round(s / line.ds);
@@ -169,9 +146,10 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
     }),
   );
   const traps = rankTraps(findCurves(line), length, { usual: usual ?? USUAL[road.kind] * (road.link ? 0.6 : 1), grip, oneWay: road.oneWay !== 0, split });
+  const around = surroundings(network, grid, metres, road, length, [behind, ahead].map(({ pieces }, side) => ({ pieces, along: (units: number) => along(side ? units : -units) })));
   const curves = traps.flatMap((trap): RoadCurve[] => {
     const [a, b] = trap.forward ? [trap.start, trap.end] : [length - trap.end, length - trap.start];
-    if (a < from - MISMATCH || b > to + MISMATCH) return [];
+    if (a < from - MISMATCH || b > to + MISMATCH || !isCurve(trap) || !isRealCurve({ ...trap, start: a, end: b }, around)) return [];
     return [{ ...trap, at: path[index((a + b) / 2)], path: path.slice(index(a), index(b) + 1) }];
   });
   return {
@@ -185,11 +163,38 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
   };
 }
 
-/** The curve closest to a point, driven in whichever direction makes it the worse trap. */
-export function curveNearest(road: PickedRoad, { lat, lon }: LatLon): RoadCurve | undefined {
-  const { toMetres } = flatGrid({ lat, lon });
-  const away = (curve: RoadCurve) => Math.min(...curve.path.map((p) => Math.hypot(toMetres(p).x, toMetres(p).y)));
-  return road.curves.reduce<RoadCurve | undefined>((best, curve) => (best && away(best) <= away(curve) ? best : curve), undefined);
+function distances(path: readonly Point[]): number[] {
+  const along = [0];
+  for (let i = 1; i < path.length; i++) along.push(along[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
+  return along;
+}
+
+/** Where one line becomes the two sides of a divided road, or the other way round. `back` is how far behind the tap the road begins. */
+const splitsOf = (sides: readonly Path['pieces'][], back: number, scale: number): number[] =>
+  sides.flatMap((pieces, side) => pieces.flatMap(({ line }, i) => (i && !line.oneWay !== !pieces[i - 1].line.oneWay ? [(back + (side ? 1 : -1) * pieces[i - 1].end) * scale] : [])));
+
+/** Everything there is to know about the land's other roads for telling a real curve from a junction. */
+function surroundings(network: Network, grid: ReturnType<typeof flatGrid>, path: Point[], road: RoadLine, length: number, sides: { pieces: Path['pieces']; along(units: number): number }[]): Surroundings {
+  const along = distances(path);
+  const stretch = length / along[along.length - 1];
+  const splits: number[] = [];
+  const oneWay: [number, number][] = [];
+  for (const { pieces, along: at } of sides) {
+    pieces.forEach(({ line, end }, i) => {
+      const start = i ? pieces[i - 1].end : 0;
+      if (line.oneWay) oneWay.push([Math.min(at(start), at(end)), Math.max(at(start), at(end))]);
+      if (i && !line.oneWay !== !pieces[i - 1].line.oneWay) splits.push(at(start));
+    });
+  }
+  const [xs, ys] = [path.map((p) => p.x), path.map((p) => p.y)];
+  const [left, right, bottom, top] = [Math.min(...xs) - ASIDE, Math.max(...xs) + ASIDE, Math.min(...ys) - ASIDE, Math.max(...ys) + ASIDE];
+  const roads = network.all.flatMap((line) => {
+    if (line.kind === 'service') return [];
+    const points = Array.from({ length: line.points.length / 2 }, (_, i) => grid.toMetres(toLatLon({ x: line.points[i * 2], y: line.points[i * 2 + 1] })));
+    if (!points.some(({ x, y }) => x > left && x < right && y > bottom && y < top)) return [];
+    return [{ points, oneWay: line.oneWay !== 0, lesser: ROAD_KINDS.indexOf(line.kind) > ROAD_KINDS.indexOf(road.kind) }];
+  });
+  return { path, along: along.map((s) => s * stretch), splits, oneWay, roads };
 }
 
 export interface CutOptions {

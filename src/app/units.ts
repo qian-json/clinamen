@@ -27,9 +27,10 @@ export function distance(metres: number): string {
   return `${(Math.round(value / step) * step).toLocaleString('en-US')}\u00a0${units.now === 'us' ? 'ft' : 'm'}`;
 }
 
-/** How far away something is: "0.8 miles" or "1.3 km". */
+/** How far away something is: "0.8 miles" or "1.3 km", and in feet or metres when it's close by. */
 export function far(metres: number): string {
   const us = units.now === 'us';
   const value = (metres / (us ? 1609.344 : 1000)).toFixed(1);
+  if (Number(value) < 0.2) return distance(metres);
   return `${value} ${us ? (value === '1.0' ? 'mile' : 'miles') : 'km'}`;
 }

@@ -28,9 +28,9 @@ describe('the address', () => {
     expect(back.visit.curve.at).toBeUndefined();
     expect(readAddress(writeAddress(visit(), false), other, { lat: 1, lon: 2 })!.visit.curve.at).toEqual({ lat: 1, lon: 2 });
   });
-  it('reads an older link, with a guess in it and no road', () => {
-    const old = encodeShare({ road: 'skyline-parkway', speed: 16, grip: 0.12, guess: 40, from: 'Sam' });
-    expect(readAddress(`#${old}`, other)!.visit).toMatchObject({ surface: 'ice', ...other, name: 'Skyline Parkway' });
+  it('goes by the grip when the link doesn’t say which road', () => {
+    const short = encodeShare({ road: 'skyline-parkway', speed: 16, grip: 0.12 });
+    expect(readAddress(`#${short}`, other)!.visit).toMatchObject({ surface: 'ice', ...other, name: 'Skyline Parkway' });
   });
   it('gives up on anything odd', () => {
     for (const hash of ['', '#', '#nonsense', '#AQD8&road=ice', writeAddress(visit(), false).replace('#A', '#B')]) expect(readAddress(hash, other)).toBeNull();

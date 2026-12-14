@@ -28,6 +28,8 @@ export interface Land {
   stock(heights: Map<string, Float32Array>, squares: readonly MapTile[]): void;
   /** Brings everything up to date with the eye. True while something is still changing. */
   update(eye: Eye, now: number, reach: Reach): boolean;
+  /** Metres above the sea, or null where the land hasn't arrived. */
+  realHeight(x: number, y: number): number | null;
   /** Height as drawn, in metres. */
   heightAt(x: number, y: number): number;
   /** False while flying past, when squares would come too late to be seen. */
@@ -204,8 +206,9 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
       own.uEye.value.copy(eye.camera.position).setY(eye.camera.position.y - eye.ground);
       return painting || fading || still < 1 || facing !== bearing;
     },
+    realHeight: (x, y) => over.heightAt(x, y) ?? under.heightAt(x, y),
     heightAt(x, y) {
-      const real = over.heightAt(x, y) ?? under.heightAt(x, y) ?? blank;
+      const real = land.realHeight(x, y) ?? blank;
       const from = base ?? 0;
       return from + (real - from) * (uniforms.uLift.value as number);
     },

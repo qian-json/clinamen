@@ -266,7 +266,8 @@ export const groundShader = {
       // Lumps of four sizes. Those smaller than a pixel are left out, or they'd sparkle.
       vec2 w = uHome + vGround;
       float point = max(length(dFdx(vGround)), length(dFdy(vGround)) * 0.6);
-      float n1 = noise(w, 2048.0), n2 = noise(w + 60.0 * n1 * vec2(6.0, 4.0), 512.0);
+      float n1 = mix(0.5, noise(w, 2048.0), smoothstep(700.0, 250.0, point));
+      float n2 = mix(0.5, noise(w + 60.0 * n1 * vec2(6.0, 4.0), 512.0), smoothstep(240.0, 90.0, point));
       float n3 = mix(0.5, noise(w + n2 * 70.0, 128.0), smoothstep(90.0, 30.0, point));
       float n4 = mix(0.5, noise(w, 16.0), smoothstep(11.0, 3.5, point));
       float n5 = mix(0.5, noise(w, 4.0), smoothstep(2.6, 0.8, point));

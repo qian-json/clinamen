@@ -9,7 +9,7 @@ import type { Drive } from './drive/drive';
 import type { Pose } from './map/eye';
 import type { LandMap } from './map/landMap';
 import { readAddress, writeAddress } from './route/address';
-import { realCurve, type Spot } from './route/spots';
+import { openCurve, realCurve, type Spot } from './route/spots';
 import type { Table, TableChoice, TableVisit } from './table/table';
 import type { Choices } from './ui/choices';
 import { quiet } from './ui/quiet';
@@ -23,8 +23,10 @@ export interface TripOptions {
   onChoice(choice: TableChoice, before: TableChoice): void;
   /** A curve was opened on this road. A link can say something else than the dial. */
   onSurface(surface: SurfaceId): void;
-  /** The curve to offer after this one. */
+  /** The curve to offer after this one, at the speed to come to it. */
   after(curve: RealCurve): Spot | null;
+  /** They asked for the next curve and there isn't one, so they're on their way back to the map. */
+  onLast(): void;
   /** Leaving the map, or back on it. */
   onAway(away: boolean): void;
   /** Hides the map for a moment, for a curve that has no land to come out of. */
@@ -112,7 +114,10 @@ export function createTrips(options: TripOptions): Trips {
       onBack: back,
       next() {
         const next = here.place === 'map' ? null : options.after(here.visit.curve);
-        return next && (() => trips.open(next));
+        return next ? () => onward(next) : () => {
+          home();
+          options.onLast();
+        };
       },
     });
     add(made.element);
@@ -149,13 +154,20 @@ export function createTrips(options: TripOptions): Trips {
   }
   /** One place out: from the drive to its table, and from a table to the map, however many curves ago that was. */
   function back(): void {
-    const { toMap, fromTable } = page();
     if (want.place === 'map') return;
-    if (want.place === 'drive' && fromTable) return history.back();
-    if (want.place === 'table' && toMap) return history.go(-toMap);
+    if (want.place === 'drive' && page().fromTable) return history.back();
+    if (want.place === 'table') return home();
     // The first page was a link, so there's nothing of ours to go back to.
-    want = want.place === 'drive' ? { place: 'table', visit: want.visit } : { place: 'map' };
-    history.replaceState(want.place === 'map' ? {} : page(), '', addressOf(want));
+    want = { place: 'table', visit: want.visit };
+    history.replaceState(page(), '', addressOf(want));
+    void settle();
+  }
+  /** All the way back to the map. */
+  function home(): void {
+    const { toMap } = page();
+    if (toMap) return history.go(-toMap);
+    want = { place: 'map' };
+    history.replaceState({}, '', addressOf(want));
     void settle();
   }
   let writing = 0;
@@ -348,8 +360,17 @@ export function createTrips(options: TripOptions): Trips {
     go({ place: 'table', visit: visitTo(curve, speed) }, newest);
   }
 
+  /** On to the next curve with everything as it was on the last one. */
+  function onward(spot: Spot): void {
+    if (here.place === 'map') return;
+    const { surface, car, tyres } = here.visit;
+    const curve = openCurve(spot);
+    opened.set(++newest, { curve, spot });
+    go({ place: 'table', visit: { ...visitTo(curve, spot.speed), surface, car, tyres } }, newest);
+  }
+
   const trips: Trips = {
-    open: (spot) => open(realCurve(spot), spot, spot.speed),
+    open: (spot) => open(openCurve(spot), spot, spot.speed),
     openCurve: (curve) => open(curve, null, options.choices().speed),
     async getReady(likeliest) {
       const idle = async () => {

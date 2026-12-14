@@ -10,6 +10,7 @@ import { pickRoad } from '../../core/road/pick';
 import { toLatLon, toUnits, type LatLon, type Point } from '../../core/road/geo';
 import type { MapTile } from '../../core/road/tiles';
 import type { SurfaceId } from '../../core/sim/surfaces';
+import { climateAt } from '../../core/world/climate';
 import { makeResolution, pictureTimer } from '../../core/world/resolution';
 import type { Spot } from '../route/spots';
 import { whole, type WholeRoad } from '../route/wholeRoad';
@@ -29,6 +30,10 @@ export interface Room { left: number; top: number; right: number; bottom: number
 export interface MapOptions {
   onRoad(road: WholeRoad): void;
   onSign(spot: Spot): void;
+  /** New land has come in, and nothing more has for a moment. */
+  onLand(): void;
+  /** How dry the country in view is, 0 to 1, whenever that has changed enough to see. */
+  onDry(dry: number): void;
   /** Someone is about to pick this one. */
   onNear(spot: Spot): void;
   onBusy(busy: boolean): void;
@@ -57,10 +62,14 @@ export interface LandMap {
   /** From now on the map may fetch land from elsewhere. */
   goOnline(): void;
   pickAt(at: LatLon, within?: number, name?: string): Promise<void>;
+  /** Metres above the sea at a place, or null where the land hasn't arrived. */
+  groundAt(at: LatLon): number | null;
   /** 1 is the land as it is, 0 is flat. Signs and names step aside as it flattens. */
   relief: number;
   /** On the way to a curve or back nobody may stop the map. */
   busy: boolean;
+  /** A small "Tap" on the biggest sign, for someone who hasn't yet. */
+  hint: boolean;
   /** Puts the keyboard on this curve's sign, or on the map when it isn't up. */
   focus(spot: Spot | null): void;
   /** Parts of the page that cover the map, so no name hides half under them. */
@@ -74,7 +83,8 @@ export interface LandMap {
 export const TILT = 50;
 /** Most pixels to draw, whatever the screen. The same as the table. */
 const MOST_PIXELS = 3_200_000;
-const FARTHEST = 4;
+/** Farther out than this there's nothing to see but whole counties, and no curve to pick. */
+const FARTHEST = 9.5;
 const CLOSEST = 17.2;
 /** Farther out than this, a tap zooms in instead, because you can't tell the roads apart. */
 const PICK_FROM = 11.5;
@@ -97,7 +107,12 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
   const scene = new Scene();
   scene.matrixAutoUpdate = false;
   const seasons = createSeasons(options.season);
-  const land = createLand(renderer, light, seasons.uniforms, redraw);
+  let arriving = 0;
+  const land = createLand(renderer, light, seasons.uniforms, () => {
+    clearTimeout(arriving);
+    arriving = window.setTimeout(options.onLand, 350);
+    redraw();
+  });
   const ground: Record<string, IUniform> = { ...land.uniforms, ...seasons.uniforms };
   const sky = createSky({ ...seasons.uniforms, uSun: land.sun });
   const labels = createLabels();
@@ -156,6 +171,19 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     walking = false;
   }
 
+  /** The colours go with what grows where the map looks. */
+  let [settledAt, dryness]: [Point, number] = [{ x: 0, y: 0 }, -1];
+  function settleIn(): void {
+    if (Math.hypot(eye.pose.x - settledAt.x, eye.pose.y - settledAt.y) * eye.unit < 4000) return;
+    const height = land.realHeight(eye.pose.x, eye.pose.y);
+    const { lat, lon } = toLatLon(eye.pose);
+    const climate = climateAt(lat, lon, height ?? 0);
+    seasons.settle(climate);
+    // Without the height it's only a first guess.
+    if (height !== null) settledAt = { x: eye.pose.x, y: eye.pose.y };
+    if (Math.abs(climate.dry - dryness) > 0.03) options.onDry((dryness = climate.dry));
+  }
+
   /** The patch of ground in view: its middle east and south of the spot looked at, its longer side, and its sides, in metres. */
   function reachOfView(): Reach {
     const spots = [[0, 0], [eye.width, 0], [0, eye.height], [eye.width, eye.height]].map(([x, y]) => eye.groundAt(x, y));
@@ -171,6 +199,7 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     const wanted = land.heightAt(eye.pose.x, eye.pose.y);
     eye.ground += (wanted - eye.ground) * (Math.abs(wanted - eye.ground) > eye.pose.distance * 0.2 ? 1 : 0.12);
     eye.place();
+    settleIn();
     const reach = reachOfView();
     let moving = Math.abs(wanted - eye.ground) > eye.pose.distance * 0.0005;
     if (land.update(eye, now, reach)) moving = true;
@@ -178,7 +207,7 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     if (route.update(eye, now, ratio, walkers.all, walking)) moving = true;
     sky.aim(eye);
     renderer.render(scene, eye.camera);
-    if (relief > 0.4) signs.update(eye, land.heightAt, map.covered);
+    if (relief > 0.4) signs.update(eye, land.heightAt, inSight, map.covered);
     labels.draw(eye, land.heightAt, [...map.covered, ...signs.boxes], Math.max(0, relief * 2.5 - 1.5));
     if (pinned) {
       const at = { x: 0, y: 0, w: 0 };
@@ -187,6 +216,20 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     }
     pin.classList.toggle('on', !!pinned);
     return moving;
+  }
+
+  /** Can this spot on the land be seen from here, or does a mountain stand in the way? */
+  function inSight(x: number, y: number, height: number): boolean {
+    const { position } = eye.camera;
+    const [east, south] = [(x - eye.pose.x) * eye.unit, (y - eye.pose.y) * eye.unit];
+    const [toX, toY, toZ] = [position.x - east, position.y - height, position.z - south];
+    const far = Math.hypot(toX, toY, toZ);
+    // Close steps near the spot, where a ridge usually is, and longer ones on the way up. A little of a hill is let through.
+    for (let t = 0.012; t < 0.6; t *= 1.22) {
+      const ground = land.heightAt(x + (toX * t) / eye.unit, y + (toZ * t) / eye.unit);
+      if (ground > height + toY * t + far * 0.004 + 6) return false;
+    }
+    return true;
   }
 
   // ---- picking a road ----
@@ -480,6 +523,10 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
       redraw();
     },
     pickAt, goOnline,
+    groundAt(at) {
+      const { x, y } = toUnits(at);
+      return land.realHeight(x, y);
+    },
     get relief() {
       return relief;
     },
@@ -495,6 +542,12 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
       diving = next;
       allow();
       canvas.inert = next;
+    },
+    get hint() {
+      return signs.element.classList.contains('hint');
+    },
+    set hint(on) {
+      signs.element.classList.toggle('hint', on);
     },
     focus(spot) {
       // Signs may have moved while nobody was looking.

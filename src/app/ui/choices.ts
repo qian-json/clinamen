@@ -9,10 +9,12 @@ export interface Choices {
   surface: SurfaceId;
   car: OwnCar;
   tyres: TyreId;
+  /** They've opened a sign before, so nobody has to tell them how. */
+  tapped: boolean;
 }
 
 const KEY = 'already-crashed';
-const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason' };
+const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason', tapped: false };
 /** 10 to 120 miles an hour. */
 const [SLOWEST, FASTEST] = [4.4, 54];
 
@@ -50,6 +52,7 @@ export function loadChoices(): Choices {
     surface: aSurface(kept.surface) ?? FIRST.surface,
     car: aCar(kept.car) ?? FIRST.car,
     tyres: aTyre(kept.tyres) ?? FIRST.tyres,
+    tapped: kept.tapped === true,
   };
 }
 

@@ -1,5 +1,5 @@
 /** Resolves once nobody has touched the page for a moment and the page itself isn't busy, so heavy work never lands under a moving finger. */
-const REST = 600;
+const REST = 1300;
 let held = false;
 let last = 0;
 addEventListener('pointerdown', () => (held = true), true);

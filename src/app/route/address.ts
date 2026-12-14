@@ -29,7 +29,7 @@ export function writeAddress({ curve, name, speed, surface, car, tyres }: TableV
   return `#${code}&${rest}`;
 }
 
-/** Null for an address without a curve, and for one that's damaged. `fallback` fills in what an older link doesn't say. */
+/** Null for an address without a curve, and for one that's damaged. `fallback` fills in what a short link doesn't say. */
 export function readAddress(hash: string, fallback: Pick<TableVisit, 'car' | 'tyres'>, at?: RealCurve['at']): Address | null {
   const [code, ...rest] = hash.replace(/^#/, '').split('&');
   const shared = decodeShare(code);

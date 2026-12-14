@@ -39,8 +39,8 @@ describe('share links', () => {
   const picked: RealCurve = { ...loveland, id: undefined, name: 'The bend by the school' };
 
   it('brings back exactly the same road', () => {
-    const back = decodeShare(encodeShare({ road: picked, speed: 16.09, grip: 0.12, guess: -12.5, from: 'Sam' }))!;
-    expect(back).toMatchObject({ speed: 16.09, grip: 0.12, guess: -12.5, from: 'Sam' });
+    const back = decodeShare(encodeShare({ road: picked, speed: 16.09, grip: 0.12 }))!;
+    expect(back).toMatchObject({ speed: 16.09, grip: 0.12 });
     const road = back.road as RealCurve;
     expect(road.points).toEqual(picked.points);
     expect(Array.from(toRoad(road).kappa)).toEqual(Array.from(toRoad(picked).kappa));
@@ -54,7 +54,7 @@ describe('share links', () => {
   });
 
   it('stays short', () => {
-    expect(encodeShare({ road: 'loveland-pass', speed: 16, grip: 0.12, guess: 40, from: 'Sam' }).length).toBeLessThan(50);
+    expect(encodeShare({ road: 'loveland-pass', speed: 16, grip: 0.12 }).length).toBeLessThan(50);
     for (const curve of builtInCurves) expect(encodeShare({ road: curve, speed: 16, grip: 0.12 }).length).toBeLessThan(700);
   });
 
@@ -64,7 +64,7 @@ describe('share links', () => {
   });
 
   it('says no to anything damaged', () => {
-    const good = encodeShare({ road: picked, speed: 16, grip: 0.12, guess: 40, from: 'Sam' });
+    const good = encodeShare({ road: picked, speed: 16, grip: 0.12 });
     for (const bad of ['', ' ', 'hello', '%%%', '💥', good.slice(0, -1), good.slice(5), good + 'A', good.repeat(20), 'A'.repeat(5000)]) {
       expect(decodeShare(bad)).toBeNull();
     }
@@ -79,14 +79,13 @@ describe('share links', () => {
   it('says no to a link whose numbers don\'t match its road', () => {
     const straight = Array.from({ length: 60 }, (_, i) => ({ x: i * 5, y: 0 }));
     const made = { name: 'x', place: '', start: 100, end: 150, radius: 50, angle: 57, left: true };
-    const open = (change: Partial<RealCurve>, guess = 20) => decodeShare(encodeShare({ road: { ...picked, ...change }, speed: 15, grip: 0.12, guess }));
+    const open = (change: Partial<RealCurve>) => decodeShare(encodeShare({ road: { ...picked, ...change }, speed: 15, grip: 0.12 }));
     expect(open({})).not.toBeNull();
     expect(open({ ...made, points: straight })).toBeNull();
     expect(open({ ...made, points: straight.map((p, i) => ({ x: (i % 2) * 5, y: p.y })) })).toBeNull();
     expect(open({ ...made, points: Array.from({ length: 400 }, (_, i) => ({ x: i * 11, y: 0 })) })).toBeNull();
     expect(open({ left: !picked.left })).toBeNull();
     expect(open({ radius: picked.radius * 4 })).toBeNull();
-    expect(open({}, 4999)).toBeNull();
   });
 
   it('never throws or returns a broken road for random bytes with a valid check', () => {

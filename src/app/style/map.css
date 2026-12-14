@@ -61,6 +61,11 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .way { fill: none; stroke: var(--ink); stroke-width: 9; stroke-linejoin: round; }
 .tip { fill: var(--ink); }
 .fine .back { fill: #fff; }
+.sign::after { content: "Tap"; position: absolute; left: 50%; top: calc(var(--size) * 44px - 6px); translate: -50% 0; margin-left: calc(var(--size) * 22px + 8px); padding: 5px 10px 2px; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 750; font-size: 15px; line-height: 1.2; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+/* Only until somebody does. */
+.hint .first { z-index: 9999 !important; }
+.hint .first.up::after { opacity: 1; transition-delay: 1.2s; animation: nudge 0.6s var(--out) 1.6s 2 alternate both; }
+@keyframes nudge { from { transform: none; } to { transform: translateX(5px); } }
 .sign:focus-visible { outline: none; box-shadow: none; }
 .sign:focus-visible .back { fill: #fff; stroke: var(--ink); stroke-width: 9; }
 @media (hover: hover) { .sign.up:hover svg { transform: scale(calc(var(--size) * 1.14)); } }
@@ -113,9 +118,12 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .dial:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 16px; box-shadow: 0 0 0 3px #fff; }
 
 .foot { position: absolute; z-index: 9; right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 12px; font-size: 12px; border-radius: 10px 0 0 0; background: color-mix(in srgb, var(--lacquer) 88%, transparent); }
-.foot a { color: var(--ink-soft); text-decoration: none; }
-.foot a:hover { text-decoration: underline; }
+.foot .credits { color: var(--ink-soft); }
 .how-link { position: absolute; z-index: 9; right: calc(var(--edge) - 12px); top: max(16px, env(safe-area-inset-top)); min-height: 44px; padding: 4px 12px 0; font-size: 16px; }
+/* The same, over the table and the drive, where there's hardly room for words. */
+.how-aside { position: fixed; z-index: 5; right: max(4px, calc(var(--edge) - 16px)); top: max(12px, env(safe-area-inset-top)); width: 44px; height: 44px; padding: 0; border: 0; background: none; font-weight: 800; font-size: 16px; line-height: 1; }
+.how-aside::before { content: ""; position: absolute; z-index: -1; inset: 9px; border-radius: 50%; background: rgb(246 250 253 / 0.72); box-shadow: inset 0 0 0 1.5px rgb(20 33 43 / 0.55); }
+.how-aside:hover::before { background: var(--lacquer); }
 
 /* Going into a curve, the page steps aside. */
 .top, .dial, .foot, .how-link { transition: opacity 0.3s, transform 0.5s var(--out); }
@@ -149,13 +157,14 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 /* ---- rain and snow in the air ---- */
 .air, .air > div { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
 .air > div { opacity: 0; visibility: hidden; transition: opacity 1.6s, visibility 0s 1.6s; }
+.air > .faint { opacity: 0.004; visibility: visible; transition: none; }
 .air > .on { opacity: 1; visibility: visible; transition: opacity 0.7s 0.35s; }
-.air i { position: absolute; inset: calc(-2 * var(--tile)) calc(-1 * var(--tile)) 0 calc(-1 * var(--tile)); background-size: var(--tile); animation-play-state: paused; will-change: transform; }
+.air i { position: absolute; inset: calc(-1 * var(--tile)) -180px 0; background-size: var(--tile); animation-play-state: paused; will-change: transform; }
 .air > .on i { animation-play-state: running; }
-.rain .far { --tile: 420px; animation: rain 1.15s linear infinite; }
-.rain .near { --tile: 560px; animation: rain 0.82s linear infinite; }
-.snow .far { --tile: 380px; animation: drift 17s linear infinite; }
-.snow .near { --tile: 560px; animation: drift 13s linear infinite; }
-/* Whole tiles, so it starts again without a jump. Rain leans with the wind. */
-@keyframes rain { from { transform: skewX(-10.2deg) translateY(0); } to { transform: skewX(-10.2deg) translateY(calc(2 * var(--tile))); } }
-@keyframes drift { from { transform: translate(0, 0); } 50% { transform: translate(calc(-0.5 * var(--tile) + 26px), var(--tile)); } to { transform: translate(calc(-1 * var(--tile)), calc(2 * var(--tile))); } }
+.rain .far { --tile: 420px; animation: rain 0.58s linear infinite; }
+.rain .near { --tile: 560px; animation: rain 0.41s linear infinite; }
+.snow .far { --tile: 380px; animation: drift 8.5s linear infinite; }
+.snow .near { --tile: 560px; animation: drift 6.5s linear infinite; }
+/* One whole tile, so it starts again without a jump. Rain leans with the wind. The sheets are no bigger than they have to be, because each is a picture on the graphics chip. */
+@keyframes rain { from { transform: skewX(-10.2deg) translateY(0); } to { transform: skewX(-10.2deg) translateY(var(--tile)); } }
+@keyframes drift { from { transform: translate(0, 0); } 50% { transform: translate(-34px, calc(0.5 * var(--tile))); } to { transform: translate(0, var(--tile)); } }

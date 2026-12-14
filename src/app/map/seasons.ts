@@ -3,7 +3,8 @@
  * from far above needs is added here: light and shade, rock, fields, towns and the sky.
  */
 import { Vector2, type IUniform } from 'three';
-import { palette } from '../../core/world/palette';
+import { paletteAt } from '../../core/world/palette';
+import type { Climate } from '../../core/world/climate';
 import { SURFACES, type SurfaceId } from '../../core/sim/surfaces';
 
 /** One season. Colours are ordinary sRGB hex. The four lights are multiplied with whatever they fall on, so 1 changes nothing. */
@@ -32,7 +33,7 @@ interface Look {
   sun: number;
   vary: number;
   haze: number;
-  /** Snow cover, broad leaves among the needles, and windows with a light on. All 0 to 1. */
+  /** Snow cover, whether broad trees have their leaves, and windows with a light on. All 0 to 1. */
   snow: number;
   leafy: number;
   lamps: number;
@@ -43,17 +44,17 @@ const LOOKS: Record<SurfaceId, Look> = {
   dry: {
     patch: '#b9b962', high: '#a5a068', rock: '#a39a8c', leaf: '#7da24c', deep: '#2f7ba8', shallow: '#78b9cf', field: '#c9bd6b', town: '#b9b79d', top: '#5fa5da', glow: '#fff4d6',
     shadeDeep: [0.36, 0.46, 0.56], shade: [0.56, 0.67, 0.72], level: [0.93, 0.93, 0.92], bright: [1.14, 1.09, 0.98],
-    sun: 1, vary: 1, haze: 1.5, snow: 0, leafy: 0.75, lamps: 0,
+    sun: 1, vary: 1, haze: 1.5, snow: 0, leafy: 1, lamps: 0,
   },
   rain: {
     patch: '#7f9a57', high: '#7d8466', rock: '#70757a', leaf: '#4f7a48', deep: '#4b6878', shallow: '#7b98a3', field: '#8e9059', town: '#82897f', top: '#7f8d97', glow: '#c9d3d8',
     shadeDeep: [0.46, 0.53, 0.6], shade: [0.76, 0.83, 0.88], level: [0.9, 0.95, 0.97], bright: [0.98, 1.02, 1.02],
-    sun: 0.3, vary: 0.85, haze: 1.1, snow: 0, leafy: 0.75, lamps: 0.5,
+    sun: 0.3, vary: 0.85, haze: 1.1, snow: 0, leafy: 1, lamps: 0.5,
   },
   gravel: {
     patch: '#b9b06c', high: '#c2b083', rock: '#a89c8c', leaf: '#a9a152', deep: '#4f8699', shallow: '#a5c0b8', field: '#dfc071', town: '#c5b08c', top: '#8fb4cf', glow: '#ffd98f',
     shadeDeep: [0.42, 0.4, 0.5], shade: [0.64, 0.62, 0.68], level: [0.96, 0.92, 0.84], bright: [1.16, 1.06, 0.88],
-    sun: 1, vary: 1, haze: 1.35, snow: 0, leafy: 0.7, lamps: 0,
+    sun: 1, vary: 1, haze: 1.35, snow: 0, leafy: 1, lamps: 0,
   },
   snow: {
     patch: '#f6eff3', high: '#f3f2f8', rock: '#7d7f92', leaf: '#8d9fa9', deep: '#86a6c6', shallow: '#c3d3e4', field: '#f4f1f4', town: '#dfe2ec', top: '#8d9fc9', glow: '#ffd9d2',
@@ -67,6 +68,13 @@ const LOOKS: Record<SurfaceId, Look> = {
   },
 };
 
+/** What dry country changes on top of the palette's own desert. Snow covers it all. */
+const DESERT: Partial<Record<SurfaceId, Partial<Look>>> = {
+  dry: { patch: '#dcc79d', high: '#b8a27c', rock: '#b08f70', leaf: '#939462', field: '#b9b25f', town: '#cbb999' },
+  rain: { patch: '#b4a083', high: '#96846a', rock: '#7f7064', leaf: '#767a52', field: '#8f8a5a', town: '#978a78' },
+  gravel: { patch: '#dfc596', high: '#c4a77c', rock: '#b5947a', leaf: '#a39a5c', field: '#cdb468', town: '#cfb48c' },
+};
+
 export function rgb(hex: string): Rgb {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -77,10 +85,19 @@ const LIGHTS = ['shadeDeep', 'shade', 'level', 'bright'] as const;
 const NAMES = [...COLOURS, ...LIGHTS];
 const EACH = NAMES.length + 2;
 
-const numbers = SURFACES.flatMap(({ id }) => {
-  const look = { ...palette[id], ...LOOKS[id], trees: palette[id].treesDark };
-  return [...COLOURS.map((name) => rgb(look[name])), ...LIGHTS.map((name) => look[name]), [look.sun, look.vary, look.haze], [look.snow, look.leafy, look.lamps]].flat();
-});
+/** All five seasons as the shader wants them, for one climate. */
+function numbersFor({ dry, pines }: Pick<Climate, 'dry' | 'pines'>): number[] {
+  return SURFACES.flatMap(({ id }) => {
+    const base = paletteAt(id, dry);
+    const look = { ...base, ...LOOKS[id], trees: base.treesDark };
+    const desert = DESERT[id] ?? {};
+    const colour = (name: (typeof COLOURS)[number]): Rgb => {
+      const [usual, dried] = [rgb(look[name]), rgb((desert as Record<string, string>)[name] ?? look[name])];
+      return usual.map((value, i) => value + (dried[i] - value) * dry) as unknown as Rgb;
+    };
+    return [...COLOURS.map(colour), ...LIGHTS.map((name) => look[name]), [look.sun, look.vary, look.haze], [look.snow, look.leafy * (1 - pines), look.lamps]].flat();
+  });
+}
 
 /** Seconds for the weather to come down the picture. */
 const SECONDS = 0.95;
@@ -100,7 +117,7 @@ export const changeGlsl = /* glsl */ `
 /** `look(GROUND)` is a colour of the season at this pixel. Call `season()` first. */
 export const seasonGlsl = /* glsl */ `
   ${changeGlsl}
-  uniform vec3 uLook[${numbers.length / 3}];
+  uniform vec3 uLook[${EACH * SURFACES.length}];
   ${NAMES.map((name, i) => `const int ${name.replace(/[A-Z]/g, '_$&').toUpperCase()} = ${i};`).join(' ')}
   const int MOOD = ${NAMES.length}, EXTRA = ${NAMES.length + 1};
   float gChange;
@@ -112,6 +129,8 @@ export interface Seasons {
   /** What's on most of the map. */
   readonly now: SurfaceId;
   set(id: SurfaceId, jump: boolean): void;
+  /** What grows here. Dry country is sand where it's grass elsewhere. */
+  settle(climate: Pick<Climate, 'dry' | 'pines'>): void;
   /** Size of the picture in real pixels. */
   resize(width: number, height: number): void;
   /** True while something is still changing. */
@@ -125,6 +144,7 @@ export function createSeasons(first: SurfaceId): Seasons {
   // From, to, and how far it has come.
   const change = [order(first), order(first), END];
   const paper = new Vector2(1, 1);
+  const numbers = numbersFor({ dry: 0, pines: 0.5 });
   let part = 1;
   let next: number | null = null;
   const begin = (to: number) => {
@@ -137,6 +157,7 @@ export function createSeasons(first: SurfaceId): Seasons {
     get now() {
       return SURFACES[next ?? change[1]].id;
     },
+    settle: (climate) => void numbersFor(climate).forEach((value, i) => (numbers[i] = value)),
     set(id, jump) {
       const to = order(id);
       if (jump) {

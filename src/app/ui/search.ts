@@ -1,7 +1,11 @@
 /** The green sign you type your town into. */
 import { typeAhead, type Place } from '../../core/road/places';
+import { matchKnown } from '../route/known';
 import type { LatLon } from '../../core/road/geo';
 import { button, el, icon } from './dom';
+
+/** Most places to show at once. */
+const MOST = 6;
 
 export interface SearchOptions {
   /** Roads to try, for someone who hasn't typed anything. */
@@ -12,8 +16,10 @@ export interface SearchOptions {
 
 export interface Search {
   readonly element: HTMLElement;
-  /** One short line under the box, with an optional credit after it. An empty one goes away. */
-  say(text: string, credit?: Node): void;
+  /** One short line under the box. An empty one goes away. */
+  say(text: string): void;
+  /** A second line that stays, with who said so: the weather there, for as long as the dial goes by it. */
+  sayWeather(text: string, credit?: Node): void;
   /** What the line says now. */
   readonly saying: string;
   /** The magnifying glass looks around. */
@@ -39,8 +45,9 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     empty();
     input.focus();
   }, 'Clear');
+  const weather = el('p', { class: 'note', role: 'status' });
   const form = el('form', { class: 'search', role: 'search' }, icon('search'), input, clear);
-  const element = el('div', 'search-box', form, note, list);
+  const element = el('div', 'search-box', form, note, weather, list);
   let found: readonly Place[] = [];
   let marked = -1;
   /** The text the places in the list were found for. */
@@ -52,10 +59,12 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     (places, text) => {
       element.classList.remove('busy');
       foundFor = text.trim();
-      show(foundFor ? places : ideas);
-      if (hurried && places.length) return choose(0);
+      const own = matchKnown(text).places;
+      const all = [...own, ...places.filter((place) => !own.some(({ name }) => name === place.name))].slice(0, MOST);
+      show(foundFor ? all : ideas);
+      if (hurried && all.length) return choose(0);
       hurried = false;
-      say(!places.length && text.trim().length > 2 ? `Can’t find “${text.trim()}”. Try the town.` : '');
+      say(!all.length && text.trim().length > 2 ? `Can’t find “${text.trim()}”. Try the town.` : '');
     },
     (error) => {
       hurried = false;
@@ -66,7 +75,7 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     },
   );
 
-  const say = (text: string, credit?: Node) => note.replaceChildren(...(text ? [text, ...(credit ? [' ', credit] : [])] : []));
+  const say = (text: string) => void (note.textContent = text);
 
   function show(places: readonly Place[]): void {
     found = places;
@@ -93,6 +102,9 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     const place = found[i];
     hurried = false;
     if (!place) return;
+    // An answer still on its way would open the list again.
+    ahead.stop();
+    element.classList.remove('busy');
     input.value = place.name;
     element.classList.add('filled');
     show([]);
@@ -107,7 +119,10 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     element.classList.toggle('busy', input.value.trim().length > 2);
     element.classList.toggle('filled', input.value !== '');
     ahead.input(input.value, near());
+    // What came with the page is there before any server answers.
+    const known = matchKnown(input.value).places;
     if (!input.value.trim()) show(ideas);
+    else if (known.length) show(known);
   });
   input.addEventListener('focus', () => !input.value.trim() && show(ideas));
   input.addEventListener('click', () => !input.value.trim() && !found.length && show(ideas));
@@ -124,6 +139,11 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const text = input.value.trim();
+    const known = matchKnown(text);
+    if (marked < 0 && known.sure) {
+      show(known.places);
+      return choose(0);
+    }
     if (marked >= 0 || (text && text === foundFor && found.length)) return choose(Math.max(0, marked));
     // Enter with nothing typed shouldn't throw anyone onto a road they didn't pick.
     if (text.length < 3) return;
@@ -137,6 +157,7 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
 
   return {
     element, say, clear: empty,
+    sayWeather: (text, credit) => weather.replaceChildren(...(text ? [text, ...(credit ? [' ', credit] : [])] : [])),
     get saying() {
       return note.textContent ?? '';
     },

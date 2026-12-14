@@ -64,6 +64,11 @@ export class Network {
   /** Which map points sit in each small cell: pairs of line number and point number. */
   private readonly cells = new Map<number, number[]>();
 
+  /** Every line so far. */
+  get all(): readonly RoadLine[] {
+    return this.lines;
+  }
+
   has = (column: number, row: number) => this.tiles.has(`${column}/${row}`);
 
   add(column: number, row: number, roads: readonly RoadLine[]): void {

@@ -4,7 +4,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 
 ## The flow
 
-1. **Map.** Opens over Loveland Pass, which comes with the page, so the first view asks nobody else for anything. Type a town and `route/nearby.ts` looks over every road around it. Tap any road to follow it. Each curve has a sign standing where slowing down should start, with the stretch from there to the curve painted yellow. A white sign means that speed is already fine. Turning the road dial changes the season, and every sign walks to its new place.
+1. **Map.** Opens over Loveland Pass, which comes with the page, so the first view asks nobody else for anything. Type a town and `route/nearby.ts` looks over every road around it. Tap any road to follow it. Each curve has a sign standing where slowing down should start. From there the road is painted yellow, and red from where it's too late. A white sign means that speed is already fine. The biggest sign is the curve that matters most (`ranked` in `route/spots.ts`): where holding your speed throws you off, on a road people drive that fast. Turning the road dial changes the season, and every sign walks to its new place.
 2. **Table.** The curve lifts out of the map and lands on a board (`table/`). Speed, road, car and tires are set there.
 3. **Drive.** The same curve from behind your own car (`drive/`).
 
@@ -25,17 +25,21 @@ Three places, one picture turning into the next: the map, the table and the driv
 | `route/nearby.ts`, `around.ts`, `wholeRoad.ts` | finding curves around a town or along a road |
 | `route/weather.ts`, `unpaved.ts` | today's weather, and whether a road is gravel |
 | `route/address.ts` | what the page's address says |
-| `ui/` | search, dial, rain and snow in the air, what's remembered, "How we know" |
+| `ui/` | search, dial, rain and snow in the air, what's remembered, the credits every screen shows, "How we know" |
 
 ## Good to know
 
-- The map and the table ask the same question of the same code (`roughSlowDown`), so a sign is as far from its curve on both. The table then lets a simulated car check it.
-- A curve is met from a straight, at your speed or at the speed people usually drive that kind of road if that's slower.
+- The map and the table ask the same question of the same code (`roughSlowDown`), so a sign is as far from its curve on both. The table then lets a simulated car check it. The map only does that where a speed is just barely fine, because there the car sometimes disagrees.
+- A curve is met on its real road (`wholeRoad` in `drive/course.ts`, the same for all three places), at your speed or at the speed people usually drive that kind of road if that's slower. The map doesn't know how steep it is. The table does, so on a hill its sign can stand a bit farther back.
 - Nothing on the graphics chip has a season baked in. The land keeps its light, heights and cover, and the shader picks colours from a list of five. That's why the dial costs nothing.
-- `map/lift.ts` repeats a few numbers from `table/model/model.ts` and `board.ts`: how high the block starts, and how big the board is. If those change, the land and the block stop lining up.
+- `map/lift.ts` takes its numbers from `table/model/stand.ts`. How high and how far off the block starts is in `table/model/model.ts` too. If that changes, the land and the block stop lining up.
 - After a few quiet seconds the table and the drive get ready behind the map with the biggest sign's curve. That's the first time the page asks anyone else for anything: a few map squares around it.
+- The table and the drive know where a curve is from `visit.curve.at`. It's missing when the curve came by a link, because links don't say.
+- "Next curve" goes down the same ranking and skips what's been seen and what's fine. When nothing is left it goes back to the map and says so.
+- A sign only shows where its road can be seen, so none stands on the wrong side of a mountain.
 - The page's address holds the curve's shape and the choices. It never holds where the road is. The browser's history does, on this device only, so Back can sink the block into the right spot.
-- The dial follows the weather, or a gravel road, only until someone turns it.
+- The dial follows the weather, or a gravel road, only until someone turns it. Neither is remembered as their own choice. While the weather sets it, the line that says so stays, with its credit.
+- `public/licences.txt` holds the licences of what ships with the page: three.js and the typeface.
 - The rain and snow are two pictures the browser slides by itself. They stop after a few seconds, and then the page is completely still.
 
 ## Services

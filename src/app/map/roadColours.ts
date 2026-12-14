@@ -22,3 +22,5 @@ export const PICKED: Record<SurfaceId, { edge: string; face: string; line: strin
 };
 /** Where to slow down. The table paints it the same. */
 export const SLOW = '#ffb000';
+/** Where slowing down is too late. */
+export const LATE = '#d5231c';
