@@ -37,6 +37,25 @@ The canvas takes its size from CSS. The stage draws at full speed only while som
 - **Your own things:** build them with `Solid` and `solidMaterial`, and the snow on top of them goes away by itself. A part that *is* snow, or sits under a blanket of it, can say what's left: `{ color: '#dfe6ee', bare: '#4f565c' }`. A fourth number on a corner is how far it sinks when the snow melts. In your own shader from `shade.material`, `uWinter` is 1 with snow and 0 without, and `uWet` is 1 in rain.
 - **Colours** that the map and the table share are in `palette.ts`. Grass, needles and gravel here come straight from it.
 
+## Anywhere on Earth
+
+Scenery options make the same five roads look like home. They go in with the road, and leaving them out gives the usual hill country.
+
+```ts
+import { climateAt } from '../../core/world';
+
+const { pines, dry, trees } = climateAt(lat, lon, altitude);     // a rough guess, without the network
+stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees });
+```
+
+- **`leftHand`**: people drive on the left. The road's points stay the middle of your own lane, and the other lane is on its right. Lines, worn tracks, verges, marker posts, rail and `addSign` follow. `n` still counts metres to your left, so the paved road runs from `-5.95` to `2.35`.
+- **`middle`**: `'yellow'` for two yellow lines, `'white'` for one of dashes. White with `leftHand`, yellow without. Most of the world outside the Americas has white.
+- **`hills`**: 0 is flat to a clean horizon, 1 is hill country with mountains far off. Heights in the road itself (`road.z`) are drawn either way, up and down 10% on all five surfaces.
+- **`pines`**: up to 0.1 is only leafy trees, 1 only conifers, 0.5 the usual mix. In winter the leafy ones are bare.
+- **`dry`**: 1 is desert: dusty ground, scrub and hardly a tree, on every road that isn't white. `dry` already thins out the trees, and `trees` from the climate goes on top of that.
+- **`climateAt`** comes from a map of the world's climates in one-degree squares, packed into 7 KB. With the altitude, mountain roads in dry country get their pines, and above the last trees there are few. It can be wrong near a border between two climates. Show `CLIMATE_CREDIT` wherever it's used. `climate/make.ts` makes the map.
+- **The map and the table** can ask `paletteAt(id, dry)` for the same colours.
+
 ## Good to know
 
 - **Another car:** `if (await car.setBuild(other)) stage.measureCar(car.measures)`. The measures say where the shade falls, where the lamps shine from, where the tyres mark the road and throw things up, and which posts get hit. Leave them out and the stage takes it for the usual SUV.
@@ -63,6 +82,7 @@ The canvas takes its size from CSS. The stage draws at full speed only while som
 | `shade.ts` | the one set of light rules every surface shares |
 | `ground/` | road line and its bends, one height formula for everything, the land around roads that climb, road strip, terrain, and their material |
 | `plants/` | trees and bushes, their pictures for far away, where they stand, and the blades of grass |
+| `climate/` | what grows where in the world, and the script that packs the map of it |
 | `props/`, `sign.ts` | posts that fold, rail, poles, wires, house, signs |
 | `effects/` | flakes, rain, beams, tracks and spray, light trails |
 | `mirror.ts`, `shadows.ts`, `surroundings.ts` | what ice and wet asphalt show, what blocks the sun, what the car's paint reflects |

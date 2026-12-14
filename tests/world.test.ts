@@ -9,8 +9,10 @@ import { makeTrails } from '../src/core/world/effects/trails';
 import { makeGround } from '../src/core/world/ground/heights';
 import { besideCar, makePath, pointAt, slideRoom } from '../src/core/world/ground/path';
 import { columnAt, freeWidth, makeRibbon, MAP_COLUMNS, stripMap } from '../src/core/world/ground/ribbon';
+import { makeTerrain } from '../src/core/world/ground/terrain';
+import { climateAt } from '../src/core/world/climate';
 import { days } from '../src/core/world/looks';
-import { Cover, places } from '../src/core/world/place';
+import { Cover, placeFor } from '../src/core/world/place';
 import { makePosts } from '../src/core/world/props/posts';
 import { makeResolution } from '../src/core/world/resolution';
 import { makeShade } from '../src/core/world/shade';
@@ -121,11 +123,11 @@ describe('the size of the car', () => {
 
 describe('the five roads', () => {
   it('can turn back halfway without a jump', () => {
-    const cover = new Cover().set(places.ice), was = new Cover().copy(cover), next = new Cover().set(places.rain);
+    const cover = new Cover().set(placeFor('ice')), was = new Cover().copy(cover), next = new Cover().set(placeFor('rain'));
     cover.blend(was, next, 0.4);
     expect(cover.winter).toBeCloseTo(0.6);
     was.copy(cover);
-    cover.blend(was, new Cover().set(places.gravel), 0);
+    cover.blend(was, new Cover().set(placeFor('gravel')), 0);
     expect([cover.winter, cover.wet, cover.gravel]).toEqual([was.winter, was.wet, was.gravel]);
   });
 
@@ -133,7 +135,7 @@ describe('the five roads', () => {
     const road = curve(80), ground = makeGround(makePath(road), 7), puffs = new Map<string, number>();
     for (const { id, grip } of SURFACES) {
       expect(days[id]).toBeDefined();
-      const cover = new Cover().set(places[id]), trace = makeTrace(shade, () => ground, () => cover, () => grip);
+      const cover = new Cover().set(placeFor(id)), trace = makeTrace(shade, () => ground, () => cover, () => grip);
       const setup = { speed: 14, grip };
       // Well before the curve, so nobody slides yet.
       const start = startState(road, setup, 0);
@@ -143,6 +145,60 @@ describe('the five roads', () => {
     expect(puffs.get('rain')).toBeGreaterThan(10);
     expect(puffs.get('gravel')).toBeGreaterThan(10);
     for (const id of ['dry', 'snow', 'ice']) expect(puffs.get(id), id).toBe(0);
+  });
+});
+
+describe('where you live', () => {
+  it('puts the other lane on the right where people drive on the left', () => {
+    const road = curve(80), right = makePath(road), left = makePath(road, true);
+    expect([left.left, -left.right]).toEqual([-right.right, right.left]);
+    const strip = makeRibbon(makeGround(left, 7), freeWidth(left)).getAttribute('road');
+    const across = Array.from({ length: strip.count }, (_, i) => strip.getY(i));
+    // Paved from the near edge of your lane to the far edge of the other, and marked as the mirror image.
+    for (const n of [left.left, left.right]) expect(across.some((v) => Math.abs(v - n) < 1e-4)).toBe(true);
+    expect(strip.getZ(0)).toBe(1);
+  });
+
+  it('is flat to the horizon with no hills', () => {
+    const path = makePath(curve(80)), flat = makeGround(path, 7, 0), hilly = makeGround(path, 7, 1);
+    let [low, high, most] = [Infinity, -Infinity, 0];
+    for (let a = 0; a < 6.28; a += 0.3) for (const r of [60, 200, 500, 900]) {
+      const h = flat.at(Math.cos(a) * r, Math.sin(a) * r);
+      [low, high] = [Math.min(low, h), Math.max(high, h)];
+      most = Math.max(most, hilly.at(Math.cos(a) * r, Math.sin(a) * r));
+    }
+    expect(high - low).toBeLessThan(0.9);
+    expect(most).toBeGreaterThan(20);
+  });
+
+  it('knows roughly what grows in places we know', () => {
+    const at = { houston: [29.76, -95.37, 15], marfa: [30.31, -104.02, 1430], phoenix: [33.45, -112.07, 330], miami: [25.76, -80.19, 2], duluth: [46.79, -92.1, 214],
+      denver: [39.74, -104.99, 1609], pass: [39.66, -105.88, 3655], london: [51.5, -0.12, 15], madrid: [40.42, -3.7, 650], sydney: [-33.87, 151.21, 20] } as const;
+    const of = (name: keyof typeof at) => {
+      const [lat, lon, altitude] = at[name];
+      return climateAt(lat, lon, altitude);
+    };
+    for (const green of ['houston', 'miami', 'london', 'sydney', 'duluth'] as const) expect(of(green).dry, green).toBeLessThan(0.15);
+    for (const leafy of ['houston', 'miami', 'london', 'sydney', 'phoenix', 'marfa'] as const) expect(of(leafy).pines, leafy).toBeLessThan(0.2);
+    for (const desert of ['marfa', 'phoenix'] as const) expect(of(desert).dry, desert).toBeGreaterThan(0.8);
+    for (const between of ['denver', 'madrid'] as const) expect(Math.abs(of(between).dry - 0.45), between).toBeLessThan(0.2);
+    expect(of('duluth').pines).toBeGreaterThan(0.5);
+    expect(of('pass').pines).toBeGreaterThan(0.9);
+    expect(of('pass').trees).toBeLessThan(0.3);
+    // Both ends of the map meet, and the poles don't fall off it.
+    expect(climateAt(66, 179.99).pines).toBeCloseTo(climateAt(66, -179.99).pines, 1);
+    for (const lat of [-90, 90]) expect(climateAt(lat, 12).trees).toBeGreaterThan(0);
+  });
+
+  it('keeps grass off a road that comes back close to itself', () => {
+    const road = makeCurve({ radius: 9, angleDeg: 170, lead: 60, left: true, runout: 60 });
+    const path = makePath(road), ground = makeGround(path, 7), room = freeWidth(path), fields = makeTerrain(ground, room, 0.2);
+    const [position, index] = [fields.getAttribute('position'), fields.index!], corner = (i: number) => [position.getX(index.getX(i)), position.getY(index.getX(i)), -position.getZ(index.getX(i))];
+    for (let i = 0; i < index.count; i += 3) {
+      const three = [corner(i), corner(i + 1), corner(i + 2)], [x, h, y] = [0, 1, 2].map((k) => (three[0][k] + three[1][k] + three[2][k]) / 3);
+      const { n, dist } = ground.locate(x, y);
+      if (dist < 8 && n > path.right + 0.6 && n < path.left - 0.6) expect(h, `${x.toFixed(0)}, ${y.toFixed(0)}`).toBeLessThan(-0.1);
+    }
   });
 });
 

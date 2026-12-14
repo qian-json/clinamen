@@ -1,6 +1,6 @@
 import { Color, Vector4 } from 'three';
 import type { SurfaceId } from '../sim/surfaces';
-import { palette } from './palette';
+import { palette, paletteAt } from './palette';
 
 /**
  * What a road and the land beside it are made of, as plain data. The sky and the light are in looks.ts.
@@ -35,16 +35,23 @@ const winter: Place = {
   dust: '#f3f7fb', puff: [1.9, 0.91, 1, 0],
 };
 
-const shared = (id: SurfaceId) => ({
-  grass: palette[id].ground, grassDark: palette[id].groundDark, needle: palette[id].trees, needleDark: palette[id].treesDark,
-});
+/** What each road is made of, where the land is this dry: 0 is green country, 1 is desert. */
+export function placeFor(id: SurfaceId, dry = 0): Place {
+  if (id === 'snow' || id === 'ice') return winter;
+  const { ground, groundDark, trees, treesDark } = paletteAt(id, dry), [leaf, leafDark, dust, puff] = LOOSE[id];
+  // Leaves in dry country are small, grey and close to the colour of the needles.
+  const faded = (colour: string, to: string) => new Color(colour).lerp(new Color(to), dry * 0.75).getStyle();
+  return {
+    winter: 0, wet: id === 'rain' ? 1 : 0, gravel: id === 'gravel' ? 1 : 0, grass: ground, grassDark: groundDark, needle: trees, needleDark: treesDark,
+    leaf: faded(leaf, trees), leafDark: faded(leafDark, treesDark), dust, puff,
+  };
+}
 
-export const places: Record<SurfaceId, Place> = {
-  dry: { winter: 0, wet: 0, gravel: 0, ...shared('dry'), leaf: '#6c9440', leafDark: '#375c2c', dust: '#c9c7c4', puff: [1.6, 1.8, 0.3, 0.5] },
-  rain: { winter: 0, wet: 1, gravel: 0, ...shared('rain'), leaf: '#5f8a46', leafDark: '#2d5030', dust: '#dfe6ea', puff: [1.05, 1.5, 0.5, 0.5] },
-  gravel: { winter: 0, wet: 0, gravel: 1, ...shared('gravel'), leaf: '#a39d4c', leafDark: '#666a35', dust: palette.gravel.road, puff: [4.2, 3.6, 1, 1] },
-  snow: winter,
-  ice: winter,
+/** Leaves, and what flies up from the road. */
+const LOOSE: Record<'dry' | 'rain' | 'gravel', readonly [string, string, string, Place['puff']]> = {
+  dry: ['#6c9440', '#375c2c', '#c9c7c4', [1.6, 1.8, 0.3, 0.5]],
+  rain: ['#5f8a46', '#2d5030', '#dfe6ea', [1.05, 1.5, 0.5, 0.5]],
+  gravel: ['#a39d4c', '#666a35', palette.gravel.road, [4.2, 3.6, 1, 1]],
 };
 
 const COLOURS = ['grass', 'grassDark', 'needle', 'needleDark', 'leaf', 'leafDark', 'dust'] as const;

@@ -13,9 +13,13 @@ export interface Path {
   z: Float32Array;
   psi: Float32Array;
   kappa: Float32Array;
-  /** Edges of the paved surface, measured sideways from the lane centre. */
+  /** Edges of the paved surface, measured sideways from the lane centre. The other lane lies on the far side. */
   right: number;
   left: number;
+  /** The farther of the two. */
+  wide: number;
+  /** True where people drive on the left, so the other lane is on your right. */
+  leftHand: boolean;
   lane: number;
   curve: Road['curve'];
   bends: Bend[];
@@ -36,14 +40,14 @@ export interface Bend {
 const RUN_ON = 420;
 const SHOULDER = 0.55;
 
-export function makePath(road: Road): Path {
+export function makePath(road: Road, leftHand = false): Path {
   const length = (road.n - 1) * road.ds;
-  const count = Math.round(length + 2 * RUN_ON) + 1;
+  const count = Math.round(length + 2 * RUN_ON) + 1, near = road.lane / 2 + SHOULDER, wide = road.lane * 1.5 + SHOULDER;
   const p: Path = {
     count, first: -RUN_ON, length, lane: road.lane, curve: road.curve, bends: [],
     x: new Float32Array(count), y: new Float32Array(count), z: new Float32Array(count),
     psi: new Float32Array(count), kappa: new Float32Array(count),
-    right: -(road.lane / 2 + SHOULDER), left: road.lane * 1.5 + SHOULDER,
+    right: leftHand ? -wide : -near, left: leftHand ? near : wide, wide, leftHand,
   };
   for (let i = 0; i < count; i++) {
     const s = p.first + i;

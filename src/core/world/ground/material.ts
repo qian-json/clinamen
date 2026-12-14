@@ -38,9 +38,11 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
       uMirror: { value: mirror },
       uMirrorMatrix: { value: new Matrix4() },
       uMirrorOn: { value: 0 },
+      /** Two yellow lines down the middle, or else one of white dashes. */
+      uYellow: { value: 1 },
     },
     vertexShader: /* glsl */ `
-      attribute vec2 road;
+      attribute vec3 road; // along it, metres left of your lane's middle, and 1 where the other lane is on the right
       attribute vec4 bare; // the ground under the snow, see bareAt
       uniform float uWinter;
       varying vec3 vPos, vNormal;
@@ -53,7 +55,7 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
           vPos.y = mix(min(position.y, bare.y), position.y, uWinter);
           if (position.y > bare.y) vNormal = mix(vec3(bare.z, sqrt(1.0 - dot(bare.zw, bare.zw)), bare.w), normal, uWinter);
         }
-        vRoad = road;
+        vRoad = vec2(road.x, road.z > 0.5 ? -road.y : road.y);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(vPos, 1.0);
       }`,
     fragmentShader: numbers + FRAGMENT,
@@ -62,7 +64,7 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
 
 const FRAGMENT = /* glsl */ `
 uniform vec3 uEdges, uDust;
-uniform float uGrip, uMirrorOn, uGlitter;
+uniform float uGrip, uMirrorOn, uGlitter, uYellow, uDry;
 uniform vec3 uBlown;
 uniform sampler2D uMirror, uStones, uBlades;
 uniform mat4 uMirrorMatrix;
@@ -141,7 +143,8 @@ void main() {
 
   // Paint, worn by tyres.
   float worn = clamp(0.95 - smoothstep(0.5, 0.75, grit.b * 0.6 + fine.r * 0.5) * 0.6, 0.0, 1.0);
-  float yellow = stripe(n, lane * 0.5 - 0.11, 0.055) + stripe(n, lane * 0.5 + 0.11, 0.055);
+  float dash = abs(fract(s / 6.0) - 0.5) * 6.0, dashed = stripe(n, lane * 0.5, 0.06) * (1.0 - smoothstep(1.97, 2.03, dash));
+  float middle_ = mix(dashed, stripe(n, lane * 0.5 - 0.11, 0.055) + stripe(n, lane * 0.5 + 0.11, 0.055), uYellow);
   float white = stripe(n, -lane * 0.5 + 0.06, 0.06) + stripe(n, lane * 1.5 - 0.06, 0.06);
 
   // Snow goes in patches: thin places first, the ploughed bank last.
@@ -196,13 +199,13 @@ void main() {
       frozen += vec3(0.12, 0.15, 0.18) * smoothstep(0.02, 0.0, texture2D(uNoise, turn * w * 0.09).g) * smoothstep(0.45, 0.6, fine.r);
       vec3 base = mix(tar, frozen, ice);
       float through = worn * mix(0.62 - 0.3 * milk, 1.0, 1.0 - ice);
-      base = mix(base, vec3(0.6, 0.385, 0.045), yellow * through);
+      base = mix(base, mix(vec3(0.64, 0.65, 0.64), vec3(0.6, 0.385, 0.045), uYellow), middle_ * through);
       base = mix(base, vec3(0.64, 0.65, 0.64), white * through);
 
       // Packed snow: pressed grey and slightly glassy where tyres run, crumbly between.
       vec3 packed = mix(vec3(0.76, 0.805, 0.86), vec3(0.4, 0.465, 0.54), wheel * (0.55 + 0.6 * scuffs.r));
       packed *= 0.8 + 0.22 * blotch + 0.18 * grit.r;
-      packed = mix(packed, vec3(0.5, 0.39, 0.17), yellow * worn * 0.42);
+      packed = mix(packed, mix(vec3(0.4, 0.45, 0.52), vec3(0.5, 0.39, 0.17), uYellow), middle_ * worn * 0.42);
       packed = mix(packed, vec3(0.4, 0.45, 0.52), white * worn * 0.36);
 
       vec2 onIce = lumps * 0.013 + crumbs * mix(0.002, 0.03, milk);
@@ -236,6 +239,8 @@ void main() {
     float brink = past + (fine.r - 0.5) * mix(0.2, 0.5, uGravel) + (mid.r - 0.5) * mix(0.24, 0.7, uGravel);
     float crumbled = smoothstep(-0.03, mix(0.05, 0.3, uGravel), brink), road = 1.0 - crumbled;
     float grass = smoothstep(0.1, 0.75, past + (mid.r - 0.5) * 1.5 + (fine.r - 0.5) * 0.9 - 0.12 - 0.2 * uGravel);
+    // In dry country most of it is sand and stones, with scrub here and there.
+    grass *= 1.0 - uDry * (1.0 - 0.6 * scrub(mid.r, fine.r));
     vec4 pebbles = vec4(0.5);
     if (grass < 1.0) pebbles = texture2D(uStones, turn * w * 0.83);
 
@@ -255,6 +260,10 @@ void main() {
         // Worn earth with stones the road has lost.
         vec3 earth = mix(vec3(0.15, 0.135, 0.105), uDust * 0.62, uGravel * 0.8) * (0.62 + 0.5 * mid.r) * (0.75 + 0.9 * pebbles.r);
         earth = mix(earth, mix(vec3(0.3, 0.295, 0.27), uDust * 0.8, uGravel) * (0.5 + 0.8 * pebbles.g), smoothstep(0.35, 0.6, pebbles.r) * 0.8);
+        vec3 sand = uGrass * (0.66 + 0.3 * mid.r + 0.14 * wide.r) * (0.84 + 0.3 * fine.r * near) * mix(1.0, 0.82 + 0.5 * pebbles.r, near);
+        // Far off, the scrub is only dots.
+        sand = mix(sand, uLeafDark * 0.9, smoothstep(0.56, 0.68, fine.r * 0.6 + mid.r * 0.4) * 0.4 * smoothstep(14.0, 50.0, dist));
+        earth = mix(earth, sand, uDry * smoothstep(-0.2, 1.6, past + (mid.r - 0.5) * 2.0));
         color = mix(earth, color, grass);
         M = normalize(mix(up + vec3(pebbles.b - 0.5, 0.0, pebbles.a - 0.5) * 1.3 * near, M, grass));
         green = grass;
@@ -295,7 +304,7 @@ void main() {
           polish = uWet * mix(0.86, 1.0, pool);
           smear = mix(0.62, 0.03, pool);
         }
-        tar = mix(tar, vec3(0.62, 0.4, 0.035) * mix(1.0, 0.5, uWet), yellow * worn * (1.0 - 0.6 * pool));
+        tar = mix(tar, mix(vec3(0.62, 0.63, 0.61), vec3(0.62, 0.4, 0.035), uYellow) * mix(1.0, 0.5, uWet), middle_ * worn * (1.0 - 0.6 * pool));
         base = mix(tar, vec3(0.62, 0.63, 0.61) * mix(1.0, 0.5, uWet), white * worn * (1.0 - 0.6 * pool));
       }
       if (uGravel > 0.0) {

@@ -51,22 +51,22 @@ export function growBroadleaf(seed: number, fine: number): BufferGeometry {
   const crown = addLeaves(b, tips, random(seed + 100), fine > 0.7 ? 330 : 90, fine > 0.7 ? 0.066 : 0.11);
   // Thick branches that reach out of the crown go away with the twigs once it has leaves.
   for (const { x, y, z, first, count } of limbs) {
-    if (y > crown.low && crown.out(x, y, z) > 0.9) for (let v = first; v < first + count; v++) b.trait[v * 2 + 1] = TWIG;
+    if ((y > crown.low && crown.out(x, y, z) > 0.9) || Math.hypot(x, z) > WIDEST * 0.7) for (let v = first; v < first + count; v++) b.trait[v * 2 + 1] = TWIG;
   }
   return b.build();
 }
 
-/** Several stems and a round head of leaves down to the ground. */
+/** Several stems and a low round head of leaves down to the ground, wider than it is tall. */
 export function growBush(seed: number, fine: number): BufferGeometry {
   const rnd = random(seed), b = new Builder(), tips: Tip[] = [];
   for (let k = 0; k < (fine > 0.7 ? 9 : 5); k++) {
-    const a = k * 2.4, wide = 0.12 + rnd() * 0.18, tall = 0.5 + rnd() * 0.42;
+    const a = k * 2.4, wide = 0.12 + rnd() * 0.18, tall = 0.26 + rnd() * 0.24;
     b.limb(0, -0.03, 0, Math.cos(a) * wide * 0.6, tall * 0.6, Math.sin(a) * wide * 0.6, 0.016, 0.01, 4);
     b.limb(Math.cos(a) * wide * 0.6, tall * 0.6, Math.sin(a) * wide * 0.6, Math.cos(a) * wide, tall, Math.sin(a) * wide, 0.01, 0.003, 3);
   }
   for (let k = 0; k < 90; k++) {
-    const up = rnd(), a = rnd() * 6.283, r = 0.25 * Math.sqrt(1 - up * up) * Math.sqrt(0.3 + 0.7 * rnd());
-    tips.push({ x: Math.cos(a) * r, y: 0.07 + up * 0.8, z: Math.sin(a) * r });
+    const up = rnd(), a = rnd() * 6.283, r = 0.27 * Math.sqrt(1 - up * up) * Math.sqrt(0.3 + 0.7 * rnd());
+    tips.push({ x: Math.cos(a) * r, y: 0.06 + up * 0.44, z: Math.sin(a) * r });
   }
   addLeaves(b, tips, rnd, fine > 0.7 ? 150 : 50, fine > 0.7 ? 0.085 : 0.14);
   return b.build();

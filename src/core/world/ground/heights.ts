@@ -27,7 +27,8 @@ const DITCH = 0.17;
 /** Metres past the paved edge. Negative on the road. */
 export const pastEdge = (path: Path, n: number) => (n < 0 ? path.right - n : n - path.left);
 
-export function makeGround(path: Path, seed: number): Ground {
+/** `hills` is how much the land away from the road rises and falls, 0 to 1. */
+export function makeGround(path: Path, seed: number, hills = 1): Ground {
   const spot: Spot = { s: 0, n: 0, dist: 0 };
 
   const hilly = path.z.some((z) => Math.abs(z - path.z[0]) > 0.01);
@@ -36,12 +37,13 @@ export function makeGround(path: Path, seed: number): Ground {
   function rolling(x: number, y: number, dist: number): number {
     const near = smoothstep(7, 70, dist);
     const far = smoothstep(130, 620, dist);
-    const dunes = noise2(x / 13, y / 13, seed + 1) * 0.12 * smoothstep(4, 14, dist);
-    if (near === 0) return dunes;
+    const dunes = noise2(x / 13, y / 13, seed + 1) * (0.04 + 0.08 * hills) * smoothstep(4, 14, dist);
+    if (near === 0 || hills === 0) return dunes;
     const gentle = noise2(x / 74, y / 74, seed + 2) * 2.6 + noise2(x / 31, y / 31, seed + 3) * 0.7;
-    if (far === 0) return dunes + gentle * near;
-    const hills = (noise2(x / 420, y / 420, seed + 4) * 0.6 + 0.62) * 58 + noise2(x / 170, y / 170, seed + 5) * 13;
-    return dunes + gentle * near + hills * far;
+    const high = hills * hills;
+    if (far === 0) return dunes + gentle * near * hills;
+    const ranges = (noise2(x / 420, y / 420, seed + 4) * 0.6 + 0.62) * 58 + noise2(x / 170, y / 170, seed + 5) * 13;
+    return dunes + gentle * near * hills + ranges * far * high;
   }
 
   /** The ploughed ridge beside the road, uneven along its length. */
@@ -73,7 +75,7 @@ export function makeGround(path: Path, seed: number): Ground {
     },
     at(x, y, near, deep = ground.deep) {
       locate(path, x, y, spot, near);
-      const beyond = Math.max(pastEdge(path, spot.n), spot.dist - path.left);
+      const beyond = Math.max(pastEdge(path, spot.n), spot.dist - path.wide);
       return valley(x, y, spot.s, beyond) + beside(beyond, spot.s, spot.n < 0 ? -1 : 1, deep) + (beyond > 0 ? rolling(x, y, beyond) : 0);
     },
     locate: (x, y, near) => locate(path, x, y, spot, near),

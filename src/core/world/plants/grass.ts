@@ -57,6 +57,7 @@ export function makeGrass(shade: Shade, most: number): Grass {
       uniform sampler2D uStrip;
       uniform vec3 uWindow; // the row the windows sit around, which way along the road they reach, and how high the camera is
       uniform vec2 uEdges, uScreen;
+      uniform float uDry;
       varying vec3 vColor;
       ${MEADOW}
       const vec3 WINDOWS[4] = vec3[4](${WINDOWS.map(([long, , big]) => `vec3(${long.toFixed(1)}, ${big.toFixed(2)}, 0.0)`).join(', ')});
@@ -88,6 +89,7 @@ export function makeGrass(shade: Shade, most: number): Grass {
         float sown = past + (mid.r - 0.5) * 1.5 - 0.12 - 0.2 * uGravel;
         float own = tuft.z + lap * 0.37; own = fract(own);
         float grows = smoothstep(0.05 + own * 0.35, 0.5 + own * 0.5, sown);
+        if (uDry > 0.0) grows *= 1.0 - uDry * (1.0 - 0.75 * step(own, scrub(mid.r, textureLod(uNoise, root.xz * 0.31, 0.0).r)));
         // Short where wheels and mowers get to, tall in the ditch, knee-high in patches of the field.
         float tall = mix(0.1, 0.2, smoothstep(0.3, 1.2, sown)) + 0.26 * smoothstep(1.0, 2.0, past) * smoothstep(5.5, 3.4, past);
         tall += 0.16 * smoothstep(0.52, 0.66, mid.r) * smoothstep(3.0, 6.0, past);

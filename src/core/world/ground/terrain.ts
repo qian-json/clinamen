@@ -87,7 +87,7 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
     const known = seen.get(key);
     if (known !== undefined) return known;
     const { s, n, dist } = ground.locate(x, y);
-    const past = Math.max(pastEdge(path, n), dist - path.left);
+    const past = Math.max(pastEdge(path, n), dist - path.wide);
     const e = past > 100 ? 4 : 1;
     const lie = (deep: number) => {
       const h = ground.at(x, y, s, deep);
@@ -103,7 +103,7 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
       bareAt(bare, id * 4, snowy.h, under.h - down, under.nx, under.nz);
     }
     // Past the strip only "how far from the road" matters, and it must not flip sides between corners.
-    road.push(s, path.left + Math.max(past, 2));
+    road.push(s, path.wide + Math.max(past, 2), 0);
     seen.set(key, id);
     return id;
   };
@@ -126,7 +126,7 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
   g.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
   g.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
   g.setAttribute('bare', new BufferAttribute(new Float32Array(bare), 4));
-  g.setAttribute('road', new BufferAttribute(new Float32Array(road), 2));
+  g.setAttribute('road', new BufferAttribute(new Float32Array(road), 3));
   g.setIndex(new BufferAttribute(new Uint32Array(index), 1));
   return g;
 }

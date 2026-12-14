@@ -24,7 +24,8 @@ export function makeSky(shade: Shade): Mesh {
 const FRAGMENT = /* glsl */ `
 varying vec3 vDir;
 uniform vec2 uHeaps;
-uniform vec3 uNeedle;
+uniform vec3 uNeedle, uGrass;
+uniform float uHills, uDry;
 
 /** How thick the big clouds are at a place on their sheet. */
 float heap(vec2 p) {
@@ -83,11 +84,12 @@ void main() {
   vec3 haze = hazeColor(d);
   float clear_ = exp(-uFog.x * 900.0);
   float w = fwidth(d.y) + 1e-5;
-  if (d.y < 0.17) for (int i = 2; i >= 0; i--) {
+  if (d.y < 0.17 && uHills > 0.0) for (int i = 2; i >= 0; i--) {
     float k = float(i);
     float top = 0.02 + k * 0.022 + ridge(angle, 2.0 + k, 0.13 + k * 0.29) * (0.075 + k * 0.03);
+    top *= uHills;
     float on = clamp((top - d.y) / w + 0.5, 0.0, 1.0);
-    vec3 hill = (uAmbient + uKey * 0.16) * mix(uNeedle * 0.9, vec3(0.3, 0.34, 0.39), uWinter);
+    vec3 hill = (uAmbient + uKey * 0.16) * mix(mix(uNeedle * 0.9, uGrass * 0.6, uDry), vec3(0.3, 0.34, 0.39), uWinter);
     float depth = 1.0 - clear_ * (0.42 - k * 0.13);
     c = mix(c, mix(hill, haze, depth), on);
   }

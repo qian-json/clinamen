@@ -20,7 +20,7 @@ import { freeWidth, makeRibbon, NOWHERE, stripMap } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
-import { Cover, places } from './place';
+import { Cover, placeFor } from './place';
 import { makeForest } from './plants/forest';
 import { makeGrass } from './plants/grass';
 import { makeRoadside, makeWardrobe, type Roadside, type RoadsideOptions } from './props/roadside';
@@ -49,6 +49,16 @@ export interface Scenery extends RoadsideOptions {
   trees: number;
   /** Change it for a different arrangement of the same road. */
   seed: number;
+  /** People drive on the left here: the other lane is on your right. The road's points stay the middle of your own lane. */
+  leftHand: boolean;
+  /** What runs down the middle: two yellow lines, or one of white dashes. White where people drive on the left, unless you say. */
+  middle: 'yellow' | 'white';
+  /** How high the land rises: 0 is flat to the horizon, 1 is hill country with mountains far off. */
+  hills: number;
+  /** 0 is only leafy trees, 1 only conifers. Half is the usual mix. */
+  pines: number;
+  /** 0 is green country, 1 is desert: dusty ground, scrub, and hardly a tree. */
+  dry: number;
 }
 
 /** Brightness of the car's lamps, 0 to 1. */
@@ -57,6 +67,7 @@ export interface Lamps { head?: number; tail?: number; brake?: number }
 export interface SignSpot {
   /** Distance along the road, the same `s` the simulation uses. */
   s: number;
+  /** The side of the road you drive on, unless you say. */
   side?: 'left' | 'right';
   /** Metres from the edge of the road. */
   out?: number;
@@ -190,7 +201,8 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   let wanted = look, blend = 1, blendTime = 1, heading = 0, sinceGlow = 0;
   let gripFrom = 0.12, gripTo = 0.12, gripBlend = 1, gripTime = 1;
   // What lies on the ground, on its way from one road to another.
-  const was = new Cover().set(places.ice), becoming = new Cover().set(places.ice), cover = new Cover().set(places.ice);
+  const was = new Cover().set(placeFor('ice')), becoming = new Cover().copy(was), cover = new Cover().copy(was);
+  let lying: SurfaceId = 'ice', dryness = 0;
   let turnBlend = 1, turnTime = 1, played: Drive | null = null;
   /** What `setCar` was last told. */
   let parked: Parameters<Stage['setCar']> | null = null;
@@ -423,7 +435,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
 
   const rowOf = ({ x, z }: Vector3) => (ground ? ground.locate(x, -z).s - ground.path.first : 0);
 
-  function stand(sign: PlacedSign, { s, side = 'right', out = 2 }: SignSpot) {
+  function stand(sign: PlacedSign, { s, side = ground?.path.leftHand ? 'left' : 'right', out = 2 }: SignSpot) {
     if (!ground) return;
     const { path } = ground, sign_ = side === 'left' ? 1 : -1;
     const n = side === 'left' ? path.left + out : path.right - out;
@@ -443,8 +455,8 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   }
 
   /** Builds a road in steps and swaps it in with the last ones. */
-  function* build(road: Road, { trees = 1, seed = 7, ...rest }: Partial<Scenery>) {
-    const path = makePath(road), next = makeGround(path, seed), room = freeWidth(path);
+  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, ...rest }: Partial<Scenery>) {
+    const path = makePath(road, leftHand), next = makeGround(path, seed, hills), room = freeWidth(path);
     yield;
     const near = makeRibbon(next, room);
     yield;
@@ -465,8 +477,15 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
 
     ground = next;
     parked = null;
+    // The ground thinks of every road as one where you drive on the right. The strip says if it's the other way round.
+    surface.uniforms.uEdges.value = [-Math.min(path.left, -path.right), path.wide, path.lane];
+    surface.uniforms.uYellow.value = middle === 'yellow' ? 1 : 0;
+    u.uHills.value = hills;
+    u.uDry.value = dryness = dry;
+    becoming.set(placeFor(lying, dry));
+    turnBlend = 1;
+    cover.copy(becoming);
     ground.deep = cover.winter;
-    surface.uniforms.uEdges.value = [path.right, path.left, path.lane];
     land.push(new Mesh(near, surface), new Mesh(fields, surface));
     strip = map;
     grass.plant(ground, strip);
@@ -474,7 +493,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     for (const mesh of land) mesh.frustumCulled = false;
     roadside = makeRoadside(ground, shade, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
     inMirror(roadside.object);
-    forest.plant(ground, seed, { trees, clearings: roadside.clearings });
+    forest.plant(ground, seed, { trees, pines, dry, clearings: roadside.clearings });
     scene.add(...land, roadside.object);
 
     const p = pointAt(path, road.curve.start - 30, 0, { x: 0, y: 0, psi: 0 });
@@ -515,7 +534,8 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
 
     setSurface(id, seconds = 1.5) {
       was.copy(cover);
-      becoming.set(places[id]);
+      lying = id;
+      becoming.set(placeFor(id, dryness));
       turnTime = seconds;
       turnBlend = seconds > 0 ? 0 : 1;
       if (!seconds) wearCover(1);

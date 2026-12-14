@@ -1,6 +1,7 @@
 export { createStage } from './stage';
 export type { Lamps, PlacedSign, Scenery, SignSpot, Stage, StageOptions } from './stage';
-export { palette, type Palette } from './palette';
+export { palette, paletteAt, type Palette } from './palette';
+export { climateAt, CLIMATE_CREDIT, type Climate } from './climate';
 export { days, looks } from './looks';
 export type { Look, LookName } from './looks';
 export { shots } from './camera';

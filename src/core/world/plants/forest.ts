@@ -15,10 +15,10 @@ import { ALWAYS, cardMaterial, SHEET, SUMMER, treeMaterial, WINTER } from './mat
 
 /** Kinds 0 to 2 are spruces, 3 and 4 trees that lose their leaves, 5 a bush. Each is a model. */
 const BROADLEAF = 3, BUSH = 5, MODELS = 6;
-/** Far-off groves on a single card: spruces, and mostly leafy ones. */
+/** Far-off groves on a single card: spruces, and leafy ones. */
 const GROVE = 6, LEAFY_GROVE = 7;
-/** Pictures of broadleaf trees with their leaves on follow after that. */
-const LEAFED = 8, PICTURES = 10;
+/** Pictures of broadleaf trees with their leaves on follow after that, and then a leafy grove in winter. */
+const LEAFED = 8, BARE_GROVE = 10, PICTURES = 11;
 
 /** `summer` is what stands there once the snow has gone, when that's another kind. -1 for nothing. `kind` can be -1 too. */
 interface Tree { x: number; y: number; h: number; size: number; kind: number; summer: number; turn: number }
@@ -28,6 +28,10 @@ export interface Planting {
   trees: number;
   /** Circles to keep free, for example around the house. */
   clearings: { x: number; y: number; r: number }[];
+  /** 0 is only leafy trees, 1 only conifers. */
+  pines: number;
+  /** 1 is desert: hardly a tree, and scrub instead. */
+  dry: number;
 }
 
 export interface Forest {
@@ -244,11 +248,15 @@ function makeCards(quad: PlaneGeometry, material: ShaderMaterial): Cards {
 const within = (limit: number, band: number, d: number) => 1 - smoothstep(limit - band, limit, d);
 
 /** Where trees stand: in stands with clearings between, thin along the verge, thicker with distance. */
-function scatter(ground: Ground, seed: number, { trees: amount, clearings }: Planting, low: boolean): Tree[] {
+function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry }: Planting, low: boolean): Tree[] {
   const { path } = ground;
-  const rnd = random(seed * 101 + 5), other = random(seed * 57 + 11);
+  const rnd = random(seed * 101 + 5), other = random(seed * 57 + 11), place = random(seed * 31 + 3);
   const out: Tree[] = [];
-  if (amount <= 0) return out;
+  if (trees <= 0) return out;
+  const amount = trees * (1 - 0.92 * smoothstep(0.1, 1, dry));
+  // Halfway is the usual mix. From there, this share of the trees changes to one side or the other.
+  // A spruce or two in a warm town would already look wrong, so a tenth still means none.
+  const leafier = Math.min(1, Math.max(0, (0.5 - pines) / 0.4)), darker = Math.max(0, 2 * pines - 1);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (let i = 0; i < path.count; i++) {
     x0 = Math.min(x0, path.x[i]); x1 = Math.max(x1, path.x[i]);
@@ -266,25 +274,40 @@ function scatter(ground: Ground, seed: number, { trees: amount, clearings }: Pla
     for (let gy = y0 - FAR; gy < y1 + FAR; gy += step) {
       const x = gx + rnd() * step, y = gy + rnd() * step, dice = rnd(), pick = rnd(), tall = rnd();
       const { s, n, dist } = ground.locate(x, y);
-      const past = Math.max(pastEdge(path, n), dist - path.left);
+      const past = Math.max(pastEdge(path, n), dist - path.wide);
       if (past < Math.max(8.5, slideRoom(path, s, Math.sign(n)) + 1.5) || past > FAR) continue;
       const stand = smoothstep(-0.12, 0.42, noise2(x / 46, y / 46, seed + 20) + 0.35 * noise2(x / 15, y / 15, seed + 21));
       const density = amount * openField(s, n) * (0.035 + stand * (0.1 + 0.75 * smoothstep(14, 60, past)));
       if (dice > density || inClearing(x, y)) continue;
       const young = past < 40 && tall < 0.3;
       const bare = pick < (past < 60 ? 0.2 : 0.07);
-      const size = bare ? 7 + tall * 6 : young ? 2.6 + tall * 9 : 8.5 + tall * 11;
-      const kind = bare ? BROADLEAF + (pick * 1000 % 1 < 0.5 ? 0 : 1) : Math.floor(((pick * 977) % 1) * 3);
+      let size = bare ? 7 + tall * 6 : young ? 2.6 + tall * 9 : 8.5 + tall * 11;
+      let kind = bare ? BROADLEAF + (pick * 1000 % 1 < 0.5 ? 0 : 1) : Math.floor(((pick * 977) % 1) * 3);
+      const turned = place(), which = place();
+      if (kind < BROADLEAF && turned < leafier) {
+        kind = BROADLEAF + (which < 0.5 ? 0 : 1);
+        size = 5 + size * 0.5;
+      } else if (kind >= BROADLEAF && turned < darker) kind = Math.floor(which * 3);
       // Without snow a good part of the spruces makes way for leafy trees, mostly close to the road.
-      const summer = kind < BROADLEAF && size > 6 && other() < (past < 70 ? 0.34 : 0.22) ? BROADLEAF + Math.floor(other() * 2) : kind;
+      const summer = kind < BROADLEAF && size > 6 && other() < (past < 70 ? 0.34 : 0.22) * (1 - darker) ? BROADLEAF + Math.floor(other() * 2) : kind;
       out.push({ x, y, h: ground.at(x, y, s) - 0.1, size, kind, summer, turn: rnd() * 6.283 });
+    }
+  }
+  // Scrub all over dry country, thicker in some places.
+  if (dry > 0.15) for (let s = path.first + 60; s < path.first + path.count - 60; s += low ? 8 : 5) {
+    for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
+      const past = Math.max(5.6, slideRoom(path, s, side) + 1) + place() ** 1.6 * 95, along = s + place() * 5, size = 0.7 + place() ** 2 * 1.9, turn = place() * 6.283;
+      const spot = pointAt(path, along, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
+      if (place() > dry * (0.25 + 0.5 * smoothstep(-0.3, 0.5, noise2(spot.x / 30, spot.y / 30, seed + 50)))) continue;
+      if (ground.locate(spot.x, spot.y).dist < Math.min(past, 8) || inClearing(spot.x, spot.y)) continue;
+      out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, along) - 0.06, size, kind: -1, summer: BUSH, turn });
     }
   }
   // Bushes along the edge of the field. Under deep snow they're gone.
   for (let s = path.first + 120; s < path.first + path.count - 120; s += low ? 9 : 6) {
     for (const side of [-1, 1]) {
       const clump = noise2(s / 38, side * 9, seed + 40);
-      const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.1 + other() ** 2 * 2.2, turn = other() * 6.283;
+      const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.7 + other() ** 2 * 3.2, turn = other() * 6.283;
       if (other() > amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump))) continue;
       const spot = pointAt(path, s + other() * 6, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
       if (ground.locate(spot.x, spot.y).dist < Math.min(past, 8) || inClearing(spot.x, spot.y)) continue;
@@ -300,7 +323,7 @@ function scatter(ground: Ground, seed: number, { trees: amount, clearings }: Pla
       if (dist < FAR - 15 || dist > WIDEST || inClearing(x, y)) continue;
       const woods = smoothstep(-0.22, 0.2, noise2(x / 190, y / 190, seed + 30) + 0.4 * noise2(x / 60, y / 60, seed + 31));
       if (dice > woods * amount) continue;
-      out.push({ x, y, h: ground.at(x, y, s) - 0.4, size, kind: GROVE, summer: other() < 0.42 ? LEAFY_GROVE : GROVE, turn: 0 });
+      out.push({ x, y, h: ground.at(x, y, s) - 0.4, size, kind: place() < leafier ? BARE_GROVE : GROVE, summer: other() < 0.42 + 0.58 * leafier - 0.42 * darker ? LEAFY_GROVE : GROVE, turn: 0 });
     }
   }
   return out;
@@ -327,9 +350,9 @@ function photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leave
   models.forEach((_, k) => put(k, k, 0, 1));
   const grove = [[-0.2, 0, 0.66, 0], [0.14, 0.05, 0.8, 1], [0.0, -0.1, 0.95, 0], [0.22, 0.15, 0.55, 2], [-0.1, 0.2, 0.6, 1], [-0.24, -0.2, 0.8, 1], [0.05, 0.3, 0.42, 2]];
   grove.forEach(([x, z, s, kind]) => put(kind, GROVE + x, z, s));
-  // Crowns side by side, with one spruce looking over them.
-  [[-0.17, 0, 0.5, 3], [0.14, 0.05, 0.58, 4], [-0.02, 0.1, 0.46, 3], [0.2, 0.2, 0.36, 4], [-0.22, 0.2, 0.34, 4], [0.03, -0.1, 0.72, 4], [0.05, 0.3, 0.3, 3], [-0.07, -0.2, 0.8, 1]]
-    .forEach(([x, z, s, kind]) => put(kind, LEAFY_GROVE + x, z, s));
+  // Crowns side by side, once with leaves and once without.
+  for (const grove_ of [LEAFY_GROVE, BARE_GROVE]) [[-0.17, 0, 0.5, 3], [0.14, 0.05, 0.58, 4], [-0.02, 0.1, 0.46, 3], [0.2, 0.2, 0.36, 4], [-0.22, 0.2, 0.34, 4], [0.03, -0.1, 0.72, 4], [0.05, 0.3, 0.3, 3], [-0.07, -0.2, 0.62, 3]]
+    .forEach(([x, z, s, kind]) => put(kind, grove_ + x, z, s));
   put(BROADLEAF, LEAFED, 0, 1);
   put(BROADLEAF + 1, LEAFED + 1, 0, 1);
   const beside = new OrthographicCamera(-0.31, 0.31, 1.02, -0.02, 0.1, 10);
@@ -343,7 +366,7 @@ function photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leave
   renderer.clear();
   renderer.autoClear = false;
   for (let k = 0; k < PICTURES; k++) {
-    leafOut.value = k === BUSH || k >= LEAFY_GROVE ? 1 : 0;
+    leafOut.value = k === BUSH || (k >= LEAFY_GROVE && k !== BARE_GROVE) ? 1 : 0;
     beside.position.set(k, 0, 5);
     above.position.set(k, 5, 0);
     for (const camera of [beside, above]) {

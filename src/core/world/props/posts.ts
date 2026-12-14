@@ -32,7 +32,7 @@ export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, 
       solid.at(p.x, p.y, p.h, p.turn + Math.sin(s * 1.7 + side) * 0.03, p.sinks);
       solid.box(0, 0, 0.42, 0.035, 0.1, 1.04, DARK);
       solid.box(0, 0, 0.97, 0.05, 0.12, 0.07, { color: '#e9eef2' });
-      solid.box(-0.02, 0, 0.8, 0.02, 0.085, 0.16, { color: side < 0 ? '#fff4dc' : '#ffb545', reflector: 1, snow: 0 });
+      solid.box(-0.02, 0, 0.8, 0.02, 0.085, 0.16, { color: side < 0 !== path.leftHand ? '#fff4dc' : '#ffb545', reflector: 1, snow: 0 });
       spots.push({ x: p.x, y: p.y, h: p.h, t: NEVER });
     }
     // Closer together in bends.

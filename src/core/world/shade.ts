@@ -43,6 +43,9 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean, car: CarSi
     uLeafDark: { value: new Color() },
     uDust: { value: new Color() },
     uPuff: { value: new Vector4(1, 1, 1, 0) },
+    /** How dry the country is, and how high the hills on the horizon are. 0 to 1. */
+    uDry: { value: 0 },
+    uHills: { value: 1 },
     uStones: { value: noise.stones },
     uBlades: { value: noise.blades },
     uNoise: { value: noise.noise },

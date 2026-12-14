@@ -77,7 +77,7 @@ export function stripMap(strip: BufferGeometry, ground: Ground): DataTexture {
     // The outermost points are tucked under the field. Here they lie on it.
     data[to + 1] = (bare[from * 4] ? bare[from * 4 + 1] : position[from * 3 + 1]) + (k === 0 || k === COLUMNS - 1 ? TUCK : 0);
     data[to + 2] = position[from * 3 + 2];
-    data[to + 3] = road[from * 2 + 1];
+    data[to + 3] = road[from * 3 + 1];
   }
   const at = new Float64Array(4), before = new Float64Array(4);
   for (const side of [-1, 1]) FIELD.forEach((past, f) => {
@@ -120,7 +120,7 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
   const position = new Float32Array(total * 3);
   const normal = new Float32Array(total * 3);
   const bare = new Float32Array(total * 4);
-  const road = new Float32Array(total * 2);
+  const road = new Float32Array(total * 3), mirrored = path.leftHand ? 1 : 0;
   const span = path.left - path.right;
 
   const offset = (c: number, i: number) => {
@@ -156,7 +156,7 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
         const under = lie(n, 0);
         bareAt(bare, v * 4, snowy.h, under.h - tuck, under.nx, under.nz);
       }
-      road.set([s, n], v * 2);
+      road.set([s, n, mirrored], v * 3);
     }
   }
 
@@ -173,7 +173,7 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
   g.setAttribute('position', new BufferAttribute(position, 3));
   g.setAttribute('normal', new BufferAttribute(normal, 3));
   g.setAttribute('bare', new BufferAttribute(bare, 4));
-  g.setAttribute('road', new BufferAttribute(road, 2));
+  g.setAttribute('road', new BufferAttribute(road, 3));
   g.setIndex(new BufferAttribute(index, 1));
   return g;
 }
@@ -184,5 +184,8 @@ export function widthAt(path: Path, width: { left: Float32Array; right: Float32A
   return (n < 0 ? width.right : width.left)[i];
 }
 
-/** How far the terrain sinks under the strip. Nothing at the strip's edge, well out of sight below the road. */
-export const sink = (past: number, room: number) => 2.6 * (1 - smoothstep(room - 5.6, room - 5.2, past));
+/**
+ * How far the terrain sinks under the strip. Nothing at the strip's edge, well out of sight below the road. Where the strip
+ * has little room, because the road comes back past itself, it still goes under the road itself, or grass would lie across it.
+ */
+export const sink = (past: number, room: number) => Math.max(2.6 * (1 - smoothstep(room - 5.6, room - 5.2, past)), 0.7 * (1 - smoothstep(-0.5, 2.5, past)));
