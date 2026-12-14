@@ -11,13 +11,15 @@ import { createCredits } from '../ui/credits';
 import { button, el, icon } from '../ui/dom';
 import { speedNumber, speedUnit, units } from '../units';
 import { createHands } from './hands';
+import { createLine } from './line';
 import type { Scale } from './model/board';
 import type { Around } from './model/around';
+import { madeUpHouses } from './model/homes';
 import { createModel } from './model/model';
 import { reliefAt } from './model/relief';
 import { shapeFor, type Shape } from './model/view';
 import { createPicker } from './picker';
-import { lineFor } from './words';
+import { lineFor, plateFor } from './words';
 
 export interface TableVisit {
   curve: RealCurve;
@@ -56,6 +58,8 @@ const SCALES: Record<'us' | 'metric', Scale> = {
 const [SETTLED, IDLE] = [140, 1100];
 /** Something this tall at the bottom of the screen is a keyboard, in pixels. */
 const KEYBOARD = 120;
+/** Longest to keep the board back for the considered answer, in ms. */
+const THINKING = 900;
 /** Too late only this close to the curve, in metres, is as good as never. */
 const NEARLY = 2;
 /** Longest to wait for the typeface and the car's shape before showing without them, in ms. */
@@ -73,7 +77,7 @@ export function createTable(options: TableOptions): Table {
   const back = button(icon('back'), 'table-back', () => options.onBack(), 'Back to the map');
   const name = el('b');
   const place = el('span');
-  const line = el('p', { class: 'table-line', role: 'status' });
+  const line = createLine(() => said && tell({ ...said, jump: false }));
   const drive = button('Drive it', 'table-drive', () => options.onDrive(choice()));
   const credit = createCredits('table-credit');
   const model = createModel(canvas);
@@ -85,7 +89,7 @@ export function createTable(options: TableOptions): Table {
     onRoad(id) {
       state.surface = id;
       model.setSurface(id, false);
-      changed();
+      changed(0);
     },
     onCar() {
       if (picker.element.open) return picker.close();
@@ -114,7 +118,7 @@ export function createTable(options: TableOptions): Table {
     },
   });
   const header = el('header', 'table-top', back, el('h2', '', name, place));
-  const say = el('div', 'table-say', line, picker.element, drive);
+  const say = el('div', 'table-say', line.element, picker.element, drive);
   /** Lies inside the part of the screen that no notch or home bar covers. */
   const safe = el('div', 'table-safe');
   const element = el('section', { class: 'table', 'aria-label': 'Where to slow down' },
@@ -141,9 +145,11 @@ export function createTable(options: TableOptions): Table {
   }
   picker.element.addEventListener('close', () => choosing(false));
   element.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !picker.element.open) return;
+    if (event.key !== 'Escape' || !(picker.element.open || line.open)) return;
     event.preventDefault();
-    picker.close();
+    if (picker.element.open) return picker.close();
+    line.close();
+    if (said) tell({ ...said, jump: false });
   });
 
   let state: TableVisit;
@@ -157,51 +163,73 @@ export function createTable(options: TableOptions): Table {
   const choice = (): TableChoice => ({ speed: state.speed, surface: state.surface, car: state.car, tyres: state.tyres });
   const setupFor = (surface: SurfaceId) => questionOf(state.curve, state, surface).setup;
 
-  /** Put an answer on the board and in the line. `full` when it's the considered one. */
-  function tell(answer: SlowDown, dry: SlowDown, full: boolean, jump: boolean): void {
+  interface Told {
+    answer: SlowDown;
+    dry: SlowDown;
+    /** It's the considered one. */
+    full: boolean;
+    jump: boolean;
+  }
+  let said: Told | null = null;
+
+  /** Put an answer on the board and in the line. */
+  function tell(told: Told): void {
     if (!road) return;
+    said = told;
+    const { answer, dry, full, jump } = told;
     const { start: curve } = road.curve;
     const backOf = ({ start }: SlowDown) => (start === null ? null : Math.max(0, curve - start));
-    const sign = backOf(answer);
-    // On a winding road the sign can be about a bend that comes first.
-    const first = answer.kind === 'slow' ? answer.bend : undefined;
-    // On ice the quick answer can be well off about where it's too late, so the red waits for the considered one.
-    const late = answer.tooLate === null || (state.surface === 'ice' && !full) ? 0 : curve - answer.tooLate;
+    const back = backOf(answer);
+    const { speed, left, before } = plateFor(answer, state.curve.left);
+    const late = answer.tooLate === null ? 0 : curve - answer.tooLate;
+    const red = late >= NEARLY;
+    const parts = answer.kind === 'slow' ? answer.parts : null;
+    line.say(lineFor(answer, { back: back ?? 0, red, dry, speed: state.speed, surface: state.surface }), parts, back ?? 0);
     model.setAnswer({
-      back: sign, late: late < NEARLY ? 0 : late, dry: state.surface === 'dry' ? null : backOf(dry),
-      speed: speedNumber(first?.speed ?? answer.speed), unit: speedUnit(), left: first?.left ?? state.curve.left,
+      // On ice the quick answer can be well off about where it's too late, so the red waits for the considered one.
+      back, late: red && (state.surface !== 'ice' || full) ? late : 0, dry: state.surface === 'dry' ? null : backOf(dry),
+      speed: speedNumber(speed), unit: speedUnit(), left, before,
+      ends: line.open && parts ? { notice: back! - parts.notice, slowing: parts.after + parts.spare, spare: parts.after } : null,
     }, jump);
-    const text = lineFor(answer, sign ?? 0, state.speed);
-    if (line.textContent !== text) line.textContent = text;
   }
 
-  function answer(jump = false): void {
+  /** The considered answers for today and for a dry road, or null when something else was asked since. */
+  async function consider(asked: Road): Promise<[SlowDown, SlowDown] | null> {
+    const best = await sim.slowDown(asked, setupFor(state.surface));
+    const dry = best && (await sim.slowDown(asked, setupFor('dry')));
+    return best && dry && asked === road ? [best, dry] : null;
+  }
+
+  /** The quick answer right away, and the considered one after `quiet` ms without a change. */
+  function answer(jump = false, quiet = SETTLED): void {
     if (!road) return;
     clearTimeout(settle);
     clearTimeout(idle);
     const asked = road;
-    const rough = [roughSlowDown(road, setupFor(state.surface)), roughSlowDown(road, setupFor('dry'))] as const;
-    tell(...rough, false, jump);
+    tell({ answer: roughSlowDown(road, setupFor(state.surface)), dry: roughSlowDown(road, setupFor('dry')), full: false, jump });
     settle = window.setTimeout(async () => {
-      const best = await sim.slowDown(asked, setupFor(state.surface));
-      const dry = best && (await sim.slowDown(asked, setupFor('dry')));
-      if (!best || !dry || asked !== road) return;
-      tell(best, dry, true, false);
-      idle = window.setTimeout(() => {
-        // Nobody could drive this one, so the little car doesn't either.
-        if (!shown || best.kind === 'unsure') return;
-        const pace = paceFor(asked, setupFor(state.surface), best);
-        model.demo({ back: best.start === null ? 0 : asked.curve.start - best.start, pace: (s) => pace(asked.curve.start + s) });
-      }, IDLE);
-    }, SETTLED);
+      const best = await consider(asked);
+      if (best) settled(asked, ...best, false);
+    }, quiet);
+  }
+
+  function settled(asked: Road, best: SlowDown, dry: SlowDown, jump: boolean): void {
+    tell({ answer: best, dry, full: true, jump });
+    clearTimeout(idle);
+    idle = window.setTimeout(() => {
+      // Nobody could drive this one, so the little car doesn't either.
+      if (!shown || best.kind === 'unsure') return;
+      const pace = paceFor(asked, setupFor(state.surface), best);
+      model.demo({ back: best.start === null ? 0 : asked.curve.start - best.start, pace: (s) => pace(asked.curve.start + s) });
+    }, IDLE);
   }
 
   function refresh(): void {
     hands.show(units.now === 'us' ? mpsToMph(state.speed) : mpsToKmh(state.speed), state.surface, state.car.name);
   }
-  function changed(): void {
+  function changed(quiet?: number): void {
     refresh();
-    answer();
+    answer(false, quiet);
     options.onChange(choice());
   }
 
@@ -262,6 +290,8 @@ export function createTable(options: TableOptions): Table {
       const { signal } = looking;
       const car = state?.car;
       state = { ...next };
+      said = null;
+      line.close();
       [name.textContent, place.textContent] = [next.name, next.place ?? ''];
       element.hidden = false;
       element.classList.toggle('out', !shown);
@@ -283,20 +313,27 @@ export function createTable(options: TableOptions): Table {
       measure();
       model.setSurface(next.surface, true);
       layOut();
+      clearTimeout(settle);
+      const [asked, quick] = [road, said];
+      const considered = consider(asked).then((best) => {
+        // Unless it takes too long, nobody ever sees the quick one.
+        if (best && said === quick) settled(asked, ...best, !shown);
+      });
       // The real neighbours take a moment, and may never come. They pop up when they do.
       const high = at ? reliefAt(at).then((relief) => {
         if (!relief || mine !== visit) return;
         model.setHills(relief.hills);
         model.setClimate(climateAt(at.lat, at.lon, relief.altitude), middle);
       }) : Promise.resolve();
-      void Promise.all([fetchNeighbourhood(next.curve, real, signal), within(PATIENCE, high)]).then(([found]) => {
+      void Promise.all([fetchNeighbourhood(next.curve, real, signal), within(PATIENCE, high)]).then(async ([found]) => {
+        const made = found && (await madeUpHouses(next.curve, found));
         if (signal.aborted) return;
-        around = found ? { streets: found.streets, buildings: found.buildings, woods: found.woods } : NOTHING;
+        around = made ? { streets: found.streets, buildings: [...found.buildings, ...made], woods: found.woods } : NOTHING;
         model.setAround(around);
       });
       if (car?.name !== next.car.name) await within(PATIENCE, model.setCar(next.car));
       if (mine !== visit) return;
-      await within(PATIENCE * 2, model.warm());
+      await Promise.all([within(PATIENCE * 2, model.warm()), within(THINKING, considered)]);
     },
     async show(from) {
       shown = true;
@@ -304,7 +341,10 @@ export function createTable(options: TableOptions): Table {
       element.classList.remove('out');
       layOut();
       await model.rise(from);
-      if (shown) answer();
+      if (!shown || !road) return;
+      // The little car waits until it's all there.
+      if (said?.full) settled(road, said.answer, said.dry, false);
+      else answer();
     },
     async hide() {
       shown = false;

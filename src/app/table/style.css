@@ -38,7 +38,24 @@
 
 .table-say { position: absolute; left: max(var(--edge), var(--left) + 6px); bottom: calc(max(var(--edge), var(--bottom)) + 18px); width: min(400px, 29vw); display: grid; justify-items: start; gap: 20px; pointer-events: none; }
 /* As tall as the longest line, so the board doesn't move with every word. */
-.table-line { min-height: 3.18em; display: grid; align-content: end; font-size: clamp(27px, 2.9vw, 44px); font-weight: 800; line-height: 1.06; letter-spacing: -0.022em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.table-answer { --size: clamp(27px, 2.9vw, 44px); width: 100%; min-height: calc(3.18 * var(--size)); display: grid; align-content: end; gap: 12px; font-size: var(--size); font-variant-numeric: tabular-nums; }
+.table-answer.opens { cursor: pointer; pointer-events: auto; }
+.table-line { font-weight: 800; line-height: 1.06; letter-spacing: -0.022em; text-wrap: balance; }
+/* The few answers that take a whole sentence to explain. */
+.long .table-line { font-size: 0.8em; line-height: 1.12; }
+/* The dots say there's more to it. */
+.table-feet { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; letter-spacing: inherit; text-decoration: underline dotted 0.07em rgb(20 33 43 / 0.5); text-underline-offset: 0.14em; }
+.table-feet[hidden] { display: none; }
+.opens:hover .table-feet { text-decoration-color: currentColor; }
+/* Taken apart: the line steps back, and every part gets the colour it has on the road. */
+.open .table-line { font-size: 19px; letter-spacing: -0.01em; }
+.table-parts { display: flex; gap: 6px; padding: 0; list-style: none; font-size: 15px; font-weight: 600; line-height: 1.12; }
+.table-parts[hidden] { display: none; }
+.table-parts li { flex: 1; padding-top: 6px; border-top: 9px solid #9d9a92; text-wrap: balance; }
+.table-parts b { display: block; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; }
+.table-parts .notice { border-color: #6fbbe2; }
+.table-parts .slowing { border-color: #f7b500; }
+.table-parts .spare { border-color: #2f8f7f; }
 .table-drive { min-height: 56px; padding: 4px 30px 0; border: 0; border-radius: 10px; color: #fff !important; background: var(--ink); font-size: 20px !important; font-weight: 750 !important; pointer-events: auto; transition: background 0.15s, transform 0.15s; }
 .table-drive:hover { background: #2a3f50; }
 .table-drive:active { transform: translateY(1px); }
@@ -59,7 +76,7 @@
 .table-picker { position: static; width: 100%; margin: 0; padding: 12px; border: 0; border-radius: 18px; outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 1px 2px rgb(20 33 43 / 0.2), 0 14px 36px rgb(20 33 43 / 0.26); pointer-events: auto; }
 .table-picker:not([open]) { display: none; }
 .choosing .table-drive { display: none; }
-.choosing .table-line { min-height: 2.12em; }
+.choosing .table-answer { min-height: calc(2.12 * var(--size)); }
 .table-note { padding: 7px 6px 9px; font-size: 15px; line-height: 1.25; }
 .table-search { position: relative; display: flex; gap: 8px; align-items: center; }
 .table-search > .icon { position: absolute; left: 14px; opacity: 0.7; pointer-events: none; }
@@ -78,7 +95,7 @@
 .finding .table-found { display: block; }
 .finding .table-stop { display: grid; }
 .choosing.typing .table-say { bottom: calc(var(--keys) + 8px); }
-.choosing.typing .table-line { visibility: hidden; height: 0; min-height: 0; }
+.choosing.typing .table-answer { visibility: hidden; height: 0; min-height: 0; overflow: hidden; }
 .choosing.typing .table-picker { max-height: calc(var(--room) - 16px); }
 .table-found li { padding-top: 4px; }
 .table-found li:not(:has(button)) { padding: 12px 14px 2px; }
@@ -114,7 +131,12 @@
 
 @media (orientation: portrait) {
   .table-say { left: 16px; right: 16px; bottom: calc(max(6px, var(--bottom)) + 24px); width: auto; justify-items: stretch; gap: 12px; }
-  .table-line { font-size: clamp(22px, 6.1vw, 40px); text-align: center; min-height: 2.12em; display: grid; align-content: end; }
+  .table-answer { --size: clamp(22px, 6.1vw, 40px); min-height: calc(2.12 * var(--size)); text-align: center; }
+  /* No room for both. The parts say it all, and a tap brings the line back. */
+  .open .table-line { position: absolute; opacity: 0; }
+  .table-parts { font-size: 13.5px; }
+  .table-parts li { padding-top: 3px; border-top-width: 6px; }
+  .table-parts b { font-size: 19px; }
   .table-top { left: 6px; }
   .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .table-top h2 { font-size: 16px; }
@@ -135,7 +157,11 @@
 /* A phone on its side. */
 @media (max-height: 520px) and (orientation: landscape) {
   .table-say { bottom: calc(max(8px, var(--bottom)) + 20px); gap: 10px; }
-  .table-line { font-size: 21px; }
+  .table-answer { --size: 21px; gap: 5px; }
+  .open .table-line { font-size: 13px; }
+  .table-parts { gap: 4px; font-size: 11.5px; line-height: 1.05; }
+  .table-parts li { padding-top: 3px; border-top-width: 5px; }
+  .table-parts b { font-size: 15px; }
   .table-drive { min-height: 44px; padding: 3px 20px 0; font-size: 17px !important; }
   .choosing .table-say { width: 290px; gap: 5px; bottom: calc(max(6px, var(--bottom)) + 16px); }
   .table-picker { padding: 7px; border-radius: 14px; }

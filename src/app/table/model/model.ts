@@ -19,7 +19,7 @@ import { makeLens } from './lens';
 import { makePoles } from './poles';
 import { GENTLE } from './relief';
 import { makeSeason } from './season';
-import { makeDryMark, makeSign } from './sign';
+import { makeDryMark, makeSign, makeTurnMark } from './sign';
 import { angleFor } from './stand';
 import { makeStudio } from './studio';
 import { makeSurface } from './surface';
@@ -52,8 +52,12 @@ export interface Answer {
   back: number | null;
   /** Metres before the curve from where it's too late, or 0 when it never is. */
   late: number;
-  /** Which way the first bend goes that the sign is about. */
+  /** Which way the bend goes that the sign is about. */
   left: boolean;
+  /** That's a bend on the way, so the curve gets a small sign of its own. */
+  before: boolean;
+  /** The distance taken apart: how many metres before the curve each part is over. Null while nobody asked. */
+  ends: { notice: number; slowing: number; spare: number } | null;
   /** The same on a dry road, or null when that wouldn't say anything. */
   dry: number | null;
   /** What the sign says. */
@@ -110,13 +114,13 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   const ground = makeGround(surface);
   const land = new Group();
   const sharpest = gl.capabilities.getMaxAnisotropy();
-  const [sign, dryMark, board] = [makeSign(sharpest), makeDryMark(sharpest), makeBoard(sharpest)];
+  const [sign, dryMark, turnMark, board] = [makeSign(sharpest), makeDryMark(sharpest), makeTurnMark(sharpest), makeBoard(sharpest)];
   const parts = { trees: makeTrees(land, season), houses: makeHouses(land, season), poles: makePoles(land) };
   const parked: Car = createCar({ paint: CAR, detail: 'high', changed: () => polish(parked) });
   const small: Car = createCar({ paint: CAR, detail: 'low', changed: () => polish(small) });
   const demo = makeDemo(small, land);
   const lens = makeLens(gl);
-  land.add(ground.object, sign.object, dryMark.object);
+  land.add(ground.object, sign.object, dryMark.object, turnMark.object);
   board.object.add(parked.object);
   studio.scene.add(land, board.object);
 
@@ -140,10 +144,10 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   let view: View = viewFor(block, { boxes: new Float32Array([0, 50, 0, 50, 0, 50, 0, 50]), left: true }, 0);
   let around: Around | null = null;
   let climate: Climate = { pines: 0.5, dry: 0, trees: 1 };
-  let answer: Answer = { back: null, late: 0, left: true, dry: null, speed: '', unit: '' };
-  /** Where the sign, the start of the red and the dry mark are now, on their way to the answer, and how fast they're going. */
-  const at = { back: 0, late: 0, dry: 0 };
-  const going = { back: 0, late: 0, dry: 0 };
+  let answer: Answer = { back: null, late: 0, left: true, before: false, ends: null, dry: null, speed: '', unit: '' };
+  /** Where the sign, the start of the red, the dry mark and the ends of the parts are now, on their way to the answer, and how fast they're going. `apart` is how much the parts show. */
+  const at = { back: 0, late: 0, dry: 0, notice: 0, slowing: 0, spare: 0, apart: 0 };
+  const going = { ...at };
   /** The hills as they are, as the heights say they should be, and how much of that the town leaves. */
   const hills = { now: 0, real: GENTLE, left: 1 };
   let home: Frame | null = null;
@@ -203,19 +207,23 @@ export function createModel(canvas: HTMLCanvasElement): Model {
 
   function plant(): void {
     if (!cut) return;
-    for (const [one, back] of [[sign, at.back], [dryMark, at.dry]] as const) {
+    for (const [one, back] of [[sign, at.back], [dryMark, at.dry], [turnMark, 0]] as const) {
       const spot = spotAt(cut, -back);
       const n = -cut.other * (HALF * view.lane + (one === sign ? OFF[block.shape] : OFF[block.shape] * 0.7));
       const [x, y] = [spot.x * view.zoom + view.x - n * Math.sin(spot.psi), spot.y * view.zoom + view.y + n * Math.cos(spot.psi)];
       one.stand(x, y, groundHeight(view, spot.x, spot.y, 2, season.snowy(x, y) > 0.5) - 0.1, spot.psi, home?.turn ?? 0);
     }
     surface.setLane(at.back, Math.min(at.late, at.back), sign.up * Math.min(1, at.back / 6));
+    surface.setParts(at.notice, at.slowing, at.spare, at.apart);
   }
 
   /** Let the sign walk toward the answer. Quick off the mark and soft at the end. */
   function follow(seconds: number, jump: boolean): boolean {
     let busy = false;
-    for (const [key, goal] of [['back', answer.back ?? 0], ['late', answer.late], ['dry', answer.dry ?? at.dry]] as const) {
+    const ends = answer.ends ?? at;
+    const goals = { back: answer.back ?? 0, late: answer.late, dry: answer.dry ?? at.dry, notice: ends.notice, slowing: ends.slowing, spare: ends.spare, apart: answer.ends ? 1 : 0 };
+    for (const key of Object.keys(goals) as (keyof typeof goals)[]) {
+      const goal = goals[key];
       if (at[key] === goal) continue;
       busy = true;
       if (jump || (Math.abs(at[key] - goal) < 0.02 && Math.abs(going[key]) < 0.5)) [at[key], going[key]] = [goal, 0];
@@ -290,8 +298,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     }
     const ready = risen > 0.8 && trip?.to !== 0;
     sign.show(answer.back !== null && ready);
-    dryMark.show(answer.back !== null && answer.dry !== null && ready && (at.back - at.dry) * view.zoom > APART[block.shape] && at.dry > 3);
-    for (const one of [sign, dryMark]) {
+    dryMark.show(answer.back !== null && answer.dry !== null && ready && (at.back - at.dry) * view.zoom > APART[block.shape] && at.dry > 3 && !(answer.before && at.dry * view.zoom < APART[block.shape]));
+    turnMark.show(answer.before && ready && at.back * view.zoom > APART[block.shape]);
+    for (const one of [sign, dryMark, turnMark]) {
       if (!one.step(jump ? 1 : seconds)) continue;
       busy = moved = true;
       plant();
@@ -363,7 +372,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
 
   function settleAround(): void {
     if (!cut) return;
-    const { streets, buildings, woods, town } = tidy(cut, around, hills.real);
+    const { streets, buildings, woods, town } = tidy(cut, around);
     // People build where it's flat, and level what isn't.
     hills.left = 1 - 0.7 * town;
     field.setStreets(streets);
@@ -391,7 +400,8 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       ground.setBlock(block);
       board.setBlock(block);
       field.setBlock(block, cut);
-      [sign.size, dryMark.size] = [SIGN[shape], SIGN[shape]];
+      sign.size = dryMark.size = turnMark.size = SIGN[shape];
+      turnMark.say(road.curve.left);
       season.fit(block, cut.left);
       studio.fit(board.width, board.depth, board.middle, board.table, 16);
       demo.stop();
@@ -428,6 +438,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       if (jump) follow(0, true);
       // It wasn't standing anywhere, so it doesn't have to walk from there.
       if (!dryMark.up && next.dry !== null) at.dry = next.dry;
+      if (!at.apart && next.ends) Object.assign(at, next.ends);
       moved = true;
       demo.stop();
       model.wake();
@@ -493,7 +504,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     },
     async warm() {
       if (!cut || !home) return;
-      const hidden = [sign.object, dryMark.object, small.object, board.object].filter((one) => !one.visible);
+      const hidden = [sign.object, dryMark.object, turnMark.object, small.object, board.object].filter((one) => !one.visible);
       for (const one of hidden) one.visible = true;
       const wasAsleep = asleep;
       waken();
@@ -521,7 +532,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       clearTimeout(letting);
       cancelAnimationFrame(running);
       document.removeEventListener('visibilitychange', seen);
-      for (const part of [...Object.values(parts), field, ground, sign, dryMark, board, lens, studio, small, parked]) part.dispose();
+      for (const part of [...Object.values(parts), field, ground, sign, dryMark, turnMark, board, lens, studio, small, parked]) part.dispose();
       gl.dispose();
       gl.forceContextLoss();
     },

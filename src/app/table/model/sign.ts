@@ -93,6 +93,22 @@ export function makeSign(anisotropy: number): Sign & { say(speed: string, unit: 
   });
 }
 
+/** A smaller one at the curve itself, with only the arrow, for when the big one is about a bend on the way. */
+export function makeTurnMark(anisotropy: number): Sign & { say(left: boolean): void } {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 300, height: 300 });
+  const { sign, print } = makePost(5.4, 0.16, canvas, 5, 5, 5.6, anisotropy);
+  const pen = canvas.getContext('2d')!;
+  return Object.assign(sign, {
+    say(left: boolean) {
+      pen.setTransform(1, 0, 0, 1, 0, 0);
+      pen.clearRect(0, 0, 300, 300);
+      pen.setTransform(0.7, 0, 0, 0.7, 150 - 0.7 * 220, 150 - 0.7 * 210);
+      drawDiamond(pen, left);
+      print.needsUpdate = true;
+    },
+  });
+}
+
 /** The small one, where the sign would stand on a dry road. */
 export function makeDryMark(anisotropy: number): Sign {
   const canvas = Object.assign(document.createElement('canvas'), { width: 220, height: 220 });
@@ -108,29 +124,26 @@ export function makeDryMark(anisotropy: number): Sign {
   return makePost(4.4, 0.12, canvas, 3.1, 3.1, 4.6, anisotropy).sign;
 }
 
-function drawFace(pen: CanvasRenderingContext2D, speed: string, unit: string, left: boolean): void {
-  const [w, h] = [FACE.wide * FINE, FACE.high * FINE];
-  const scale = w / 440;
-  pen.setTransform(1, 0, 0, 1, 0, 0);
-  pen.clearRect(0, 0, w, h);
-  pen.setTransform(scale, 0, 0, scale, 0, 0);
-  const plate = (path: () => void) => {
-    pen.beginPath();
-    path();
-    pen.closePath();
-    pen.fillStyle = YELLOW;
-    pen.fill();
-    pen.lineWidth = 10;
-    pen.strokeStyle = INK;
-    pen.stroke();
-  };
+/** A yellow plate with a dark rim. */
+function plate(pen: CanvasRenderingContext2D, path: () => void): void {
+  pen.beginPath();
+  path();
+  pen.closePath();
+  pen.fillStyle = YELLOW;
+  pen.fill();
+  pen.lineWidth = 10;
+  pen.strokeStyle = INK;
+  pen.stroke();
+}
+
+/** The warning itself, around 220, 210: a plate on its corner with an arrow that goes straight up, then around. */
+function drawDiamond(pen: CanvasRenderingContext2D, left: boolean): void {
   pen.save();
   pen.translate(220, 210);
   pen.rotate(Math.PI / 4);
-  plate(() => pen.roundRect(-140, -140, 280, 280, 22));
+  plate(pen, () => pen.roundRect(-140, -140, 280, 280, 22));
   pen.restore();
 
-  // The arrow: straight up, then around.
   pen.save();
   pen.translate(220, 210);
   if (!left) pen.scale(-1, 1);
@@ -148,8 +161,16 @@ function drawFace(pen: CanvasRenderingContext2D, speed: string, unit: string, le
   pen.lineTo(-38, -14);
   pen.fill();
   pen.restore();
+}
 
-  plate(() => pen.roundRect(82, 404, 276, 186, 22));
+function drawFace(pen: CanvasRenderingContext2D, speed: string, unit: string, left: boolean): void {
+  const [w, h] = [FACE.wide * FINE, FACE.high * FINE];
+  const scale = w / 440;
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.clearRect(0, 0, w, h);
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  drawDiamond(pen, left);
+  plate(pen, () => pen.roundRect(82, 404, 276, 186, 22));
   pen.fillStyle = INK;
   pen.textAlign = 'center';
   pen.textBaseline = 'alphabetic';

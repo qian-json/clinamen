@@ -1,6 +1,6 @@
 /** What the ground looks like on each of the five roads, and what its cut sides show. */
-import { Color, MeshStandardMaterial, Vector3, type IUniform } from 'three';
-import { dry as dried, five, YELLOW } from '../paint';
+import { Color, MeshStandardMaterial, Vector3, Vector4, type IUniform } from 'three';
+import { dry as dried, five, PARTS, YELLOW } from '../paint';
 import { FIELD_GLSL } from './field';
 import { LAND_GLSL } from './land';
 import { NOISE_GLSL, noiseUniform } from './noise';
@@ -14,6 +14,8 @@ export interface Surface {
   side: MeshStandardMaterial;
   /** The coloured lane: how many metres before the curve it starts, how many before it turns from yellow to red, and how strong it is, 0 to 1. */
   setLane(back: number, late: number, strength: number): void;
+  /** The lane in its parts instead: how many metres before the curve noticing, slowing down and the room for a worse day are over, and how much of that shows, 0 to 1. */
+  setParts(notice: number, slowing: number, spare: number, strength: number): void;
   /** Two yellow lines down the middle, as in America, or one broken white one. */
   setMiddle(colour: 'yellow' | 'white'): void;
   /** How dry the land is there, 0 to 1. */
@@ -28,10 +30,11 @@ float landAt(vec2 p) {
 /** `paper` is the colour of the sky behind the board, for water to show. */
 export function makeSurface(shared: Record<string, IUniform>, paper: Color): Surface {
   const uLane = { value: new Vector3(0, 0, 0) };
+  const uEnds = { value: new Vector4(0, 0, 0, 0) };
   const uWhite = { value: 0 };
   const ground = { ground: five('ground'), groundDark: five('groundDark') };
   const own: Record<string, IUniform> = {
-    ...shared, uNoise: noiseUniform, uLane, uWhite, uPaper: { value: paper }, uYellow: { value: new Color(YELLOW) },
+    ...shared, uNoise: noiseUniform, uLane, uEnds, uParts: { value: PARTS.map((colour) => new Color(colour)) }, uWhite, uPaper: { value: paper }, uYellow: { value: new Color(YELLOW) },
     uGround: ground.ground, uGroundDark: ground.groundDark, uRoad: five('road'), uRoadWorn: five('roadWorn'),
   };
   const make = (name: string, change: (shader: { vertexShader: string; fragmentShader: string }) => void) => {
@@ -87,6 +90,7 @@ export function makeSurface(shared: Record<string, IUniform>, paper: Color): Sur
   return {
     top, side,
     setLane: (back, late, strength) => void uLane.value.set(back, late, strength),
+    setParts: (notice, slowing, spare, strength) => void uEnds.value.set(notice, slowing, spare, strength),
     setMiddle: (colour) => void (uWhite.value = colour === 'white' ? 1 : 0),
     setDry: (share) => (['ground', 'groundDark'] as const).forEach((key) => dried(ground[key], key, share)),
   };
@@ -94,7 +98,8 @@ export function makeSurface(shared: Record<string, IUniform>, paper: Color): Sur
 
 /** What the top looks like at one spot. */
 const TOP = /* glsl */ `${NOISE_GLSL}
-uniform vec3 uLane;
+uniform vec3 uLane, uParts[3];
+uniform vec4 uEnds;
 uniform float uWhite;
 uniform vec3 uYellow, uGround[5], uGroundDark[5], uRoad[5], uRoadWorn[5];
 struct Look { vec3 colour, normal; float rough, snow, gloss, wet; };
@@ -250,7 +255,13 @@ Look lookAt(vec2 p) {
   float late = over(-uLane.y, road.y) * step(0.5, uLane.y);
   float bars = over(0.42, sin((road.y * uView.x + h.n * uOther * uView.y) * 2.35));
   vec3 red = mix(vec3(0.46, 0.012, 0.010), vec3(0.93, 0.86, 0.80), bars);
-  tar = mix(tar, mix(uYellow, red, late) * (0.84 + 0.16 * h.rough), lane * mix(0.82, 0.96, late));
+  // Taken apart, each part has its own colour, with a pale line between two of them. Past an earlier bend it's only pale.
+  vec3 ends = vec3(over(-uEnds.x, road.y), over(-uEnds.y, road.y), over(-uEnds.z, road.y));
+  vec3 apart = mix(mix(mix(uParts[0], uParts[1], ends.x), uParts[2], ends.y), vec3(0.62, 0.60, 0.55), ends.z);
+  vec3 between = abs(road.y + uEnds.xyz) * uView.x;
+  apart = mix(apart, vec3(0.93, 0.93, 0.90), 1.0 - smoothstep(0.22, 0.34, min(between.x, min(between.y, between.z))));
+  late *= 1.0 - uEnds.w;
+  tar = mix(tar, mix(mix(uYellow, red, late), apart, uEnds.w) * (0.84 + 0.16 * h.rough), lane * mix(0.82, 0.96, late));
 
   // A little roughness in the ground, so the light has something to catch.
   slope += onLand_ * g.bump * (grains(h.near * 5.0).rg - 0.5) * 0.17;

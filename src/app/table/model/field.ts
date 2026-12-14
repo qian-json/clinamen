@@ -7,7 +7,7 @@ import {
   BufferAttribute, BufferGeometry, Color, DoubleSide, FloatType, HalfFloatType, LinearFilter, Mesh, OrthographicCamera, RGFormat, ShaderMaterial, Vector2,
   Vector3, Vector4, WebGLRenderTarget, type IUniform, type Object3D, type WebGLRenderer,
 } from 'three';
-import type { SideStreet } from './around';
+import type { SideStreet } from './streets';
 import type { Cut } from './cut';
 import type { Block, View } from './view';
 

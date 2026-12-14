@@ -7,6 +7,8 @@ export const INK = '#14212b';
 export const LACQUER = '#f6fafd';
 export const BIRCH = '#e3c79a';
 export const YELLOW = '#f7b500';
+/** The distance taken apart: noticing, slowing down and room for a worse day, in the order you'd drive them. */
+export const PARTS = ['#6fbbe2', YELLOW, '#2f8f7f'] as const;
 /** The same red car everywhere. */
 export const CAR = '#d01512';
 

@@ -2,20 +2,17 @@
 import {
   BufferAttribute, BufferGeometry, Color, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, Object3D, type Group, type IUniform,
 } from 'three';
-import type { Footprint, SideStreet } from './around';
+import type { Standing } from './around';
 import { beside, type Cut } from './cut';
 import { grow, sizeAt, type Growing } from './grow';
 import { SLIM } from './field';
+import { looksOf, type Footprint } from './homes';
 import { groundHeight } from './land';
-import { dice } from './random';
 import { SEASON_GLSL, type Season } from './season';
+import type { SideStreet } from './streets';
 import { pastEdge, roomMade, type Block, type View } from './view';
 
 const MOST = 260;
-/** Bigger than this in square metres and it has a flat roof. */
-const FLAT = 420;
-const WALLS = ['#c8bda6', '#b05a45', '#7f9fb5', '#d9c088', '#93a98c', '#c98a62', '#e3e2da', '#5f7f99'].map((c) => new Color(c));
-const ROOFS = ['#4b4f55', '#6d4a3d', '#3f5560', '#7a5a45'].map((c) => new Color(c));
 /** Seconds for the last one to follow the first when they all come at once. */
 const SPREAD = 0.6;
 
@@ -29,6 +26,8 @@ interface House extends Growing {
   wide: number;
   tall: number;
   flat: boolean;
+  wall: Color;
+  roof: Color;
   /** It stands between you and the road. */
   front: boolean;
   /** It gives way to a more important neighbour once it's drawn this much bigger than the land. */
@@ -37,7 +36,7 @@ interface House extends Growing {
 }
 
 export interface Houses {
-  build(block: Block, cut: Cut, buildings: readonly Footprint[], streets: readonly SideStreet[]): void;
+  build(block: Block, cut: Cut, buildings: readonly Standing[], streets: readonly SideStreet[]): void;
   /** Is this spot, in real metres, inside somebody's house or garden? */
   covers(x: number, y: number): boolean;
   place(view: View, season: Season): void;
@@ -87,13 +86,12 @@ export function makeHouses(parent: Group, season: Season): Houses {
   return {
     build(next, cut, buildings, streets) {
       [block, other, age] = [next, cut.other, 0];
-      const found = buildings.filter(({ area }) => area > 24).map(({ corners, area }) => {
+      const found = buildings.filter(({ area }) => area > 24).map(({ corners, area, real }) => {
         const box = boxAround(corners);
         const { n, out } = beside(cut, box.x, box.y);
-        const roll = dice(Math.round(box.x * 7 + box.y * 13))();
-        const tall = area < 60 ? 2.6 : area < FLAT ? 4 + roll * 1.2 : 6 + roll * 4;
+        const { wall, roof, tall, flat } = looksOf({ corners: real, area });
         const front = block.shape !== 'tall' && out.y < -0.5;
-        return { ...box, n, out, front, tall: front ? Math.min(tall, 3) : tall, flat: area > FLAT, crowded: Infinity, wait: 0, area, up: 0, wanted: false };
+        return { ...box, n, out, front, tall: front ? Math.min(tall, 3) : tall, flat, wall: new Color(wall), roof: new Color(roof), crowded: Infinity, wait: 0, area, up: 0, wanted: false };
       });
       // The ones by the road matter most, and big ones more than sheds.
       found.sort((a, b) => Math.abs(a.n) - 2 * Math.sqrt(a.area) - Math.abs(b.n) + 2 * Math.sqrt(b.area));
@@ -139,8 +137,7 @@ export function makeHouses(parent: Group, season: Season): Houses {
         spot.scale.set(long, tall * 1.15, wide).multiplyScalar(size * grown);
         spot.updateMatrix();
         kinds[kind].setMatrixAt(i, spot.matrix);
-        const pick = dice(Math.round(x * 31 + y * 17));
-        for (const [name, list] of [['wall', WALLS], ['roof', ROOFS]] as const) list[Math.floor(pick() * list.length)].toArray(kinds[kind].geometry.getAttribute(name).array, i * 3);
+        for (const name of ['wall', 'roof'] as const) house[name].toArray(kinds[kind].geometry.getAttribute(name).array, i * 3);
       }
       kinds.forEach((mesh, k) => {
         mesh.count = counts[k];

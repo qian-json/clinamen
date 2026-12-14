@@ -219,7 +219,7 @@ export function toBoard({ turn, from }: Turned, x: number, y: number): { x: numb
 }
 
 /** The spot so many metres from the start of the curve. Negative is before it. */
-export function spotAt({ road }: Cut, s: number, n = 0): Spot {
+export function spotAt({ road }: Pick<Cut, 'road'>, s: number, n = 0): Spot {
   const at = Math.max(0, Math.min(road.n - 1.001, (road.curve.start + s) / road.ds));
   const i = Math.floor(at);
   const part = at - i;
@@ -229,7 +229,7 @@ export function spotAt({ road }: Cut, s: number, n = 0): Spot {
 }
 
 /** How far across the road a spot is, left of the lane's middle, and which way is straight away from the road there. */
-export function beside({ road }: Cut, x: number, y: number): { n: number; out: { x: number; y: number } } {
+export function beside({ road }: Pick<Cut, 'road'>, x: number, y: number): { n: number; out: { x: number; y: number } } {
   let [best, nearest] = [0, Infinity];
   for (let i = 0; i < road.n; i += 3) {
     const d = (road.x[i] - x) ** 2 + (road.y[i] - y) ** 2;
