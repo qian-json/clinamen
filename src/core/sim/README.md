@@ -24,7 +24,7 @@ Use the road's real shape and hills. All spots are metres along the road, the sa
 - **`tooLate` equal to `road.curve.start`** means they'd stay in their lane without slowing at all.
 - **`fine`** means this speed already suits the curve and the last seconds before it. `speed` is what a sign would say, never less than they're doing.
 - **`unsure`** says why. `tooSlippery` is an answer: on a bad day the tyres can't slow the car enough within 1.5 km, as on a steep way down on ice, so there's no speed or spot to suggest. `notFound` means we tried and the simulated car kept leaving its lane.
-- **`setup.step`** rounds every speed on a sign down to its steps, at least one step, and the whole answer is worked out for the rounded speed. `start` still moves smoothly as the speed they come with changes.
+- **`setup.step`** puts every speed on a sign at the nearest of its steps, at least one, and the whole answer is worked out for that speed. When the nearest one doesn't work out on a bad day it's the step below. `start` still moves smoothly as the speed they come with changes.
 
 `sim.ignoring(road, setups, from)` says how it ends for someone who holds their speed and only steers, once for each setup: `round`, `wide` (a wheel over the line) or `crash` (half the car out of its lane, or sliding sideways). Give it one setup for each surface, with the same speed, and the `from` of the real drive.
 
@@ -34,12 +34,14 @@ A sensible driver, not a perfect one. `sensible.ts` has the numbers.
 
 **Speed for the curve.** Two limits, rounded off where they meet. What feels normal: a side push of 0.26 of your weight up to 20 mph, 0.23 at 27.5 and 0.19 from 35 up. Those are the ball-bank limits US curve signs are set with (16, 14 and 12 degrees [1, 2]). And what the tyres allow: 80% of the grip on the worst day this surface has. On a dry road the first one decides, on ice the second.
 
+A sign rounds to the nearest step, like real ones, as long as that uses no more than 88% of the worst grip. Holding a lane with a hand's width to spare stops working at about 90%, so there isn't more to be had. Before a 5 mph sign goes up, the simulated car drives the curve at 10 on the worst day, and only when that fails it's 5. That leaves bends under about 25 m radius and a few steep ones, on ice.
+
 **Where to start.** The earlier of two spots:
 
 - *A normal day.* 2.5 seconds to notice and get a foot on the brake, the time US road designers allow [3]. Then slowing at up to 10 ft/s² (3.05 m/s²), which is what US curve warning signs are placed for [2], or 60% of what the tyres and the hill allow when that's less.
 - *A bad day.* The road is as slippery as that surface gets (`least`), they act the whole 2.5 seconds late, and then stamp on the brake. They still have to be down to the curve's speed half a second before it begins, with 85% of what the brakes could do.
 
-As a check, the official rule for placing curve signs [2] gives 286 ft for slowing from 45 to 30 mph (our sum, from its 2.5 s and 10 ft/s²). Ours on a dry road is 321 ft, to 28.6 mph, done half a second before the curve.
+As a check, the official rule for placing curve signs [2] gives 286 ft for slowing from 45 to 30 mph (our sum, from its 2.5 s and 10 ft/s²). Ours on a dry road is 318 ft, to 29.3 mph, done half a second before the curve.
 
 For a change of only a few mph the 2.5 seconds shrink, down to nothing for no change, so a sign grows out of the curve instead of popping up 40 m away.
 
@@ -47,7 +49,7 @@ For a change of only a few mph the 2.5 seconds shrink, down to nothing for no ch
 
 **Hills.** Heights come from surveys with a point every 10 to 30 m, a few metres off, so a slope is taken over 120 m of road and capped at 10%. Every way down counts in full. A climb counts as level: it would help, but not surely enough to shorten a warning. The drive itself feels both.
 
-**The full answer** lets the simulated car drive it: a sensible driver on a usual day and on the worst one, and the late one who stamps on the brake. All of them must stay in their lane with 12 cm to spare. If one doesn't, it's worked out again with a little less speed in the bends or a little less trust in the brakes. The instant answer is the same formulas without the drive.
+**The full answer** lets the simulated car drive it: a sensible driver on a usual day and on the worst one, and the late one who stamps on the brake. All of them must stay in their lane with 20 cm to spare, and the sensible one has to be down to the sign's speed when the curve begins, give or take 2 mph. If that fails, it's worked out again: a step less on the sign, a little less speed in the bends before, or a little less trust in the brakes, whichever went wrong. The instant answer is the same formulas without the drive.
 
 ### What moves it
 
@@ -55,35 +57,37 @@ Flat curve of 80 m radius, middle car of the five. Metres before the curve to st
 
 | At 45 mph | Dry | Rain | Gravel | Snow | Ice |
 | --- | --- | --- | --- | --- | --- |
-| All-season | 98 | 106 | 110 | 150 | 391 |
-| Winter | 99 | 107 | 110 | 126 | 293 |
-| Worn | 98 | 122 | 112 | 169 | 428 |
-| *Speed for the curve, all-season* | 29 mph | 27 | 27 | 23 | 14 |
+| All-season | 97 | 102 | 106 | 146 | 390 |
+| Winter | 97 | 104 | 106 | 122 | 292 |
+| Worn | 97 | 117 | 108 | 166 | 427 |
+| *Speed for the curve, all-season* | 29 mph | 29 | 29 | 25 | 14 |
 
 | All-season | Dry | Rain | Gravel | Snow | Ice |
 | --- | --- | --- | --- | --- | --- |
-| 30 mph | 9 | 28 | 28 | 62 | 176 |
-| 40 mph | 78 | 84 | 87 | 117 | 313 |
-| 60 mph | 169 | 183 | 192 | 266 | 655 |
+| 30 mph | 3 | 7 | 7 | 58 | 175 |
+| 40 mph | 77 | 81 | 83 | 113 | 312 |
+| 60 mph | 167 | 179 | 189 | 262 | 654 |
 
-**Speed and the road move it most, then tyres.** From dry to ice at 40 mph is 235 m. From 30 to 60 mph on a dry road is 160 m. On ice, winter tyres save 98 m, and in rain worn ones cost 16 m.
+**Speed and the road move it most, then tyres.** From dry to ice at 40 mph is 235 m. From 30 to 60 mph on a dry road is 164 m. On ice, winter tyres save 98 m, and in rain worn ones cost 15 m.
 
-**The car itself hardly matters.** From small car to van the spot moves 0 m on dry, rain, gravel and snow and 8 m out of 391 on ice. `tooLate` moves 1 to 3 m, because a wider body runs out of lane sooner. A heavy car needs more push to slow it but also presses its tyres down harder, and the two cancel. In AAA's wet tests a pickup on new tyres stopped in 198 ft and a family car in 209 [4].
+**The car itself hardly matters.** From small car to van the spot moves 0 m on dry, rain, gravel and snow and 8 m out of 390 on ice. `tooLate` moves 1 to 3 m, because a wider body runs out of lane sooner. A heavy car needs more push to slow it but also presses its tyres down harder, and the two cancel. In AAA's wet tests a pickup on new tyres stopped in 198 ft and a family car in 209 [4].
 
 ### Checked on real roads
 
 197 curves: the 15 built-in ones, 58 on a Colorado pass and 124 around Montpelier, Duluth and Asheville. Each flat and with its real heights, at eight speeds from 25 to 60 mph, all-season tyres, an SUV and signs in steps of 5 mph. The car sets off 3 seconds before `start` and obeys, once on a usual day and once on the worst that surface gets.
 
-| Surface | Answers | Left the lane | `unsure` | Instant and full answer more than 10 m and 5% apart |
-| --- | --- | --- | --- | --- |
-| Dry | 3152 | 0 | 0 | 0% |
-| Rain | 3152 | 0 | 0 | 0.1% |
-| Gravel | 3152 | 0 | 0 | 0.7% |
-| Snow | 3152 | 0 | 0 | 0.8% |
-| Ice, flat | 1576 | 0 | 3 | 2.5% |
-| Ice, with hills | 1576 | 0 | 356 | 3.7% |
+| Surface | Answers | Left the lane | `unsure` | Instant and full answer more than 10 m and 5% apart | Signs at 5 mph |
+| --- | --- | --- | --- | --- | --- |
+| Dry | 3152 | 0 | 0 | 0% | 0 |
+| Rain | 3152 | 0 | 0 | 0.2% | 0 |
+| Gravel | 3152 | 0 | 0 | 2.5% | 0 |
+| Snow | 3152 | 0 | 0 | 3.0% | 0 |
+| Ice, flat | 1576 | 0 | 8 | 4.2% | 36 of 1529 |
+| Ice, with hills | 1576 | 0 | 285 | 3.8% | 51 of 1263 |
 
-All but one of the `unsure` ones are `tooSlippery`. In 265 runs on the worst ice the car couldn't climb the hill and slid back down, which no sign can help. `tooLate` is rougher in the instant answer: on ice it's more than 15 m off in about a third of them.
+Every `unsure` one is `tooSlippery`. In 269 runs on the worst ice the car couldn't climb the hill and slid back down, which no sign can help. `tooLate` is rougher in the instant answer: on ice it's more than 15 m off in about a third of them. The number on the sign changes between the two in about 2% on gravel, snow and ice.
+
+The same again for other cars and tyres, on 60 of those curves at 25, 35, 45 and 60 mph, with the road, the question and the start of the drive made by the site's own code: a small car, a pickup and a van, each on all-season, winter and worn tyres. 21,600 answers, 42,638 drives, none out of the lane. 281 were `tooSlippery`, all on icy hills.
 
 ## Too late, and the last chance
 

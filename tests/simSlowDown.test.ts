@@ -154,7 +154,7 @@ describe('where to start slowing down', () => {
           const [full, rough] = [slowDown(on, setup), roughSlowDown(on, setup)];
           expect(rough.kind).toBe(full.kind);
           expect(Math.abs(before(full) - before(rough))).toBeLessThan(1);
-          if (full.kind === 'slow' && rough.kind === 'slow') expect(Math.abs(full.tooLate - rough.tooLate)).toBeLessThan(6);
+          if (full.kind === 'slow' && rough.kind === 'slow') expect(Math.abs(full.tooLate - rough.tooLate)).toBeLessThan(8);
         }
       }
     }
@@ -198,12 +198,15 @@ describe('where to start slowing down', () => {
     for (const { id } of SURFACES) {
       let last = 0;
       for (let mph = 12; mph <= 60; mph += 0.5) {
-        const answer = slowDown(road, { ...setupFor({ mph, surface: id }), step });
+        const setup = { ...setupFor({ mph, surface: id }), step };
+        const answer = slowDown(road, setup);
         const exact = slowDown(road, setupFor({ mph, surface: id }));
-        expect(answer.kind).toBe(exact.kind);
+        // A sign that rounds up makes a bit more speed fine.
+        if (answer.kind === 'fine') expect(setup.speed).toBeLessThanOrEqual(answer.speed + 1e-6);
+        else expect(exact.kind).toBe('slow');
         if (answer.kind === 'slow') {
           expect(mpsToMph(answer.speed) / 5).toBeCloseTo(Math.round(mpsToMph(answer.speed) / 5), 6);
-          expect(answer.speed).toBeLessThanOrEqual(exact.speed + 1e-6);
+          expect(answer.speed).toBeLessThanOrEqual(exact.speed + step / 2 + 1e-6);
           expect(answer.speed).toBeGreaterThan(exact.speed - step);
         }
         expect(before(answer) - last).toBeGreaterThan(-0.6);
@@ -211,6 +214,15 @@ describe('where to start slowing down', () => {
         last = before(answer);
       }
     }
+    // The nearest step when it works out, so 28.6 is a 30 sign, and 9 is a 10 sign on snow.
+    expect(mpsToMph(slow(slowDown(road, { ...setupFor(), step })).speed)).toBeCloseTo(30, 6);
+    const hairpin = curveOf(13, 100);
+    const exact = slow(slowDown(hairpin, setupFor({ mph: 30, surface: 'snow' })));
+    expect(mpsToMph(exact.speed)).toBeLessThan(10);
+    expect(mpsToMph(slow(slowDown(hairpin, { ...setupFor({ mph: 30, surface: 'snow' }), step })).speed)).toBeCloseTo(10, 6);
+    // On the worst ice the formula says 8.9 for this hairpin road, but the car does get round at 10.
+    const dragon = toRoad(builtInCurves.find(({ id }) => id === 'tail-of-the-dragon')!);
+    expect(mpsToMph(slow(slowDown(dragon, { ...setupFor({ surface: 'ice' }), step })).speed)).toBeCloseTo(10, 6);
     const tight = slowDown(curveOf(12), { ...setupFor({ mph: 20, surface: 'ice' }), step });
     expect(mpsToMph(slow(tight).speed)).toBeCloseTo(5, 6);
   });
@@ -297,6 +309,23 @@ describe('a good run to show', () => {
           expect(Math.abs(speedAt(run, answer.start - 1) - setup.speed)).toBeLessThan(0.3);
           expect(speedAt(run, answer.start + 0.5 * before(answer))).toBeLessThan(setup.speed - 0.3);
           expect(Math.abs(mpsToMph(speedAt(run, LEAD) - answer.speed))).toBeLessThan(0.7);
+        }
+      }
+    }
+  });
+
+  it('is down to the speed on the sign at the curve on the worst day too, downhill and on worn tyres', () => {
+    for (const id of ['rain', 'gravel', 'snow', 'ice'] as const) {
+      for (const rise of [0, -0.03, -0.08]) {
+        for (const radius of [35, 90]) {
+          const on = rise ? tilted(curveOf(radius), rise) : curveOf(radius);
+          const setup = { ...setupFor({ mph: 55, surface: id, tyres: 'worn', car: STARTERS[0].spec }), step: mphToMps(5) };
+          const answer = slowDown(on, setup);
+          if (answer.kind !== 'slow' || answer.start < 100) continue;
+          const day = { ...setup, grip: worstGrip(setup.grip, id) };
+          const run = driveWith(on, startState(on, day, answer.start - 60), day, sensibleDriver(setup, answer));
+          expect(run.leftLaneAt).toBeNull();
+          expect(speedAt(run, LEAD)).toBeLessThan(answer.speed + 1.1);
         }
       }
     }

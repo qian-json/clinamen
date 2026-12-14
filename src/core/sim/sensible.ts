@@ -19,8 +19,10 @@ export const CALM = 3.5;
 const EASY = 3.05;
 /** Share of the grip a sensible driver uses to slow down. */
 const FIRM = 0.6;
-/** Share of the grip a sensible driver uses to turn, on a day that's worse than it looks. */
+/** Share of the grip a sensible driver would like to use to turn, on a day that's worse than it looks. */
 const LEAN = 0.8;
+/** The share of it that still works out, with perfect calm. A sign may round its speed up to here and no further. */
+const MOST_GRIP = 0.88;
 /** The most sideways push drivers were seen to put up with in a curve, as a share of their weight. */
 const MOST_LEAN = 0.35;
 
@@ -44,27 +46,35 @@ const under = (a: number, b: number, sharpness: number): number =>
 /** Share of the weight left for turning when some of the grip is busy holding the car back on a hill. */
 const leftToTurn = (grip: number, down: number): number => Math.sqrt(Math.max(0, grip * grip - down * down));
 
-/** Nobody drives slower than this, and no sign says less, m/s. */
-const SLOWEST = mphToMps(5);
+/** A speed for a bend, m/s: what a sensible driver would like, and what the tyres allow on a bad day. */
+export interface BendSpeed {
+  like: number;
+  most: number;
+}
 
-/** A speed as a sign would say it, rounded down to its steps. */
-export const onSign = (speed: number, step?: number): number =>
-  step && speed >= step ? Math.floor(speed / step + 1e-6) * step : Math.max(speed, Math.min(SLOWEST, step ?? speed));
+/**
+ * A bend's speed the way a sign says it: the nearest of its steps, or the one below when the nearest is more than the
+ * tyres allow. Never less than one step. Without steps it's exactly what a sensible driver would like.
+ */
+export function onSign({ like, most }: BendSpeed, step?: number): number {
+  if (!step) return like;
+  const nearest = Math.round(like / step) * step;
+  return Math.max(step, nearest <= most ? nearest : Math.floor(like / step + 1e-6) * step);
+}
 
-/** The most someone should take the road's curve at, m/s. A sensible driver keeps more grip spare when there's less of it. */
-export function curveSpeed(track: Track, setup: Setup, care = 1): number {
+/** Speed for the road's curve. A sensible driver keeps some grip spare, and on a dry road far more than some. */
+export function curveSpeed(track: Track, setup: Setup): BendSpeed {
   const { start, end, radius } = track.road.curve;
-  if (!Number.isFinite(radius) || radius <= 0) return Infinity;
-  const worst = worstGrip(setup.grip, setup.surface);
-  const tyres = leftToTurn(LEAN * worst, steepestDown(track, start, end));
+  if (!Number.isFinite(radius) || radius <= 0) return { like: Infinity, most: Infinity };
+  const tyres = leftToTurn(worstGrip(setup.grip, setup.surface), steepestDown(track, start, end));
   let low = 0;
   let high = Math.sqrt(MOST_LEAN * G * radius);
   for (let i = 0; i < 40; i++) {
     const speed = (low + high) / 2;
-    if (speed * speed < under(comfort(speed), tyres, 2) * G * radius) low = speed;
+    if (speed * speed < under(comfort(speed), LEAN * tyres, 4) * G * radius) low = speed;
     else high = speed;
   }
-  return care * low;
+  return { like: low, most: Math.sqrt(MOST_GRIP * tyres * G * radius) };
 }
 
 function steepestDown({ road, hilly, grade }: Track, from: number, to: number): number {
@@ -76,25 +86,30 @@ function steepestDown({ road, hilly, grade }: Track, from: number, to: number): 
 
 /**
  * The most speed squared each point before the curve allows by itself, and our curve's own speed from there on. Earlier
- * bends only count for the tyres, not for comfort, because the question is about this curve.
+ * bends only count for the tyres, not for comfort, because the question is about this curve. A bend's limit begins
+ * `early` seconds before it.
  */
-export function limitsBefore(track: Track, setup: Setup, curve: number, care = 1): Float64Array {
+export function limitsBefore(track: Track, setup: Setup, curve: number, care = 1, early = READY): Float64Array {
   const { road, grade } = track;
-  const worst = LEAN * worstGrip(setup.grip, setup.surface);
+  const worst = worstGrip(setup.grip, setup.surface);
   const wanted = setup.speed * setup.speed;
   const first = nearestIndex(road, road.curve.start);
   const most = new Float64Array(road.n).fill(curve * curve);
   for (let i = first - 1; i >= 0; i--) {
     const bend = Math.abs(road.kappa[i]);
-    const lean = Math.min(MOST_LEAN, leftToTurn(worst, Math.max(0, -grade[i])));
-    most[i] = bend > 1e-5 ? (care * care * lean * G) / bend : Infinity;
-    if (setup.step && most[i] < wanted) most[i] = onSign(Math.sqrt(most[i]), setup.step) ** 2;
+    // A short steep bit that the tyres can't hold isn't helped by crawling, so some is always left for a bend on the way.
+    const tyres = Math.max(worst / 3, leftToTurn(worst, Math.max(0, -grade[i])));
+    most[i] = bend > 1e-5 ? (care * care * Math.min(MOST_LEAN, LEAN * tyres) * G) / bend : Infinity;
+    if (!setup.step || most[i] >= wanted) continue;
+    const sign = onSign({ like: Math.sqrt(most[i]), most: care * Math.sqrt((MOST_GRIP * tyres * G) / bend) }, setup.step);
+    most[i] = Math.min(wanted, sign * sign);
   }
+  if (early === 0) return most;
   // Slowing is done a moment before a bend begins, not at its first metre.
   const ready = most.slice();
   for (let i = first - 1; i > 0; i--) {
     if (most[i] > FAST * FAST) continue;
-    const steps = Math.round((READY * Math.sqrt(most[i])) / road.ds);
+    const steps = Math.round((early * Math.sqrt(most[i])) / road.ds);
     for (let k = Math.max(0, i - steps); k < i; k++) if (ready[k] > most[i]) ready[k] = most[i];
   }
   return ready;
@@ -206,7 +221,9 @@ export function slowFrom(track: Track, most: Float64Array, speed: number, slow: 
     const gain = 2 * slow(gradeAt(track, i * ds), speed2, i < first - 1 ? Math.abs(road.kappa[i]) : 0);
     // Steps are whole, but the spot isn't, so it moves smoothly as a knob turns.
     at = speed2 + gain * ds >= wanted ? i * ds - (wanted - speed2) / gain : (i - 1) * ds;
-    speed2 = Math.max(0, speed2 + gain * ds);
+    speed2 += gain * ds;
+    // Even from a standstill at the top, the car would come off this hill too fast.
+    if (speed2 <= 0) return null;
   }
 
   // Then on up a longer straight that isn't on the map. Its hill soon levels out, as in `extendBack`.
@@ -241,16 +258,24 @@ function bendWithin(most: Float64Array, i: number, steps: number, wanted: number
   return null;
 }
 
-/** The whole of the bend around a point: everything next to it that can't be taken at the speed the car comes with. */
-export function bendAround(track: Track, most: Float64Array, point: number, speed: number): EarlierBend {
+/**
+ * The bend behind a limit: the first one from `point` on that allows no more than is allowed there. `bends` are the limits
+ * without the moment before. It's everything next to each other that bends the same way and can't be taken at the speed
+ * the car comes with. Null when it's our own curve after all.
+ */
+export function bendBehind(track: Track, bends: Float64Array, point: number, limit: number, speed: number): EarlierBend | null {
   const { road } = track;
   const wanted = speed * speed;
-  const left = road.kappa[point] > 0;
-  const same = (i: number): boolean => i >= 0 && i < road.n && most[i] < wanted && road.kappa[i] > 0 === left;
-  let [a, b] = [point, point];
+  const first = nearestIndex(road, road.curve.start);
+  let at = point;
+  while (at < first && bends[at] > limit * 1.0001) at++;
+  if (at >= first) return null;
+  const left = road.kappa[at] > 0;
+  const same = (i: number): boolean => i >= 0 && i < first && bends[i] < wanted && road.kappa[i] > 0 === left;
+  let [a, b] = [at, at];
   while (same(a - 1)) a--;
-  while (same(b + 1) && (b + 1) * road.ds < road.curve.start) b++;
+  while (same(b + 1)) b++;
   let least = wanted;
-  for (let i = a; i <= b; i++) least = Math.min(least, most[i]);
+  for (let i = a; i <= b; i++) least = Math.min(least, bends[i]);
   return { start: a * road.ds, end: b * road.ds, left, speed: Math.sqrt(least) };
 }

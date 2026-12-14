@@ -89,8 +89,8 @@ export interface Setup {
   /** What the road is made of, for the things grip alone doesn't say. Paved and firm when left out. */
   surface?: SurfaceId;
   /**
-   * Speeds on a sign come in steps of this, m/s, rounded down: `mphToMps(5)` or `kmhToMps(10)`. Every answer is worked
-   * out for the rounded speed. Exact speeds when left out.
+   * Speeds on a sign come in steps of this, m/s: `mphToMps(5)` or `kmhToMps(10)`. It's the nearest step that still works
+   * out on a bad day, and the whole answer is worked out for that speed. Exact speeds when left out.
    */
   step?: number;
 }

@@ -5,12 +5,12 @@ import { sensibleDriver } from './goodRun';
 import { machineFor, type Machine } from './machine';
 import { extendBack } from './road';
 import {
-  bendAhead, bendAround, CALM, curveSpeed, easily, gentleGas, hard, limitsBefore, NOTICE, onSign, pedalRoom, pedalsFor, READY, slowFrom, spare, straightOn,
+  bendAhead, bendBehind, CALM, curveSpeed, easily, gentleGas, hard, limitsBefore, NOTICE, onSign, pedalRoom, pedalsFor, READY, slowFrom, spare, straightOn,
 } from './sensible';
 import { worstGrip } from './surfaces';
 import { gradeAt, nearestIndex, trackOf, withoutClimbs, type Track } from './track';
 import { F, type EarlierBend, type Ending, type Road, type Setup, type SlowDown } from './types';
-import { G } from './units';
+import { G, mphToMps } from './units';
 
 /**
  * Where an ordinary driver should start to slow down for the road's curve.
@@ -28,18 +28,25 @@ const SMALL = 0.2;
 /** Below this, m/s, it isn't a speed for a curve any more. Only a steep hill of wet ice asks for it. */
 const CRAWL = 2;
 
-/** How careful to be: the share of the usual speed in bends, and of the braking a bad day allows. */
+/** How careful to be. */
 interface Care {
+  /** Share of the usual speed, in earlier bends and, when signs have no steps, in our own curve. */
   bends: number;
+  own: number;
+  /** Steps on the sign to go below the usual one for our own curve. */
+  lower: number;
+  /** Share of the braking a bad day allows. */
   brakes: number;
 }
-const USUAL_CARE: Care = { bends: 1, brakes: 0.85 };
+const USUAL_CARE: Care = { bends: 1, own: 1, lower: 0, brakes: 0.85 };
 
 /** What the formulas make of it, with the working the simulation needs to check it. */
 interface Formula {
   answer: SlowDown;
   /** Metres covered before the late driver acts. */
   late: number;
+  /** The speed they can be held to at the curve, m/s. A bit over the sign's when it's hardly worth slowing down. */
+  arrive: number;
   most: Float64Array;
 }
 
@@ -48,36 +55,58 @@ const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 
 function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_CARE): Formula {
   const { speed, grip } = setup;
   const { start } = track.road.curve;
-  const limit = curveSpeed(track, setup, care.bends);
-  const curve = speed > limit ? Math.min(speed, onSign(limit, setup.step)) : speed;
+  const { like, most: allowed } = curveSpeed(track, setup);
+  const { step } = setup;
+  const usual = step ? onSign({ like, most: allowed }, step) : like;
+  const sign = step ? Math.max(step, (atLeastTen(track.road, setup, usual) ? 2 * step : usual) - care.lower * step) : care.own * like;
+  // Anything up to the sign's speed is fine, and so is what a sensible driver would like when the sign rounds that down.
+  // The hair is for a speed that's the sign's own, but came from another unit.
+  const limit = (care.lower > 0 ? sign : Math.max(sign, care.own * like)) + 1e-6;
+  const curve = speed > limit ? Math.min(speed, sign) : speed;
   const most = limitsBefore(track, setup, curve, care.bends);
-  const say = (answer: SlowDown, late = 0): Formula => ({ answer, late, most });
+  const say = (answer: SlowDown, late = 0, arrive = curve): Formula => ({ answer, late, arrive, most });
   // What a sign would say, but never less than someone does who's fine already.
-  const shown = Number.isFinite(limit) ? Math.max(onSign(limit, setup.step), Math.min(limit, speed)) : speed;
+  const shown = Number.isFinite(limit) ? Math.max(sign, Math.min(speed, limit)) : speed;
   const unsure = say({ kind: 'unsure', speed: shown, start: null, tooLate: null, why: 'tooSlippery' });
-  if (limit < CRAWL) return unsure;
+  if (like < CRAWL) return unsure;
 
   const calm = CALM * speed;
   const worst = hard(worstGrip(grip, setup.surface), machine, care.brakes);
   // How far they come down, and so how much warning they need, depends on the slowest thing that's in the way.
   const last = slowFrom(track, most, speed, worst, calm + NOTICE * speed);
-  if (!last) return unsure;
+  // On a steep way down a hair less grip can double the distance. An answer that hangs on that isn't one.
+  const shaky = track.hilly ? slowFrom(track, most, speed, hard(worstGrip(grip, setup.surface), machine, 0.88 * care.brakes), 0) : last;
+  if (!last || !shaky || start - shaky.at > 1.6 * (start - last.at) + 100) return unsure;
   if (last.because === null && speed <= limit) return say({ kind: 'fine', speed: shown, start: null, tooLate: null });
 
-  // A sign rounds its speed down, so at first it asks for a bit more than it needs to. The distance grows in smoothly.
+  // When a sign rounds its speed down, it asks at first for a bit more than it needs to. The distance grows in smoothly.
   const part = smooth((speed / Math.min(limit, last.because === null ? Infinity : Math.sqrt(most[last.because])) - 1) / SMALL);
   const late = NOTICE * speed * part;
   const ready = (pedalRoom(speed) + READY * curve) * part;
-  const eased = last.because === null && part < 1 ? most.slice().fill((limit + (curve - limit) * part) ** 2, nearestIndex(track.road, start)) : most;
+  const arrive = last.because === null ? limit + (curve - limit) * part : curve;
+  const eased = arrive > curve ? most.slice().fill(arrive * arrive, nearestIndex(track.road, start)) : most;
   const bad = slowFrom(track, eased, speed, worst, calm + late + ready);
   const normal = slowFrom(track, eased, speed, easily(setup, machine), calm + late + ready);
   if (!bad || !normal) return unsure;
   const by = normal.at - READY * curve * part < bad.at - ready ? normal : bad;
   const from = Math.min(normal.at - READY * curve * part, bad.at - ready) - late;
-  const bend: EarlierBend | null = by.because === null ? null : bendAround(track, most, by.because, speed);
+  const bend: EarlierBend | null = by.because === null ? null : bendBehind(track, limitsBefore(track, setup, curve, care.bends, 0), by.because, most[by.because], speed);
   const tooLate = holdsOn(track.road, setup, from) ? start : Math.max(from, lastStamp(track, setup, machine, curve));
-  return say({ kind: 'slow', speed: curve, start: from, tooLate, ...(bend ? { bend } : {}), care: care.bends }, late);
+  return say({ kind: 'slow', speed: curve, start: from, tooLate, ...(bend ? { bend } : {}), care: care.bends }, late, arrive);
 }
+
+/**
+ * Nobody believes a 5 mph sign. So before one goes up, the simulated car drives the curve at 10 on a bad day, and only
+ * when that fails it's 5. A short bend leaves more room than the formula for a steady one knows about.
+ */
+function atLeastTen(road: Road, setup: Setup, sign: number): boolean {
+  const { step } = setup;
+  if (!step || sign > 1.01 * step || 2 * step > 1.01 * TEN) return false;
+  const day = { ...setup, speed: 2 * step, grip: worstGrip(setup.grip, setup.surface) };
+  const steady: SlowDown = { kind: 'fine', speed: day.speed, start: null, tooLate: null };
+  return drives(road, day, sensibleDriver({ ...setup, speed: day.speed }, steady), road.curve.start - 15, ELBOW) === null;
+}
+const TEN = mphToMps(10);
 
 /** About where stamping on the brake stops working, on a normal day. */
 function lastStamp(track: Track, setup: Setup, machine: Machine, curve: number): number {
@@ -123,13 +152,16 @@ export function* slowDownInSteps(short: Road, setup: Setup): Generator<void, Slo
   const bad: Setup = { ...setup, grip: worstGrip(setup.grip, setup.surface) };
   const care = { ...USUAL_CARE };
   let first: SlowDown | null = null;
+  let trouble: Trouble | null = null;
+  let stamped = 0;
+  let slower = 0;
 
   for (let tries = 0; tries < TRIES; tries++) {
     const formula = formulaFor(trackOf(withoutClimbs(short)), setup, machine, care);
     const { answer } = formula;
     first ??= answer;
     if (answer.kind === 'unsure') return answer;
-    const from = (answer.start ?? short.curve.start) - CALM * setup.speed;
+    const from = answer.start === null ? short.curve.start - (CALM + NOTICE) * setup.speed : answer.start - CALM * setup.speed;
     // On a road too short for the answer, look at the same road with a longer straight in front.
     const extra = Math.max(0, Math.ceil((SPARE - from) / 50) * 50);
     const real = longer(short, extra);
@@ -139,8 +171,29 @@ export function* slowDownInSteps(short: Road, setup: Setup): Generator<void, Slo
     const moved = extra === 0 ? answer : moveSpots(answer, extra);
 
     yield;
-    const follows = (day: Setup): boolean => grounds.every((on) => stays(on, day, sensibleDriver(setup, moved), from + extra, ELBOW));
-    if (!follows(bad) || !follows(setup)) {
+    const follows = (day: Setup): Trouble | null => {
+      for (const on of grounds) {
+        const trouble = drives(on, day, sensibleDriver(setup, moved), from + extra, ELBOW, formula.arrive, day === bad ? DT : STEP);
+        if (trouble) return trouble;
+      }
+      return null;
+    };
+    trouble = follows(bad) ?? follows(setup);
+    if (trouble === 'own') {
+      // Too fast for our own curve. There's nothing lower than one step to put on a sign, and when several steps down
+      // don't help either, it isn't the speed: it's too slippery to hold the car there.
+      slower++;
+      if (setup.step && (answer.speed <= setup.step * 1.01 || slower > 3)) return { ...UNSURE, speed: answer.speed, why: 'tooSlippery' };
+      care.own *= 0.97;
+      // A sign above the speed they come with has to drop below it before anything changes.
+      care.lower += setup.step ? 1 + Math.max(0, Math.floor((answer.speed - setup.speed) / setup.step + 1e-6)) : 1;
+      continue;
+    }
+    if (trouble === 'late') {
+      care.brakes *= 0.95;
+      continue;
+    }
+    if (trouble) {
       care.bends *= 0.97;
       care.brakes *= 0.96;
       continue;
@@ -148,23 +201,26 @@ export function* slowDownInSteps(short: Road, setup: Setup): Generator<void, Slo
     if (moved.kind === 'fine') return answer;
     yield;
     const { most } = extra === 0 ? formula : formulaFor(trackOf(road), setup, machine, care);
-    const aim = lowestAhead(most, nearestIndex(road, road.curve.start - READY * answer.speed), answer.speed);
-    const stamps = (day: Setup) => (spot: number): boolean => stays(road, day, stampsAt(spot, aim, day, machine), spot - setup.speed, day === bad ? ELBOW : 0);
+    const aim = lowestAhead(most, nearestIndex(road, road.curve.start - READY * formula.arrive), formula.arrive);
+    const stamps = (day: Setup) => (spot: number): boolean => drives(road, day, stampsAt(spot, aim, day, machine), spot - setup.speed, day === bad ? ELBOW : 0) === null;
     if (!stamps(bad)(moved.start + formula.late)) {
       care.brakes *= 0.95;
-      // More road didn't help, so it's the speed in the bends.
-      if (tries > 2) care.bends *= 0.97;
+      // When more road doesn't help, it's the speed in the bends, and then the one on the sign.
+      stamped++;
+      if (stamped > 2) [care.bends, care.own] = [0.97 * care.bends, 0.97 * care.own];
+      if (stamped % 5 === 0) care.lower++;
       continue;
     }
     const never = answer.kind === 'slow' && answer.tooLate === short.curve.start && holdsOn(road, setup, moved.start);
     const tooLate = never ? road.curve.start : yield* lastThat(stamps(setup), moved.tooLate, road.curve.start, moved.start);
     return moveSpots({ ...moved, tooLate }, -extra);
   }
-  return { kind: 'unsure', speed: first!.speed, start: null, tooLate: null, why: 'notFound' };
+  return { ...UNSURE, speed: first!.speed, why: trouble === 'late' ? 'tooSlippery' : 'notFound' };
 }
+const UNSURE = { kind: 'unsure', start: null, tooLate: null } as const;
 
 /** Lane to spare in every check, metres, so an answer doesn't hang on exactly where a drive began. */
-const ELBOW = 0.12;
+const ELBOW = 0.2;
 
 /** The same answer with every spot moved along, for a road with that many metres more in front, or fewer when it's negative. */
 export function moveSpots<T extends SlowDown>(answer: T, by: number): T {
@@ -253,22 +309,35 @@ export function ignoring(road: Road, setup: Setup, from = road.curve.start - SET
   return ride.leftLaneAt === null ? 'round' : 'wide';
 }
 
-/** Does the car stay in its lane until the curve is done? Nothing is kept, and it stops as soon as that's clear. */
-function stays(road: Road, setup: Setup, driver: Driver, from: number, spare = 0): boolean {
-  const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, STEP, machineFor(setup.car, setup.surface));
+/** Where a drive went wrong: in an earlier bend, getting to the curve too fast, or in the curve itself. */
+type Trouble = 'before' | 'late' | 'own';
+
+/**
+ * Does the car stay in its lane until the curve is done, with `elbow` metres to spare, and is it down to the curve's
+ * `speed` when that begins? Nothing is kept, and it stops as soon as the answer is clear.
+ */
+function drives(road: Road, setup: Setup, driver: Driver, from: number, elbow = 0, speed = Infinity, step = STEP): Trouble | null {
+  const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, step, machineFor(setup.car, setup.surface));
   const hands = driver(road, setup.speed, setup.car);
   const ask: Ask = { steer: ride.c[F.steer], brake: 0, gas: 0 };
   const end = storyEnds(road);
-  for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += STEP) {
-    hands(ride.c, ride.chi, time, STEP, ask);
+  let begun = false;
+  for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += step) {
+    hands(ride.c, ride.chi, time, step, ask);
     ride.move(ask);
-    if (ride.over > -spare) return false;
+    if (!begun && ride.c[F.s] >= road.curve.start) {
+      begun = true;
+      if (ride.c[F.u] > speed + LEEWAY) return 'late';
+    }
+    if (ride.over > -elbow) return begun ? 'own' : 'before';
     // On a slippery climb the car may not make it up. It's standing in its lane, and that's all that's asked here.
-    if (ride.c[F.u] < CREEPING) return true;
-    if (ride.spun) return false;
+    if (ride.c[F.u] < CREEPING) return null;
+    if (ride.spun) return begun ? 'own' : 'before';
   }
-  return true;
+  return null;
 }
+/** How much faster than the sign's speed still counts as down to it, m/s. */
+const LEEWAY = 1;
 /** Double time steps. Twice as quick, and the spots move by less than CLOSE. */
 const STEP = 2 * DT;
 const CREEPING = 0.3;

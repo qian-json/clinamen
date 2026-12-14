@@ -24,11 +24,12 @@ function paceOf(track: Track, setup: Setup, answer: SlowDown, speed: number, mac
   const early = Math.max(0, Math.min(SETTLE * own, 0.2 * (road.curve.start - start)));
   for (let i = nearestIndex(road, road.curve.start - early); i < nearestIndex(road, road.curve.start); i++) most[i] = Math.min(most[i], own * own);
 
-  // The gentlest braking that still begins at the sign. In bends it's never more than they leave room for on a bad day.
+  // The gentlest braking that still begins at the sign. It's never more than a bend or a way down leaves room for on a
+  // bad day. Where a hill leaves none, the slowing has to be done before it.
   const worst = worstGrip(setup.grip, setup.surface);
   const room = hard(worst, machine);
   const firmly = (firm: number): Slowing => (grade, speed2, bend) =>
-    Math.min(firm * spare(worst, speed2, bend), bend > STRAIGHT ? Math.max(0.05, room(grade, speed2, bend)) : Infinity);
+    Math.min(firm * spare(worst, speed2, bend), 0.95 * room(grade, speed2, bend));
   const first = nearestIndex(road, road.curve.start);
   const pace = new Float64Array(road.n).fill(own * own);
   const at = nearestIndex(road, start);
@@ -36,7 +37,7 @@ function paceOf(track: Track, setup: Setup, answer: SlowDown, speed: number, mac
     const slowing = firmly(firm);
     for (let i = first - 1; i >= last; i--) {
       const gain = 2 * slowing(gradeAt(track, i * road.ds), pace[i + 1], Math.abs(road.kappa[i])) * road.ds;
-      pace[i] = Math.min(wanted, most[i], pace[i + 1] + gain);
+      pace[i] = Math.max(1, Math.min(wanted, most[i], pace[i + 1] + gain));
     }
   };
   let [gentle, firm] = [0, 12];
