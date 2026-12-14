@@ -46,6 +46,8 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean, car: CarSi
     /** How dry the country is, and how high the hills on the horizon are. 0 to 1. */
     uDry: { value: 0 },
     uHills: { value: 1 },
+    /** 1 when the ground has the shape of the real land, so steep places are rock. */
+    uReal: { value: 0 },
     uStones: { value: noise.stones },
     uBlades: { value: noise.blades },
     uNoise: { value: noise.noise },

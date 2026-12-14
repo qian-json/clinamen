@@ -4,8 +4,9 @@ import { random } from '../random';
 /**
  * Two spruce boughs seen from above, drawn needle by needle with snow lying on them.
  * Red: snow. Green: how light the needle is. Blue: where there is anything at all.
+ * It starts out empty, and drawing it takes a moment, so that comes separately.
  */
-export function drawBoughs(): Texture {
+export function makeBoughs(): { texture: Texture; draw(): void } {
   const W = 768, H = 384;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -14,13 +15,18 @@ export function drawBoughs(): Texture {
   g.fillStyle = '#000';
   g.fillRect(0, 0, W, H * 2);
   g.lineCap = 'round';
-  for (let k = 0; k < 2; k++) bough(g, random(31 + k * 17), k * H, W, H);
   const t = new CanvasTexture(canvas);
   t.minFilter = LinearMipmapLinearFilter;
   t.magFilter = LinearFilter;
   t.wrapS = t.wrapT = RepeatWrapping;
   t.anisotropy = 4;
-  return t;
+  return {
+    texture: t,
+    draw() {
+      for (let k = 0; k < 2; k++) bough(g, random(31 + k * 17), k * H, W, H);
+      t.needsUpdate = true;
+    },
+  };
 }
 
 /** Share of the half-width the bough fills at a distance along it: slim at the trunk, full, then a point. */

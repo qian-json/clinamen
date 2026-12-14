@@ -18,6 +18,8 @@ export interface Shadows {
    * `turning` while the light is on its way somewhere: then only every few pictures, because this is a lot of work.
    */
   update(renderer: WebGLRenderer, focus: Vector3, reach: number, sun: Vector3, soft: number, turning: boolean): void;
+  /** Builds the shaders of everything that casts a shadow, without holding up the page. */
+  compile(renderer: WebGLRenderer): Promise<unknown>;
   /** Redraw next time no matter what. */
   stale(): void;
   dispose(): void;
@@ -75,6 +77,18 @@ export function makeShadows(shade: Shade, world: Scene, size: number): Shadows {
       casters.delete(mesh);
     },
     stale() { lastSoft = -1; },
+    compile(renderer) {
+      const own = [...casters].map(([mesh, material]) => {
+        const before = mesh.material;
+        mesh.material = material;
+        return () => (mesh.material = before);
+      });
+      renderer.setRenderTarget(sharp);
+      const made = renderer.compileAsync(world, camera);
+      renderer.setRenderTarget(null);
+      own.forEach((back) => back());
+      return made;
+    },
     update(renderer, focus, wanted, sun, soft, turning) {
       // In steps, so a rising camera doesn't redraw it every frame.
       const reach = 120 * 2 ** Math.max(0, Math.round(Math.log2(wanted / 120) * 2) / 2);

@@ -12,6 +12,7 @@ export const MIRROR_LAYER = 2;
  */
 export interface Mirror {
   texture: Texture;
+  target: WebGLRenderTarget;
   /** `at` is a point on the road. `rise` is how much the road climbs per metre there, in x and z. */
   render(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, at: Vector3, rise: { x: number; z: number }, matrix: Matrix4): void;
   dispose(): void;
@@ -26,6 +27,7 @@ export function makeMirror(): Mirror {
 
   return {
     texture: target.texture,
+    target,
     render(renderer, scene, camera, at, rise, matrix) {
       up.set(-rise.x, 1, -rise.z).normalize();
       const full = renderer.domElement;

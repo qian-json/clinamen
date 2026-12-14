@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D,
+  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D, type WebGLRenderTarget,
 } from 'three';
 import type { Measures } from '../car/types';
 import { surface as surfaceOf, type SurfaceId } from '../sim/surfaces';
@@ -13,13 +13,15 @@ import { makeFlakes } from './effects/flakes';
 import { makeRain } from './effects/rain';
 import { makeTrace, replay, type Moving } from './effects/trace';
 import { makeTrails, type FuturesOptions } from './effects/trails';
-import { makeGround, type Ground } from './ground/heights';
+import { makeGround, type Ground, type Town } from './ground/heights';
+import type { Land } from './ground/land';
 import { groundMaterial } from './ground/material';
 import { headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
 import { freeWidth, makeRibbon, NOWHERE, stripMap } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
+import { breath, finish, inPieces, type Work } from './pieces';
 import { Cover, placeFor } from './place';
 import { makeForest } from './plants/forest';
 import { makeGrass } from './plants/grass';
@@ -61,6 +63,14 @@ export interface Scenery extends RoadsideOptions {
   dry: number;
   /** Where there really are woods, from 0 to 1, for a spot in the simulation's metres. Thick right up to the road there, and open everywhere else. */
   woods?: (x: number, y: number) => number;
+  /**
+   * The shape of the real land: its height in metres for a spot in the simulation's metres, with the same zero as `road.z`,
+   * or null where it isn't known. It decides instead of `hills`, up to about 900 m from the road. The road itself always keeps
+   * its own heights, and beside it lies a nearly level strip of 12 m.
+   */
+  land?: Land;
+  /** 1 is a town: mown lawns, a kerb and a pavement, street trees, no marker posts. One number for the whole road, or 0 to 1 for a spot. */
+  town: Town;
 }
 
 /** Brightness of the car's lamps, 0 to 1. */
@@ -152,6 +162,8 @@ export interface Stage {
 
 export function createStage(canvas: HTMLCanvasElement, look: Look, options: StageOptions = {}): Stage {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  // Asking about mistakes makes the page wait for the graphics chip, and the built site has none to find.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.info.autoReset = false;
   const detail = !options.detail || options.detail === 'auto' ? guessDetail(renderer) : options.detail;
@@ -180,7 +192,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   let roadside: Roadside | null = null;
   let strip: DataTexture | null = null;
   const land: Mesh[] = [];
-  let building: Generator | null = null;
+  let building: Work | null = null;
   const signs = new Map<PlacedSign, SignSpot>();
 
   const trace = makeTrace(shade, () => ground, () => becoming, () => gripTo, size);
@@ -309,37 +321,64 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     camera.updateProjectionMatrix();
   }
 
+  /** Does something while everything that only shows in some weather is there. */
+  function unhidden(run: () => void) {
+    const parts = [rain.object, grass.mesh, flakes.mesh, beams.mesh, trace.spray], before = parts.map((part) => part.visible);
+    const shapes = [...rain.object.children, flakes.mesh, trace.spray].map((part) => (part as Mesh).geometry as InstancedBufferGeometry), counts = shapes.map((g) => g.instanceCount);
+    for (const part of parts) part.visible = true;
+    for (const g of shapes) g.instanceCount = 1;
+    run();
+    parts.forEach((part, i) => (part.visible = before[i]));
+    shapes.forEach((g, i) => (g.instanceCount = counts[i]));
+  }
+
   /**
-   * Draws everything that's still hidden into one pixel. The browser only builds a shader when it's first
-   * needed, and that would hold up the first change to another road.
+   * Builds every shader before the first picture, one ground at a time, while the page goes on. Nothing is drawn until
+   * then, because drawing would wait for each of them in turn.
    */
-  function warm() {
-    const hidden = [rain.object, grass.mesh, flakes.mesh, beams.mesh, trace.spray].map((part) => [part, part.visible] as const);
-    const counts = [...rain.object.children, flakes.mesh, trace.spray].map((part) => {
-      const g = (part as Mesh).geometry as InstancedBufferGeometry;
-      return [g, g.instanceCount] as const;
-    });
-    for (const [part] of hidden) part.visible = true;
-    for (const [g] of counts) g.instanceCount = 1;
-    renderer.setScissor(0, 0, 1, 1);
-    renderer.setScissorTest(true);
+  async function compile() {
+    const made: Promise<unknown>[] = [];
+    // Only asks for them, so the browser can make many at a time.
+    const ask = (target: WebGLRenderTarget | null) => {
+      renderer.setRenderTarget(target);
+      unhidden(() => made.push(renderer.compileAsync(scene, camera)));
+      renderer.setRenderTarget(null);
+    };
     for (const material of earth.each) {
       for (const mesh of land) mesh.material = material;
-      renderer.render(scene, camera);
+      ask(null);
+      for (const mesh of land) mesh.material = surface;
+      await breath();
+      if (gone) return;
     }
-    for (const mesh of land) mesh.material = surface;
-    renderer.setScissorTest(false);
+    if (mirror) ask(mirror.target);
+    made.push(shadows.compile(renderer));
+    await Promise.all(made);
+    await breath();
+    if (gone) return;
+    scene.environment = surroundings.render();
+    glowStale = false;
+    // The chip itself only gets ready for a shader when it first draws with it. One pixel of each will do.
+    for (const material of earth.each) {
+      await breath();
+      if (gone) return;
+      for (const mesh of land) mesh.material = material;
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setScissorTest(true);
+      unhidden(() => renderer.render(scene, camera));
+      renderer.setScissorTest(false);
+      for (const mesh of land) mesh.material = surface;
+    }
+    await breath();
+    if (gone) return;
     mirror?.render(renderer, scene, camera, onRoad, rise, surface.uniforms.uMirrorMatrix.value);
-    for (const [part, visible] of hidden) part.visible = visible;
-    for (const [g, count] of counts) g.instanceCount = count;
+    await breath();
+    cold = false;
+    wake();
   }
 
   function draw() {
-    if (!width || !height) return;
-    if (cold && ground) {
-      cold = false;
-      warm();
-    }
+    if (!width || !height || cold) return;
     renderer.info.reset();
     if (glowStale) {
       scene.environment = surroundings.render();
@@ -456,16 +495,31 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     ray.setFromCamera(pointer.set(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2), camera);
   }
 
-  /** Builds a road in steps and swaps it in with the last ones. */
-  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, ...rest }: Partial<Scenery>) {
-    const path = makePath(road, leftHand), next = makeGround(path, seed, hills), room = freeWidth(path);
+  /** Builds a road a piece at a time, next to the one that's there, and then swaps it in at once, so no picture ever shows half of it. */
+  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, land: real, town = 0, ...rest }: Partial<Scenery>): Work {
+    const path = makePath(road, leftHand), next = makeGround(path, seed, hills, real, town);
     yield;
-    const near = makeRibbon(next, room);
+    const room = yield* freeWidth(path);
     yield;
-    const map = stripMap(near, next);
+    const near = yield* makeRibbon(next, room);
     yield;
-    const fields = makeTerrain(next, room, low ? 0.3 : 0.2);
+    const map = yield* stripMap(near, next);
     yield;
+    const fields = yield* makeTerrain(next, room, low ? 0.3 : 0.2);
+    yield;
+    const beside = makeRoadside(next, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
+    let used = false;
+    try {
+      yield;
+      const plant = yield* forest.plant(next, seed, { trees, pines, dry, woods, clearings: beside.clearings });
+      yield;
+      used = true;
+      plant();
+    } finally {
+      // Another road was asked for before this one was done.
+      if (!used) [beside, near, fields, map].forEach((part) => part.dispose());
+    }
+
     for (const mesh of land.splice(0)) {
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -482,7 +536,9 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     // The ground thinks of every road as one where you drive on the right. The strip says if it's the other way round.
     surface.uniforms.uEdges.value = [-Math.min(path.left, -path.right), path.wide, path.lane];
     surface.uniforms.uYellow.value = middle === 'yellow' ? 1 : 0;
-    u.uHills.value = hills;
+    // The painted hills on the horizon would stand in front of the real ones.
+    u.uHills.value = real ? 0 : hills;
+    u.uReal.value = real ? 1 : 0;
     u.uDry.value = dryness = dry;
     becoming.set(placeFor(lying, dry));
     turnBlend = 1;
@@ -493,9 +549,9 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     grass.plant(ground, strip);
     rain.land(strip);
     for (const mesh of land) mesh.frustumCulled = false;
-    roadside = makeRoadside(ground, shade, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
+    roadside = beside;
+    u.uHouse.value.copy(beside.home);
     inMirror(roadside.object);
-    forest.plant(ground, seed, { trees, pines, dry, woods, clearings: roadside.clearings });
     scene.add(...land, roadside.object);
 
     const p = pointAt(path, road.curve.start - 30, 0, { x: 0, y: 0, psi: 0 });
@@ -515,14 +571,16 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     scene, view, renderer, detail,
 
     setRoad(road, scenery = {}) {
-      building = build(road, scenery);
-      while (!building.next().done);
+      building?.return();
+      finish((building = build(road, scenery)));
+      if (cold) void compile();
     },
     async loadRoad(road, scenery = {}) {
-      const mine = (building = build(road, scenery));
-      do await new Promise((next) => setTimeout(next));
-      while (building === mine && !gone && !mine.next().done);
-      return building === mine && !gone;
+      building?.return();
+      const mine = (building = build(road, scenery)), wanted = () => building === mine && !gone;
+      if (!(await inPieces(mine, wanted))) return false;
+      if (cold) await compile();
+      return wanted();
     },
 
     setGrip(grip, seconds = 0) {

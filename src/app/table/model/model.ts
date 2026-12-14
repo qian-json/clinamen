@@ -106,6 +106,7 @@ export interface Model {
 
 export function createModel(canvas: HTMLCanvasElement): Model {
   const gl = new WebGLRenderer({ canvas, alpha: true, antialias: false, powerPreference: 'high-performance' });
+  gl.debug.checkShaderErrors = import.meta.env.DEV;
   gl.setPixelRatio(1);
   const studio = makeStudio(gl);
   const season = makeSeason();

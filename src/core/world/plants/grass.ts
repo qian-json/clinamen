@@ -2,7 +2,7 @@ import { BufferAttribute, DoubleSide, InstancedBufferAttribute, InstancedBufferG
 import type { Ground } from '../ground/heights';
 import { MEADOW } from '../ground/meadow';
 import { headingAt } from '../ground/path';
-import { columnAt } from '../ground/ribbon';
+import { columnAt, NOWHERE, TOWN_STEP } from '../ground/ribbon';
 import { random, smoothstep } from '../random';
 import { END, type Shade } from '../shade';
 
@@ -57,7 +57,7 @@ export function makeGrass(shade: Shade, most: number): Grass {
       uniform sampler2D uStrip;
       uniform vec3 uWindow; // the row the windows sit around, which way along the road they reach, and how high the camera is
       uniform vec2 uEdges, uScreen;
-      uniform float uDry;
+      uniform float uDry, uReal;
       varying vec3 vColor;
       ${MEADOW}
       const vec3 WINDOWS[4] = vec3[4](${WINDOWS.map(([long, , big]) => `vec3(${long.toFixed(1)}, ${big.toFixed(2)}, 0.0)`).join(', ')});
@@ -74,11 +74,16 @@ export function makeGrass(shade: Shade, most: number): Grass {
         if (row < 0.0 || row > float(size.y) - 1.01) return;
         ivec2 at = ivec2(int(tuft.y), int(row));
         vec2 f = vec2(fract(tuft.y), fract(row));
-        vec4 spot = mix(
-          mix(texelFetch(uStrip, at, 0), texelFetch(uStrip, at + ivec2(1, 0), 0), f.x),
-          mix(texelFetch(uStrip, at + ivec2(0, 1), 0), texelFetch(uStrip, at + ivec2(1, 1), 0), f.x), f.y);
+        vec4 p00 = texelFetch(uStrip, at, 0), p10 = texelFetch(uStrip, at + ivec2(1, 0), 0);
+        vec4 p01 = texelFetch(uStrip, at + ivec2(0, 1), 0), p11 = texelFetch(uStrip, at + ivec2(1, 1), 0);
         // Places to keep clear are marked by being nowhere near.
-        if (abs(spot.w) > 70.0) return;
+        vec4 told = vec4(p00.w, p10.w, p01.w, p11.w);
+        if (max(max(told.x, told.y), max(told.z, told.w)) > ${(NOWHERE / 2).toFixed(1)}) return;
+        // How much of a town it is comes with the distance from the road. See ribbon.ts.
+        vec4 eighths = floor((told + ${(TOWN_STEP / 2).toFixed(1)}) / ${TOWN_STEP.toFixed(1)});
+        told -= eighths * ${TOWN_STEP.toFixed(1)};
+        float town = mix(mix(eighths.x, eighths.y, f.x), mix(eighths.z, eighths.w, f.x), f.y) / 8.0;
+        vec4 spot = vec4(mix(mix(p00.xyz, p10.xyz, f.x), mix(p01.xyz, p11.xyz, f.x), f.y), mix(mix(told.x, told.y, f.x), mix(told.z, told.w, f.x), f.y));
         float past = spot.w < 0.0 ? uEdges.x - spot.w : spot.w - uEdges.y;
         vec3 root = spot.xyz;
         float dist = distance(root, cameraPosition);
@@ -93,6 +98,10 @@ export function makeGrass(shade: Shade, most: number): Grass {
         // Short where wheels and mowers get to, tall in the ditch, knee-high in patches of the field.
         float tall = mix(0.1, 0.2, smoothstep(0.3, 1.2, sown)) + 0.26 * smoothstep(1.0, 2.0, past) * smoothstep(5.5, 3.4, past);
         tall += 0.16 * smoothstep(0.52, 0.66, mid.r) * smoothstep(3.0, 6.0, past);
+        // A lawn begins behind the pavement, and it's short.
+        tall = mix(tall, 0.055 * step(2.2, past), smoothstep(0.3, 0.7, town));
+        // Nothing but moss holds on to a rock face.
+        if (uReal > 0.0) tall *= smoothstep(0.8, 0.5, abs(p10.y - p00.y) / max(distance(p10.xz, p00.xz), 0.01));
         // The field thins out to nothing, so it has no edge.
         tall *= smoothstep(46.0, 30.0, past);
         tall *= (0.6 + 0.75 * dice(1.0)) * window.y * grows * edge * smoothstep(own * 0.4 + 0.6, own * 0.4, uWinter) * smoothstep(${TOO_HIGH.toFixed(1)}, ${(TOO_HIGH * 0.6).toFixed(1)}, uWindow.z);
@@ -116,11 +125,11 @@ export function makeGrass(shade: Shade, most: number): Grass {
         p.xz += flat_ * position.x * half_;
 
         vec3 light, dark;
-        meadow(root.xz, wide.r, mid.r, past, light, dark);
+        meadow(root.xz, wide.r, mid.r, past, town, light, dark);
         float tone = dice(k + 41.0);
         vec3 c = mix(dark * 0.55, light * (0.82 + 0.42 * tone), smoothstep(0.0, 0.85, t));
         // Some have dried.
-        c = mix(c, vec3(dot(light, vec3(0.6, 0.7, 0.2))) * vec3(1.1, 0.92, 0.56), step(0.8, tone) * t * 0.75);
+        c = mix(c, vec3(dot(light, vec3(0.6, 0.7, 0.2))) * vec3(1.1, 0.92, 0.56), step(0.8, tone) * t * 0.75 * (1.0 - 0.8 * town));
         c *= mix(vec3(1.0), vec3(0.62, 0.7, 0.66), uWet);
         vec3 N = normalize(vec3(way.x * 0.45, 1.0, way.y * 0.45));
         float shade_ = treeShadow(root) * carShadow(root).y;

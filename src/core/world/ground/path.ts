@@ -87,7 +87,11 @@ export function slideRoom(p: Path, s: number, side: number): number {
 }
 
 /** Direction of the road at a distance along it. */
-export const headingAt = (p: Path, s: number) => p.psi[Math.min(p.count - 1, Math.max(0, Math.round(s - p.first)))];
+export function headingAt(p: Path, s: number): number {
+  const at = Math.min(Math.max(s - p.first, 0), p.count - 1.001), i = Math.floor(at), turn = p.psi[i + 1] - p.psi[i];
+  // The short way round, where the numbers jump from half a turn to minus half a turn.
+  return p.psi[i] + Math.atan2(Math.sin(turn), Math.cos(turn)) * (at - i);
+}
 
 /** Where a spot on the car is along and across the road, for a car at `s`, `n` pointing along `psi`. */
 export function besideCar(p: Path, car: { s: number; n: number; psi: number }, ahead: number, left: number, out: { s: number; n: number }) {
@@ -131,7 +135,7 @@ export function locate(p: Path, x: number, y: number, out: Spot, near?: number):
 export function pointAt(p: Path, s: number, n: number, out: { x: number; y: number; psi: number }) {
   const at = Math.min(Math.max(s - p.first, 0), p.count - 1.001);
   const i = Math.floor(at), f = at - i;
-  const psi = p.psi[i] + (p.psi[i + 1] - p.psi[i]) * f;
+  const psi = headingAt(p, s);
   out.x = p.x[i] + (p.x[i + 1] - p.x[i]) * f - Math.sin(psi) * n;
   out.y = p.y[i] + (p.y[i + 1] - p.y[i]) * f + Math.cos(psi) * n;
   out.psi = psi;

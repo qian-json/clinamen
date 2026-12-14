@@ -1,7 +1,7 @@
 import { Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
 import type { CarSize } from '../carSize';
 import { melts, type Ground } from '../ground/heights';
-import { pointAt, slideRoom, type Path } from '../ground/path';
+import { pointAt, roadHeight, slideRoom, type Path } from '../ground/path';
 import { random } from '../random';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
@@ -32,6 +32,8 @@ export interface RoadsideOptions {
 export interface Roadside {
   object: Group;
   posts: Posts | null;
+  /** The house's windows, for the light they throw. Far below the ground when there's no house. */
+  home: Vector3;
   /** Places trees must leave alone. */
   clearings: { x: number; y: number; r: number }[];
   dispose(): void;
@@ -43,8 +45,10 @@ const TIMBER: Finish = { color: '#4a3d33' };
 
 /** Metres past the edge of the road. Farther out where cars slide off. */
 const POLE_PAST = 10.5;
+/** Farthest the rail stands from the road where the land falls away, in metres past its edge. */
+const BRINK = 10.5;
 
-export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Roadside {
+export function makeRoadside(ground: Ground, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Roadside {
   const solid = new Solid();
   const { path } = ground;
   const object = new Group();
@@ -64,21 +68,21 @@ export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shado
   };
   const mouth = want.mouths ?? (() => false);
 
-  const posts = want.posts ? makePosts(wear.posts, path, beside, (s, x, y, room) => free(s, x, y, room) && !mouth(x, y), car) : null;
+  const posts = want.posts ? makePosts(wear.posts, path, beside, (s, x, y, room) => free(s, x, y, room) && !mouth(x, y) && ground.town(s, ground.locate(x, y).n) < 0.5, car) : null;
   if (posts) object.add(posts.mesh);
-  if (want.rail) addRails(solid, path, beside, free, mouth);
+  if (want.rail) addRails(solid, ground, beside, free, mouth);
   if (want.poles) {
     const tops = addPoles(solid, path, beside, free, -outside, seed);
     for (const p of tops) clearings.push({ x: p.x, y: p.y, r: 6 });
     const wires = makeWires(wear.wires, tops);
     if (wires) object.add(wires);
   }
-  shade.uniforms.uHouse.value.set(0, -1000, 0);
+  const windows = new Vector3(0, -1000, 0);
   if (want.house) {
     const home = findHome(ground);
     if (home) {
       addHouse(solid, home);
-      shade.uniforms.uHouse.value.copy(new Vector3(home.x + Math.cos(home.turn) * 6, home.h + 1.9, -(home.y + Math.sin(home.turn) * 6)));
+      windows.set(home.x + Math.cos(home.turn) * 6, home.h + 1.9, -(home.y + Math.sin(home.turn) * 6));
       clearings.push({ x: home.x, y: home.y, r: 17 });
       // A gap through the woods, so you can see the light from the road.
       for (let t = 0; t < 1; t += 0.06) {
@@ -97,6 +101,7 @@ export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shado
   return {
     object,
     posts,
+    home: windows,
     clearings,
     dispose() {
       shadows.forget(mesh);
@@ -109,14 +114,18 @@ export type Beside = (s: number, side: number, past: number) => { x: number; y: 
 export type Free = (s: number, x: number, y: number, room: number) => boolean;
 
 /** Steel beam on posts around the outside of every real bend, its ends sunk in the ground. */
-function addRails(solid: Solid, path: Path, beside: Beside, free: Free, mouth: (x: number, y: number) => boolean) {
+function addRails(solid: Solid, ground: Ground, beside: Beside, free: Free, mouth: (x: number, y: number) => boolean) {
+  const { path } = ground;
   const beam = [[0.02, 0.4], [-0.035, 0.435], [-0.045, 0.48], [0.03, 0.535], [0.03, 0.575], [-0.045, 0.63], [-0.035, 0.675], [0.02, 0.71]];
   const pieces = path.bends.flatMap(({ side, reach, ...bend }) => {
+    // On real land it stands where the level strip ends and the drop begins, and where there's a rock face instead it isn't needed.
+    if (ground.real) reach = Math.min(reach, BRINK);
+    const walled = (s: number) => ground.real && beside(s, side, reach + 5).h - roadHeight(path, s) > 2.2;
     const lines: ReturnType<Beside>[][] = [[]];
     for (let s = bend.from - 14; s <= bend.to + 12; s += 1) {
       const p = beside(s, side, reach);
       if (!free(s, p.x, p.y, reach + 3.5)) break;
-      if (mouth(p.x, p.y)) lines.push([]);
+      if (mouth(p.x, p.y) || walled(s)) lines.push([]);
       else lines[lines.length - 1].push(p);
     }
     return lines.map((line) => ({ side, line }));
@@ -153,6 +162,10 @@ function addPoles(solid: Solid, path: Path, beside: Beside, free: Free, side: nu
   return tops;
 }
 
+/** Nobody builds a house on a steep slope. */
+const level = (ground: Ground, x: number, y: number) =>
+  !ground.real || Math.max(Math.abs(ground.at(x + 8, y) - ground.at(x - 8, y)), Math.abs(ground.at(x, y + 8) - ground.at(x, y - 8))) < 3;
+
 /** Straight on where the road turns away: the place a driver coming up to the curve is looking at. */
 function findHome(ground: Ground) {
   const { path } = ground, { start, left } = path.curve;
@@ -161,7 +174,7 @@ function findHome(ground: Ground) {
     for (const aside of [5, 10, 1, 16, -5]) {
       const a = from.psi - ((aside * Math.PI) / 180) * (left ? 1 : -1);
       const x = from.x + Math.cos(a) * far, y = from.y + Math.sin(a) * far;
-      if (ground.locate(x, y).dist < 48) continue;
+      if (ground.locate(x, y).dist < 48 || !level(ground, x, y)) continue;
       return { x, y, h: ground.at(x, y) - 0.15, turn: a + Math.PI + (left ? -0.45 : 0.45), from: { x: from.x, y: from.y } };
     }
   }

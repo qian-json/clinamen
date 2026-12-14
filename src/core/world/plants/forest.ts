@@ -1,13 +1,14 @@
 import {
   Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, LinearMipmapLinearFilter,
-  Matrix4, Mesh, OrthographicCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderTarget, type BufferGeometry, type ShaderMaterial, type Texture, type WebGLRenderer,
+  Matrix4, Mesh, OrthographicCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderTarget, BufferGeometry, type ShaderMaterial, type Texture, type WebGLRenderer,
 } from 'three';
 import { pastEdge, type Ground } from '../ground/heights';
 import { pointAt, slideRoom, type Path } from '../ground/path';
 import { mix, noise2, random, smoothstep } from '../random';
+import type { Work } from '../pieces';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
-import { drawBoughs } from './bough';
+import { makeBoughs } from './bough';
 import { growBroadleaf, growBush } from './broadleaf';
 import { CONIFERS, growConifer } from './conifer';
 import { drawLeaves } from './leaves';
@@ -40,7 +41,8 @@ export interface Forest {
   object: Group;
   /** The same trees, drawn more simply, for what the road reflects. */
   reflected: Group;
-  plant(ground: Ground, seed: number, planting: Planting): void;
+  /** Works out where everything stands. Nothing shows until the function it returns is called. The very first time, the trees themselves are grown too. */
+  plant(ground: Ground, seed: number, planting: Planting): Work<() => void>;
   /** Choose how finely each tree is drawn for a camera position, and which ones stand there with this much snow. True when anything changed. */
   update(eye: Vector3, winter: number): boolean;
   /** Nothing may grow where this is true. */
@@ -51,12 +53,25 @@ export interface Forest {
 }
 
 export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shadows, low: boolean): Forest {
-  const bough = drawBoughs(), leaves = drawLeaves(), leafOut = { value: 0 };
+  const boughs = makeBoughs(), bough = boughs.texture, leaves = drawLeaves(), leafOut = { value: 0 };
+  const fine = Array.from({ length: MODELS }, () => new BufferGeometry()), coarse = fine.map(() => new BufferGeometry());
+  const cards = blankPictures();
   const picture = treeMaterial(shade, bough, leaves, 'picture', leafOut);
   const shadow = treeMaterial(shade, bough, leaves, 'shadow', leafOut);
-  const grow = (fine: number): BufferGeometry[] => [...CONIFERS.map((c) => growConifer(c, fine)), growBroadleaf(5, fine), growBroadleaf(12, fine), growBush(3, fine)];
-  const fine = grow(1), coarse = grow(0.35);
-  const cards = photograph(renderer, shade, bough, leaves, fine);
+  const grow = (fine: number) => [...CONIFERS.map((c) => () => growConifer(c, fine)), () => growBroadleaf(5, fine), () => growBroadleaf(12, fine), () => growBush(3, fine)];
+  let grown = false;
+  function* growAll(): Work {
+    boughs.draw();
+    yield;
+    for (const [into, detail] of [[coarse, 0.35], [fine, 1]] as const) for (const [k, make] of grow(detail).entries()) {
+      const { attributes, index } = make();
+      for (const name in attributes) into[k].setAttribute(name, attributes[name]);
+      into[k].setIndex(index);
+      yield;
+    }
+    yield* photograph(renderer, shade, bough, leaves, fine, cards);
+    grown = true;
+  }
 
   const NEAR = low ? 24 : 38, MIDDLE = low ? 70 : 125;
   const most = low ? { near: 24, middle: 160 } : { near: 60, middle: 520 };
@@ -95,7 +110,7 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
   let trees: Tree[] = [];
   let matrices = new Float32Array(0);
   let nearestFirst = makeOrder(trees);
-  const grid = new Map<number, Tree[]>();
+  let grid = new Map<number, Tree[]>();
   const key = (x: number, y: number) => Math.floor(x / 16) * 73856093 + Math.floor(y / 16);
   const last = new Vector3(Infinity);
   let season = -1;
@@ -103,25 +118,29 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
   return {
     object,
     reflected,
-    plant(ground, seed, planting) {
-      trees = scatter(ground, seed, planting, low);
-      middleReach = planting.woods ? Math.max(NEAR + BAND, Math.min(MIDDLE, reachOf(trees, ground.path, low ? 30 : 45))) : MIDDLE;
-      matrices = new Float32Array(trees.length * 16);
-      nearestFirst = makeOrder(trees);
-      grid.clear();
+    *plant(ground, seed, planting) {
+      if (!grown) yield* growAll();
+      const next = yield* scatter(ground, seed, planting, low);
+      yield;
+      const reach = planting.woods ? Math.max(NEAR + BAND, Math.min(MIDDLE, yield* reachOf(next, ground.path, low ? 30 : 45))) : MIDDLE;
+      const places = new Float32Array(next.length * 16), squares = new Map<number, Tree[]>();
       const m = new Matrix4(), q = new Quaternion(), at = new Vector3(), scale = new Vector3(), up = new Vector3(0, 1, 0);
-      trees.forEach((t, i) => {
+      next.forEach((t, i) => {
         const wide = t.size * (0.9 + ((i * 7) % 10) * 0.03);
-        m.compose(at.set(t.x, t.h, -t.y), q.setFromAxisAngle(up, t.turn), scale.set(wide, t.size, wide)).toArray(matrices, i * 16);
+        m.compose(at.set(t.x, t.h, -t.y), q.setFromAxisAngle(up, t.turn), scale.set(wide, t.size, wide)).toArray(places, i * 16);
         const k = key(t.x, t.y);
         if (t.kind >= GROVE) return;
-        if (grid.has(k)) grid.get(k)!.push(t);
-        else grid.set(k, [t]);
+        if (squares.has(k)) squares.get(k)!.push(t);
+        else squares.set(k, [t]);
       });
-      // Twice, because while snow melts a spot can hold what was there and what comes next.
-      far.room(trees.length * 2);
-      farShown.room(trees.length * 2);
-      last.setScalar(Infinity);
+      return () => {
+        [trees, matrices, grid, middleReach] = [next, places, squares, reach];
+        nearestFirst = makeOrder(trees);
+        // Twice, because while snow melts a spot can hold what was there and what comes next.
+        far.room(trees.length * 2);
+        farShown.room(trees.length * 2);
+        last.setScalar(Infinity);
+      };
     },
     keepClear(covers) {
       for (const t of trees) if (covers(t.x, t.y)) t.kind = t.summer = -1;
@@ -237,10 +256,11 @@ function makeOrder(trees: readonly Tree[]): (eye: Vector3) => Uint32Array {
 }
 
 /** The distance within which there are never more than `most` trees, wherever on the road you are. */
-function reachOf(trees: readonly Tree[], path: Path, most: number): number {
+function* reachOf(trees: readonly Tree[], path: Path, most: number): Work<number> {
   const at = { x: 0, y: 0, psi: 0 };
   let least = Infinity;
   for (let s = 0; s <= path.length; s += 40) {
+    yield;
     pointAt(path, s, 0, at);
     const far = trees.filter((t) => t.summer < MODELS).map((t) => Math.hypot(t.x - at.x, t.y - at.y) / reachFor(t.summer)).sort((a, b) => a - b);
     least = Math.min(least, far[most] ?? Infinity);
@@ -297,11 +317,17 @@ function makeCards(quad: PlaneGeometry, material: ShaderMaterial): Cards {
 /** 1 well inside a distance, 0 outside it, and in between over a band. */
 const within = (limit: number, band: number, d: number) => 1 - smoothstep(limit - band, limit, d);
 
+/** Rock, where no tree finds a hold. */
+function tooSteep(ground: Ground, x: number, y: number, s: number): boolean {
+  const h = ground.at(x, y, s);
+  return Math.hypot(ground.at(x + 2, y, s) - h, ground.at(x, y + 2, s) - h) > 1.7;
+}
+
 /** Where the map has no woods, this share of the usual trees is left. */
 const OPEN = 0.35;
 
 /** Where trees stand: in stands with clearings between, thin along the verge, thicker with distance. */
-export function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry, woods }: Planting, low: boolean): Tree[] {
+export function* scatter(ground: Ground, seed: number, { trees, clearings, pines, dry, woods }: Planting, low: boolean): Work<Tree[]> {
   const { path } = ground;
   const rnd = random(seed * 101 + 5), other = random(seed * 57 + 11), place = random(seed * 31 + 3);
   const out: Tree[] = [];
@@ -324,6 +350,7 @@ export function scatter(ground: Ground, seed: number, { trees, clearings, pines,
   const inClearing = (x: number, y: number) => clearings.some((c) => (x - c.x) ** 2 + (y - c.y) ** 2 < c.r * c.r);
 
   for (let gx = x0 - FAR; gx < x1 + FAR; gx += step) {
+    yield;
     for (let gy = y0 - FAR; gy < y1 + FAR; gy += step) {
       const x = gx + rnd() * step, y = gy + rnd() * step, dice = rnd(), pick = rnd(), tall = rnd();
       const { s, n, dist } = ground.locate(x, y);
@@ -334,6 +361,7 @@ export function scatter(ground: Ground, seed: number, { trees, clearings, pines,
       // Nobody sees far into thick woods. Behind the first rows most trees would cost time and never show.
       const density = woods ? mix(loose * OPEN, amount * (0.92 - 0.74 * smoothstep(20, 60, past)), wood) : loose;
       if (dice > density || inClearing(x, y)) continue;
+      if (ground.real && tooSteep(ground, x, y, s)) continue;
       const young = past < 40 && tall < 0.3;
       const bare = pick < (past < 60 ? 0.2 : 0.07);
       let size = bare ? 7 + tall * 6 : young ? 2.6 + tall * 9 : 8.5 + tall * 11;
@@ -358,12 +386,21 @@ export function scatter(ground: Ground, seed: number, { trees, clearings, pines,
       out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, along) - 0.06, size, kind: -1, summer: BUSH, turn });
     }
   }
+  // Street trees behind the pavement, on the sides where there's a town and nobody slides off.
+  for (let s = path.first + 120, k = 0; s < path.first + path.count - 120; s += 13, k++) for (const side of [-1, 1]) {
+    const built = ground.town(s, side);
+    if (built < 0.55 || slideRoom(path, s, side) || (k * 7 + side) % 5 === 0 || noise2(s / 9, side * 5, seed + 70) < dry - 0.45) continue;
+    const spot = pointAt(path, s + noise2(s, side, seed + 71) * 2, side < 0 ? path.right - 3.3 : path.left + 3.3, { x: 0, y: 0, psi: 0 });
+    if (ground.locate(spot.x, spot.y).dist < 5 || inClearing(spot.x, spot.y)) continue;
+    const kind = BROADLEAF + (k % 2), size = 6.6 + noise2(s / 3, side * 3, seed + 72) * 1.6;
+    out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, s) - 0.1, size, kind, summer: kind, turn: (k * 2.4) % 6.283 });
+  }
   // Bushes along the edge of the field. Under deep snow they're gone.
   for (let s = path.first + 120; s < path.first + path.count - 120; s += low ? 9 : 6) {
     for (const side of [-1, 1]) {
       const clump = noise2(s / 38, side * 9, seed + 40);
       const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.7 + other() ** 2 * 3.2, turn = other() * 6.283;
-      const usual = amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump)), wanted = other();
+      const usual = amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump)) * (1 - 0.85 * ground.town(s, side)), wanted = other();
       if (!woods && wanted > usual) continue;
       const spot = pointAt(path, s + other() * 6, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
       if (woods && wanted > mix(usual * OPEN, amount * 0.8, woods(spot.x, spot.y))) continue;
@@ -374,6 +411,7 @@ export function scatter(ground: Ground, seed: number, { trees, clearings, pines,
   // Woods on the hills: one card per small grove is plenty out there.
   const grove = low ? 30 : 21;
   for (let gx = x0 - WIDEST; gx < x1 + WIDEST; gx += grove) {
+    yield;
     for (let gy = y0 - WIDEST; gy < y1 + WIDEST; gy += grove) {
       const x = gx + rnd() * grove, y = gy + rnd() * grove, dice = rnd(), size = 18 + rnd() * 9;
       const { s, dist } = ground.locate(x, y);
@@ -386,14 +424,16 @@ export function scatter(ground: Ground, seed: number, { trees, clearings, pines,
   return out;
 }
 
+/** The sheet those pictures go on. */
+const blankPictures = () => new WebGLRenderTarget(SHEET.wide * PICTURES, SHEET.height, {
+  count: 2, samples: 0, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, anisotropy: 2,
+});
+
 /**
  * Takes two pictures of each tree, from the side and from above, for the far-away cards. They hold what's where and
  * which way it faces, not colours, so one picture does for snow, for summer and for a dusty evening.
  */
-function photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leaves: Texture, models: BufferGeometry[]): WebGLRenderTarget {
-  const target = new WebGLRenderTarget(SHEET.wide * PICTURES, SHEET.height, {
-    count: 2, samples: 0, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, anisotropy: 2,
-  });
+function* photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leaves: Texture, models: BufferGeometry[], target: WebGLRenderTarget): Work {
   const scene = new Scene(), leafOut = { value: 0 };
   const material = treeMaterial(shade, bough, leaves, 'bake', leafOut);
   const m = new Matrix4(), q = new Quaternion(), at = new Vector3(), scale = new Vector3();
@@ -415,6 +455,8 @@ function photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leave
   const beside = new OrthographicCamera(-0.31, 0.31, 1.02, -0.02, 0.1, 10);
   const above = new OrthographicCamera(-0.31, 0.31, 0.31, -0.31, 0.1, 10);
   above.rotation.x = -Math.PI / 2;
+  // From here on in one go, because it borrows the renderer.
+  yield;
   const clear = new Color();
   renderer.getClearColor(clear);
   const alpha = renderer.getClearAlpha();
@@ -440,5 +482,4 @@ function photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leave
   renderer.setClearColor(clear, alpha);
   scene.traverse((o) => (o as InstancedMesh).isInstancedMesh && (o as InstancedMesh).dispose());
   material.dispose();
-  return target;
 }

@@ -42,11 +42,10 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
       uYellow: { value: 1 },
     },
     vertexShader: /* glsl */ `
-      attribute vec3 road; // along it, metres left of your lane's middle, and 1 where the other lane is on the right
+      attribute vec3 road; // along it, metres left of your lane's middle, and how much of a town it is, with 2 more where the other lane is on the right
       attribute vec4 bare; // the ground under the snow, see bareAt
       uniform float uWinter;
-      varying vec3 vPos, vNormal;
-      varying vec2 vRoad;
+      varying vec3 vPos, vNormal, vRoad;
       void main() {
         vPos = position;
         vNormal = normal;
@@ -55,7 +54,8 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
           vPos.y = mix(min(position.y, bare.y), position.y, uWinter);
           if (position.y > bare.y) vNormal = mix(vec3(bare.z, sqrt(1.0 - dot(bare.zw, bare.zw)), bare.w), normal, uWinter);
         }
-        vRoad = vec2(road.x, road.z > 0.5 ? -road.y : road.y);
+        float other = step(1.5, road.z);
+        vRoad = vec3(road.x, mix(road.y, -road.y, other), road.z - 2.0 * other);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(vPos, 1.0);
       }`,
     fragmentShader: numbers + FRAGMENT,
@@ -64,12 +64,11 @@ function make(shade: Shade, mirror: Texture, numbers: string): ShaderMaterial {
 
 const FRAGMENT = /* glsl */ `
 uniform vec3 uEdges, uDust;
-uniform float uGrip, uMirrorOn, uGlitter, uYellow, uDry;
+uniform float uGrip, uMirrorOn, uGlitter, uYellow, uDry, uReal;
 uniform vec3 uBlown;
 uniform sampler2D uMirror, uStones, uBlades;
 uniform mat4 uMirrorMatrix;
-varying vec3 vPos, vNormal;
-varying vec2 vRoad;
+varying vec3 vPos, vNormal, vRoad;
 ${MEADOW}
 
 vec2 slope(vec4 t) { return t.rg * 2.0 - 1.0; }
@@ -106,6 +105,24 @@ vec3 lampStreaks(vec3 R, float rough) {
   return sum * strength;
 }
 
+/**
+ * Bare rock: layers that tilt a little, broken up by cracks. It's painted from two sides, whichever the face looks to,
+ * so nothing is drawn out along a slope. n is how much it turns the surface.
+ */
+vec3 rock(vec3 p, vec3 up, vec4 broad, vec4 fine, out vec2 n) {
+  vec2 side = up.xz * up.xz;
+  side /= side.x + side.y + 1e-4;
+  // The face seen from the east or west, and from the north or south.
+  vec2 a = vec2(p.z, p.y * 1.25), b = vec2(p.x + 7.3, p.y * 1.25);
+  vec4 bump = texture2D(uBumps, a * 0.11) * side.x + texture2D(uBumps, b * 0.11) * side.y;
+  vec4 stone = texture2D(uNoise, a * vec2(0.045, 0.16)) * side.x + texture2D(uNoise, b * vec2(0.045, 0.16)) * side.y;
+  vec4 chips = texture2D(uBumps, a.yx * 0.47) * side.x + texture2D(uBumps, b.yx * 0.47) * side.y;
+  n = slope(bump) * 2.4 + slope(chips) * 1.3 + (bump.ba * 2.0 - 1.0) * 0.6;
+  float ledge = smoothstep(0.36, 0.64, stone.r * 0.75 + fine.r * 0.25), crack = smoothstep(0.1, 0.0, stone.g);
+  vec3 c = mix(vec3(0.1, 0.098, 0.094), vec3(0.235, 0.23, 0.215), ledge) * (0.7 + 0.6 * broad.r);
+  return mix(c, uGrass * 0.62, uDry * 0.6) * (1.0 - 0.45 * crack) * mix(1.0, 0.55, uWet);
+}
+
 void main() {
   vec3 toEye = cameraPosition - vPos;
   float dist = length(toEye);
@@ -120,7 +137,7 @@ void main() {
   vec4 mid = texture2D(uNoise, turn * w * 0.057 + 0.31);
   vec4 fine = texture2D(uNoise, w * 0.31);
   // Open grass needs none of the small stuff, and there is a lot of it in the picture.
-  bool field = uWinter == 0.0 && past > 1.2;
+  bool field = uWinter == 0.0 && past > 2.4;
   vec4 grit = vec4(0.5), scuffs = vec4(0.5);
   if (!field) grit = texture2D(uNoise, turn * w * 1.27);
   vec2 lumps = slope(texture2D(uBumps, w * 0.071)) * 0.6 + slope(texture2D(uBumps, turn * w * 0.37)) * 0.5;
@@ -131,6 +148,9 @@ void main() {
   }
 
   vec3 up = normalize(vNormal);
+  float town = vRoad.z, paved = smoothstep(0.4, 0.6, town);
+  // Too steep for earth or for much snow to stay on.
+  float cliff = uReal > 0.0 ? uReal * smoothstep(0.83, 0.71, up.y + (mid.r - 0.5) * 0.3 + (fine.r - 0.5) * 0.2) * smoothstep(1.5, 4.0, past) : 0.0;
   float berm = smoothstep(0.0, 0.5, past) * (1.0 - smoothstep(1.8, 4.2, past));
 
   // Where tyres run, in your lane and in the other one.
@@ -168,6 +188,16 @@ void main() {
     albedo *= mix(1.0, 0.8 + 0.22 * fine.r, berm * 0.7) * (0.9 + 0.12 * grit.r + 0.1 * (fine.r - 0.4));
     sheen = 1.0;
     hollow = 1.0 - 0.22 * smoothstep(0.45, 0.0, abs(past - 0.05));
+
+    if (cliff > 0.0) {
+      vec2 face;
+      vec3 stone = rock(vPos, up, mid, fine, face);
+      // It stays on the ledges.
+      float shows = cliff * smoothstep(0.34, 0.56, fine.r * 0.3 + mid.r * 0.3 + 0.2 + face.y * 0.14);
+      albedo = mix(albedo, stone * 0.85, shows);
+      N = normalize(mix(N, normalize(up + vec3(face.x, 0.0, face.y)), shows));
+      sheen *= 1.0 - shows;
+    }
 
     // ---- road ----
     // The field thins out into the road in long uneven waves, then a dusting, then loose crumbs.
@@ -236,9 +266,10 @@ void main() {
     float shine = 0.0, blur = 1.0, sky = 1.0, green = 0.0;
     float near = smoothstep(30.0, 8.0, dist);
     // Where the road crumbles away into the verge, and where the grass begins.
-    float brink = past + (fine.r - 0.5) * mix(0.2, 0.5, uGravel) + (mid.r - 0.5) * mix(0.24, 0.7, uGravel);
+    float brink = past + ((fine.r - 0.5) * mix(0.2, 0.5, uGravel) + (mid.r - 0.5) * mix(0.24, 0.7, uGravel)) * (1.0 - paved);
     float crumbled = smoothstep(-0.03, mix(0.05, 0.3, uGravel), brink), road = 1.0 - crumbled;
     float grass = smoothstep(0.1, 0.75, past + (mid.r - 0.5) * 1.5 + (fine.r - 0.5) * 0.9 - 0.12 - 0.2 * uGravel);
+    grass = mix(grass, 1.0, paved);
     // In dry country most of it is sand and stones, with scrub here and there.
     grass *= 1.0 - uDry * (1.0 - 0.6 * scrub(mid.r, fine.r));
     vec4 pebbles = vec4(0.5);
@@ -246,7 +277,7 @@ void main() {
 
     if (road < 1.0) {
       vec3 light, dark;
-      meadow(w, wide.r, mid.r, past, light, dark);
+      meadow(w, wide.r, mid.r, past, town, light, dark);
       // Blades at two sizes: real ones close by, and tufts that still show from a hill.
       vec4 blades = texture2D(uBlades, w * 0.47), tufts = texture2D(uBlades, turn * w * 0.11);
       float tip = mix(tufts.r * 1.15, blades.r * 0.62 + tufts.r * 0.5, 0.35 + 0.45 * near);
@@ -269,8 +300,30 @@ void main() {
         green = grass;
         sky = mix(0.95, sky, grass);
       }
-      color *= mix(vec3(1.0), vec3(0.62, 0.7, 0.66), uWet);
+      if (cliff > 0.0) {
+        vec2 face;
+        vec3 stone = rock(vPos, up, mid, fine, face);
+        color = mix(color, stone, cliff);
+        M = normalize(mix(M, normalize(up + vec3(face.x, 0.0, face.y)), cliff));
+        green *= 1.0 - cliff;
+        sky = mix(sky, 0.9, cliff);
+      }
+      color *= mix(vec3(1.0), vec3(0.62, 0.7, 0.66), uWet * (1.0 - cliff));
       shine = uWet * 0.1;
+      if (paved > 0.0 && past < 2.4) {
+        // A kerb of long stones, then slabs, then the lawn.
+        float soft = fwidth(past) + 0.004, behind = smoothstep(2.05 + soft, 2.05 - soft, past) * paved, kerb = smoothstep(0.17 + soft, 0.17 - soft, past);
+        float each_ = mix(1.55, 0.92, kerb), along = abs(fract(s / each_) - 0.5) * each_, joint = smoothstep(0.012 + fwidth(s), 0.0, each_ * 0.5 - along);
+        joint = max(joint * 0.6, smoothstep(0.02 + soft, 0.0, abs(past - 0.17)));
+        float slab = fract(sin(floor(s / each_) * 91.7 + kerb * 13.0) * 437.5);
+        vec3 stone = mix(vec3(0.36, 0.352, 0.33), vec3(0.43, 0.425, 0.405), kerb) * (0.86 + 0.16 * slab) * (0.8 + 0.28 * fine.r + 0.16 * grit.r) * (1.0 - 0.5 * joint * smoothstep(40.0, 12.0, dist));
+        color = mix(color, stone * mix(1.0, 0.5, uWet), behind);
+        M = normalize(mix(M, normalize(up + vec3(crumbs.x, 0.0, crumbs.y) * 0.08), behind));
+        green *= 1.0 - behind;
+        sky = mix(sky, 1.0, behind);
+        shine = mix(shine, uWet * 0.45, behind);
+        blur = mix(blur, 0.7, behind);
+      }
     }
 
     if (road > 0.0) {

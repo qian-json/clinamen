@@ -51,6 +51,8 @@ stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees })
 - **`leftHand`**: people drive on the left. The road's points stay the middle of your own lane, and the other lane is on its right. Lines, worn tracks, verges, marker posts, rail and `addSign` follow. `n` still counts metres to your left, so the paved road runs from `-5.95` to `2.35`.
 - **`middle`**: `'yellow'` for two yellow lines, `'white'` for one of dashes. White with `leftHand`, yellow without. Most of the world outside the Americas has white.
 - **`hills`**: 0 is flat to a clean horizon, 1 is hill country with mountains far off. Heights in the road itself (`road.z`) are drawn either way, up and down 10% on all five surfaces.
+- **`land`**: the shape of the real land, as a function that gives the height in metres for a spot in the simulation's metres, or null. Its zero is the same as `road.z`. Measured heights a few metres off are fine, because the land is moved to meet the road. The road always keeps its own heights, the first 12 m beside it stay nearly level for a car that slides off, and from there the ground climbs in a cutting or falls away in a bank until it meets the land. Where hairpins lie closer together than that, each gets less, and where they'd overlap they end at a wall halfway. Points 10 to 20 m apart are enough. It reaches 900 m from the road, so hills drawn farther out should come up from under it there. `hills` does nothing with it.
+- **`town`**: 1 is mown lawns, a kerb, a pavement and street trees, and no marker posts. Give one number, or a function for a spot, and it fades over about 24 m. The pavement shows from about a half.
 - **`pines`**: up to 0.1 is only leafy trees, 1 only conifers, 0.5 the usual mix. In winter the leafy ones are bare.
 - **`dry`**: 1 is desert: dusty ground, scrub and hardly a tree, on every road that isn't white. `dry` already thins out the trees, and `trees` from the climate goes on top of that.
 - **`woods`**: `(x, y) => number`, 0 to 1, for where the map has real woods. Trees stand thick there, right up to the road and inside the bend, and a third as many as usual everywhere else. Leave it out for the usual stands and clearings.
@@ -66,7 +68,7 @@ stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees })
 - **Futures:** up to 200 drives. Saved ones are warm white and unbroken. Lost ones are red and break into pieces after they leave the lane. `highlight: index` makes one stand out. `stage.futureAt(x, y)` says which one is under the pointer.
 - **Signs:** `stage.addSign({ s: 24, face: { arrow: 'left', plate: '25 MPH' } })`. Use `words: 'BRAKE\nHERE'` in place of the arrow. The result has `set(face)`, `moveTo(s)` and `dispose()`.
 - **HTML labels:** place them in `stage.onDrawn(() => { stage.toPage(x, y, height, out); ... })`. It runs after the camera has moved. In `onFrame` they'd trail one picture behind.
-- **Changing roads:** `setRoad` holds up the page for about 0.2 s on a single curve and 0.6 s on 2 km of hills. `await stage.loadRoad(road)` does it in pieces and keeps the old road up until the new one is ready. Set the drive and the car after it.
+- **Changing roads:** `setRoad` holds up the page for about 0.3 s. `await stage.loadRoad(road)` does it in pieces of about 7 ms and keeps the old road up until the new one is ready, so no picture shows half a road. Set the drive and the car after it. Nothing is drawn before the first road: the trees are grown and every shader is built then, which takes about a second, and `loadRoad` waits for that too.
 - **Looks** are plain data. Make your own: `{ ...looks.blueHour, fog: 0.004, snowfall: 0.4 }`. Angles count from the road's direction just before the curve.
 - **Scenery:** `stage.setRoad(road, { trees: 0.5, house: false, rail: false, poles: false, seed: 3 })`. Same road and seed, same trees.
 - **What a car can hit:** marker posts fold over when the car reaches them, and stand up again when time goes back. The rail, the poles and the trees stand farther out the tighter the bend is, 10 m past the road on an 80 m curve, so a car doing up to 60 mph stops short of them. Faster than that, turn the rail off. Signs from `addSign` don't fold, so keep them out of the way.
@@ -88,14 +90,16 @@ stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees })
 | `props/`, `sign.ts` | posts that fold, rail, poles, wires, house, signs |
 | `effects/` | flakes, rain, beams, tracks and spray, light trails |
 | `mirror.ts`, `shadows.ts`, `surroundings.ts` | what ice and wet asphalt show, what blocks the sun, what the car's paint reflects |
+| `pieces.ts` | doing long work a piece at a time |
 | `resolution.ts`, `detail.ts` | how many pixels and how much detail this machine can manage |
 | `camera.ts`, `carriage.ts`, `carSize.ts` | shots and gliding between them, sitting the car on uneven ground, and how big it is |
 
-Four things worth knowing before changing it.
+Five things worth knowing before changing it.
 
 - The road strip and the wide terrain overlap and wear the same material, which depends only on world position, so you can't see where one ends.
-- That material exists five times: one for each kind of ground with everything else left out, and one that can mix them, used only while the road is changing. All are built before the first picture, because building one later holds up the page.
-- Anything that lies on the ground must get its height from `ground/heights.ts`.
+- That material exists five times: one for each kind of ground with everything else left out, and one that can mix them, used only while the road is changing. All are built before the first picture, in the background, because building one later holds up the page.
+- Anything that takes longer than a few milliseconds while a road is built is a generator that pauses with `yield` (`pieces.ts`). Keep it that way, and swap in what it made only at the very end of `build`.
+- Anything that lies on the ground must get its height from `ground/heights.ts`. With real land that's `ground/land.ts` underneath, which works out a fine grid beside the road once and then only reads from it. The last 5 m of the strip and the fields lie on top of each other, so there the fields stay 0.3 m lower and have smaller cells. Without that, a field's big flat cells cut across the strip's hollows.
 - Grass and splashes have no places of their own. They look up where they stand in a small picture of the strip (`stripMap`), so they cost the processor nothing and a new road needs no new ones.
 
 Rain is the slowest of the five: the road is drawn twice for its reflections, the lamps are on, and spray covers spray. Time that one, sliding, from the chase shot, before adding anything. The tests are in `tests/world.test.ts`.
