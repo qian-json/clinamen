@@ -7,7 +7,7 @@ import { Random } from '../src/core/sim/random';
 import { makeCurve, roadLength } from '../src/core/sim/road';
 import { findWayOut } from '../src/core/sim/search';
 import { machineFor } from '../src/core/sim/machine';
-import { centreRoom, project, trackOf } from '../src/core/sim/track';
+import { centreRoom, laneAt, project, trackOf } from '../src/core/sim/track';
 import { F, STRIDE, type CarSpec, type CarState, type Drive, type Road, type Setup } from '../src/core/sim/types';
 import { STARTERS } from '../src/core/cars';
 import { tilted } from './simHelpers';
@@ -26,7 +26,7 @@ const PIECES = 12;
 /** One ideal drive. The numbers say where to be across the lane, piece by piece, and all spare grip brakes. */
 function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array, body?: CarSpec): { worst: number; path: CarState[] } {
   const full = grip * 9.81;
-  const room = centreRoom(road.lane, machineFor(body));
+  const machine = machineFor(body);
   const { pullX, pullY } = trackOf(road);
   const end = Math.min(road.curve.end + 10, roadLength(road) - 5);
   const path: CarState[] = [];
@@ -34,7 +34,7 @@ function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array, 
   let worst = -Infinity;
   for (let k = 0; k < 3000; k++) {
     if (k % 10 === 0) path.push({ ...car });
-    worst = Math.max(worst, Math.abs(car.n) - room);
+    worst = Math.max(worst, Math.abs(car.n) - centreRoom(laneAt(road, car.s), machine));
     const done = (car.s - start.s) / (end - start.s);
     if (worst > 2) return { worst: worst + 2 - done, path };
     if (done >= 1 || car.u < 0.3) return { worst, path };
@@ -152,6 +152,15 @@ describe('the proof against an ideal car', () => {
     const { proof, ideal, path } = duel(road, 12.5, 0.16, undefined, 0.5);
     expect(ideal).toBeGreaterThanOrEqual(proof - 0.5);
     for (const moment of path) expect(isHopeless(road, moment, 0.16)).toBe(false);
+  });
+
+  it('is never beaten in a hairpin, where the lane is wider', () => {
+    for (const [mph, grip, radius] of [[25, 0.43, 8], [16, 0.2, 6], [35, 0.8, 12]]) {
+      const road = makeCurve({ radius, angleDeg: 170, lead: 120, left: radius !== 6 });
+      const { proof, ideal, path } = duel(road, mph * 0.44704, grip, undefined, 0.5);
+      expect(ideal).toBeGreaterThanOrEqual(proof - 0.5);
+      for (const moment of path) expect(isHopeless(road, moment, grip)).toBe(false);
+    }
   });
 
   it('holds for a narrow car and a wide truck, each in its own room', () => {

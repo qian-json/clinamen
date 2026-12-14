@@ -2,7 +2,7 @@ import { advance, CAR, DT, engineForce, FRONT_SLIP, peakSlip, REAR_SLIP } from '
 import { cruiseGas, isAtRest, overTheLine, run, type Ask, type Hands } from './drive';
 import { machineFor, USUAL, type Machine } from './machine';
 import type { Random } from './random';
-import { isClear, isSpinning, isSteady, locate, nearestIndex, slowingRoom, trackOf, usePace, type Track } from './track';
+import { isClear, isSpinning, isSteady, locate, laneAt, nearestIndex, slowingRoom, trackOf, usePace, type Track } from './track';
 import { STRIDE, type CarState, type Drive, type Plan, type Road, type Setup, type Stretch } from './types';
 import { G } from './units';
 
@@ -194,7 +194,7 @@ export function planHands(track: Track, plan: Plan, grip: number, machine: Machi
   let calm: Stretch | null = null;
   return (c, chi, time, dt, ask) => {
     if (!isTurn(time, dt)) return;
-    if (Math.abs(c[10]) > track.road.lane / 2) {
+    if (Math.abs(c[10]) > laneAt(track.road, c[9]) / 2) {
       // Out of the lane, the plan is over. Anyone would be on the brakes.
       ask.gas = 0;
       ask.brake = 0.5;

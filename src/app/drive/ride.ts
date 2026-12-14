@@ -1,6 +1,6 @@
 /** The car on the road, live: somebody else at the wheel until the first touch, then you, with a little help to stay in the lane. */
 import {
-  CAR, carefulDriver, DT, driveWith, F, G, holdSpeed, machineFor, ordinaryDriver, overLine, sensibleDriver, startState, STRIDE, takeWheel,
+  CAR, carefulDriver, DT, driveWith, F, G, holdSpeed, laneAt, machineFor, ordinaryDriver, overLine, sensibleDriver, startState, STRIDE, takeWheel,
   type Ask, type CarState, type Drive, type Hands,
 } from '../../core/sim';
 import type { Pull } from './control';
@@ -73,7 +73,7 @@ const between = (low: number, high: number, x: number) => Math.max(0, Math.min(1
 
 /** `show` plays the drive the sign asks for. Otherwise whoever is at the wheel hasn't seen the sign. */
 export function startRide(course: Course, show: boolean): Ride {
-  const { road, setup, slow, from, most: allowed } = course, { curve, lane } = road;
+  const { road, setup, slow, from, most: allowed } = course, { curve } = road;
   const player = takeWheel(road, startState(road, setup, from), setup);
   const machine = machineFor(setup.car, setup.surface);
   const { state: car } = player, shown: CarState = { ...car };
@@ -179,6 +179,7 @@ export function startRide(course: Course, show: boolean): Ride {
   }
 
   function judge(): void {
+    const lane = laneAt(road, car.s);
     const drift = car.u > 2 ? Math.abs(Math.atan2(car.v, car.u)) : 0;
     if (entry === null && car.s >= curve.start) entry = car.u;
     if (overLine(car.n, chi(), road.kappa[Math.min(road.n - 1, Math.round(car.s / road.ds))], lane, machine) > 0) outAt ??= time;

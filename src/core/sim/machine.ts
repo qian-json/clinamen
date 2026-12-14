@@ -50,8 +50,11 @@ export const CAR = {
   nose: 2.1,
   tail: 2.4,
 
-  /** Biggest front wheel angle, and how fast hands can turn it (about 600 degrees a second at the steering wheel). */
-  maxSteer: 0.55,
+  /**
+   * Biggest front wheel angle, from turning circles: a radius of 5.5 m for a Toyota RAV4 and 47.8 ft across for a long
+   * Ford F-150 [17, 18] both come to about 0.59. And how fast hands can turn it (about 600 degrees a second at the steering wheel).
+   */
+  maxSteer: 0.58,
   steerRate: 0.7,
   /** Seconds from no pedal to full pedal. */
   pedalTime: 0.2,

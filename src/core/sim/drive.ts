@@ -172,8 +172,8 @@ function moveOn(
   dt: number,
   machine: Machine = USUAL,
 ): void {
-  const { lane } = track.road;
-  const i = track.hilly ? nearestIndex(track.road, c[F.s]) : 0;
+  const i = nearestIndex(track.road, c[F.s]);
+  const lane = track.lane[i];
   const pullX = track.hilly ? track.pullX[i] : 0;
   const pullY = track.hilly ? track.pullY[i] : 0;
   if (Math.abs(c[F.n]) < lane / 2 - machine.width / 2) {
@@ -186,8 +186,10 @@ function moveOn(
   advance(c, steer, brake, gas, grip, dt, front, rear, machine, pullX, pullY);
 }
 
-export const overTheLine = (track: Track, c: Float64Array, chi: number, machine: Machine = USUAL): number =>
-  overLine(c[F.n], chi, track.road.kappa[nearestIndex(track.road, c[F.s])], track.road.lane, machine);
+export function overTheLine(track: Track, c: Float64Array, chi: number, machine: Machine = USUAL): number {
+  const i = nearestIndex(track.road, c[F.s]);
+  return overLine(c[F.n], chi, track.road.kappa[i], track.lane[i], machine);
+}
 
 /** True once the car has come to rest and would stay there. */
 export const isAtRest = (track: Track, c: Float64Array, grip: number, machine: Machine): boolean =>

@@ -21,7 +21,7 @@ export interface Road {
   kappa: Float64Array;
   /** Height above the start. All zero when unknown. */
   z: Float64Array;
-  /** Width of the lane, in metres. */
+  /** Width of the lane, in metres. Tight bends are wider: `laneAt` says how wide. */
   lane: number;
   /** Distance along the road where the curve we care about starts and ends. */
   curve: { start: number; end: number; radius: number; left: boolean };

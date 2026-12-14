@@ -2,13 +2,13 @@ import { DT } from './car';
 import { holdSpeed, Ride, startState, type Ask } from './drive';
 import { carefulDriver, ordinaryDriver, type Driver } from './driver';
 import { sensibleDriver } from './goodRun';
-import { machineFor, type Machine } from './machine';
+import { CAR, machineFor, type Machine } from './machine';
 import { extendBack } from './road';
 import {
   bendAhead, bendBehind, CALM, curveSpeed, easily, gentleGas, hard, limitsBefore, NOTICE, onSign, pedalRoom, pedalsFor, READY, slowFrom, spare, straightOn, type Slowing,
 } from './sensible';
 import { leastGrip } from './surfaces';
-import { gradeAt, nearestIndex, trackOf, withoutClimbs, type Track } from './track';
+import { gradeAt, laneAt, nearestIndex, trackOf, withoutClimbs, type Track } from './track';
 import { F, type EarlierBend, type Ending, type Parts, type Road, type Setup, type SlowDown } from './types';
 import { G, mphToMps } from './units';
 
@@ -68,6 +68,7 @@ function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_C
   // What a sign would say, but never less than someone does who's fine already.
   const shown = Number.isFinite(limit) ? Math.max(sign, Math.min(speed, limit)) : speed;
   const unsure = say({ ...UNSURE, speed: shown });
+  if (tooTight(track, machine)) return say({ ...UNSURE, speed: shown, why: 'notFound' });
   if (like < CRAWL) return unsure;
 
   const calm = CALM * speed;
@@ -99,6 +100,24 @@ function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_C
   const parts: Parts = { notice: late, slowing, spare: target - from - late - slowing, after: start - target };
   return say({ kind: 'slow', speed: curve, start: from, tooLate, ...(bend ? { bend } : {}), parts, care: care.bends }, late, arrive);
 }
+
+/**
+ * Is the lane drawn tighter than this car can turn at any speed? On the inside of some hairpins the map's line is that
+ * sharp. The real road isn't, and what it's like we don't know. A wide lane makes up for some of it, down to TURNS.
+ */
+function tooTight({ road }: Track, { wheelbase }: Machine): boolean {
+  const tightest = (TURNS * wheelbase) / Math.tan(CAR.maxSteer);
+  for (let i = nearestIndex(road, road.curve.start); i <= nearestIndex(road, road.curve.end); i++) {
+    if (Math.abs(road.kappa[i]) * tightest > 1) return true;
+  }
+  return false;
+}
+/** Share of the car's own tightest turn. */
+const TURNS = 0.8;
+
+/** Do the tyres have plenty left in this tight bend? Then it's the room that's missing, and not the grip. */
+const holdsEasily = (road: Road, speed: number, grip: number): boolean =>
+  laneAt(road, road.curve.start) > road.lane && speed ** 2 / road.curve.radius < 0.5 * grip * G;
 
 /** Metres it takes to get from one speed to another just before a spot, the way people usually brake. */
 function roomToSlow(track: Track, spot: number, from: number, to: number, slow: Slowing): number {
@@ -154,7 +173,7 @@ export function roughSlowDown(road: Road, setup: Setup): SlowDown {
   const answer = byFormula(setup);
   if (answer.kind !== 'unsure') return answer;
   const worksAt = slowerSpeeds(setup).find((speed) => byFormula({ ...setup, speed }).kind !== 'unsure') ?? null;
-  return { ...answer, nobody: nobodyCould(road, setup), usual: onlyUsual(byFormula({ ...setup, least: setup.grip })), worksAt };
+  return { ...answer, nobody: answer.why === 'tooSlippery' && nobodyCould(road, setup), usual: onlyUsual(byFormula({ ...setup, least: setup.grip })), worksAt };
 }
 
 /** The full answer: the same formulas, driven by the simulated car. */
@@ -178,7 +197,7 @@ export function* slowDownInSteps(road: Road, setup: Setup): Generator<void, Slow
     break;
   }
   const usual = setup.least === undefined ? onlyUsual(yield* planned(road, { ...setup, least: setup.grip })) : null;
-  return { ...answer, nobody: nobodyCould(road, setup), usual, worksAt };
+  return { ...answer, nobody: answer.why === 'tooSlippery' && nobodyCould(road, setup), usual, worksAt };
 }
 
 /** Speeds to try below the one that has no answer, in steps of a sign, highest first. */
@@ -240,7 +259,14 @@ function* planned(short: Road, setup: Setup): Generator<void, SlowDown, void> {
       // Too fast for our own curve. There's nothing lower than one step to put on a sign, and when several steps down
       // don't help either, it isn't the speed: it's too slippery to hold the car there.
       slower++;
-      if (setup.step && (answer.speed <= setup.step * 1.01 || slower > 3)) return { ...UNSURE, speed: answer.speed };
+      if (setup.step && (answer.speed <= setup.step * 1.01 || slower > 3)) {
+        // Right out of a tight bend it can be the speed in that one.
+        if (laneAt(road, road.curve.start) <= road.lane || care.bends < 0.7) {
+          return { ...UNSURE, speed: answer.speed, why: holdsEasily(road, answer.speed, bad.grip) ? 'notFound' : 'tooSlippery' };
+        }
+        care.bends *= 0.9;
+        continue;
+      }
       care.own *= 0.97;
       // A sign above the speed they come with has to drop below it before anything changes.
       care.lower += setup.step ? 1 + Math.max(0, Math.floor((answer.speed - setup.speed) / setup.step + 1e-6)) : 1;
@@ -361,7 +387,7 @@ export function ignoring(road: Road, setup: Setup, from = road.curve.start - SET
   for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += DT) {
     hands(ride.c, ride.chi, time, DT, ask);
     ride.move(ask);
-    if (ride.spun || Math.abs(ride.c[F.n]) > road.lane / 2) return 'crash';
+    if (ride.spun || Math.abs(ride.c[F.n]) > laneAt(road, ride.c[F.s]) / 2) return 'crash';
   }
   return ride.leftLaneAt === null ? 'round' : 'wide';
 }

@@ -1,7 +1,7 @@
 import { engineForce } from './car';
 import { CAR, type Machine } from './machine';
 import { leastGrip } from './surfaces';
-import { centreRoom, gradeAt, nearestIndex, type Track } from './track';
+import { centreRoom, gradeAt, laneAt, nearestIndex, type Track } from './track';
 import { F, type EarlierBend, type Setup } from './types';
 import { G, mphToMps } from './units';
 
@@ -180,7 +180,7 @@ export const pedalRoom = (speed: number): number => (speed * CAR.pedalTime) / 2;
  * turns very little, so it goes nearly straight until the body reaches the line.
  */
 export const straightOn = (track: Track, machine: Machine): number =>
-  Math.sqrt(2 * track.road.curve.radius * Math.max(0, centreRoom(track.road.lane, machine)));
+  Math.sqrt(2 * track.road.curve.radius * Math.max(0, centreRoom(laneAt(track.road, track.road.curve.start), machine)));
 
 /** The last spot to act from, and the point of the bend that decided it, or null when it was our own curve. */
 export interface Spot {

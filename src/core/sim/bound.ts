@@ -56,7 +56,9 @@ interface Scene {
   s: number;
   /** Strongest push the ideal car has, m/s². */
   push: number;
+  /** How far the centre of the car can be from the middle of an ordinary lane, and of the widest there is on this road, metres. */
   room: number;
+  most: number;
   /** How much longer the inside edge can make each metre of progress count. */
   stretch: number;
   /** How far the real edge can poke out between road points, metres. */
@@ -75,7 +77,8 @@ function sceneOf(track: Track, state: CarState, grip: number, car?: CarSpec): Sc
   // car half the bend squared, worked out from `overLine`. The rest covers the moments between two time steps.
   const hair = (0.6 * (machine.width * Math.max(machine.nose, machine.tail) ** 2)) / (1.85 * 2.4 ** 2);
   const room = centreRoom(road.lane, machine) + 0.005 + hair * tightest * tightest;
-  const stretch = 1 / Math.max(0.5, 1 - tightest * room);
+  const most = room + (track.lane.reduce((widest, lane) => Math.max(widest, lane)) - road.lane) / 2;
+  const stretch = 1 / Math.max(0.5, 1 - tightest * most);
   let top2 = speed2;
   let steepest = 0;
   if (track.hilly) {
@@ -83,7 +86,7 @@ function sceneOf(track: Track, state: CarState, grip: number, car?: CarSpec): Sc
     for (let i = Math.max(0, Math.floor(state.s / road.ds) - 1); i <= last; i++) {
       const pull = Math.hypot(track.pullX[i], track.pullY[i]);
       steepest = Math.max(steepest, pull);
-      if (track.grade[i] < 0) top2 += 2 * pull * road.ds * (1 + tightest * room);
+      if (track.grade[i] < 0) top2 += 2 * pull * road.ds * (1 + tightest * most);
     }
   }
   return {
@@ -98,6 +101,7 @@ function sceneOf(track: Track, state: CarState, grip: number, car?: CarSpec): Sc
     s: state.s,
     push: (Math.max(grip * G, steepest) + machine.air * top2) * 1.001,
     room,
+    most,
     stretch,
     sag: (road.ds * road.ds * tightest) / 6 + 0.001,
   };
@@ -122,7 +126,7 @@ function hillUntil(scene: Scene, t: number): Hill {
   for (let again = 0; again < 2; again++) {
     const cx = scene.x + scene.vx * t + 0.5 * hill.x * t * t;
     const cy = scene.y + scene.vy * t + 0.5 * hill.y * t * t;
-    const near = 0.5 * (scene.push + hill.off) * t * t + scene.room + road.ds;
+    const near = 0.5 * (scene.push + hill.off) * t * t + scene.most + road.ds;
     let i = last;
     while (i > first && Math.hypot(road.x[i] - cx, road.y[i] - cy) > near) i--;
     if (i + 2 >= last) break;
@@ -153,10 +157,10 @@ function hillOver({ pullX, pullY }: Track, first: number, last: number): Hill {
  * would have coasted. Infinity when there is no such spot, which is a proof all by itself.
  */
 function lowestInLane(scene: Scene, hill: Hill, t: number, wx: number, wy: number): number {
-  const { road, cos, sin } = scene.track;
+  const { road, cos, sin, lane } = scene.track;
   const cx = scene.x + scene.vx * t + 0.5 * hill.x * t * t;
   const cy = scene.y + scene.vy * t + 0.5 * hill.y * t * t;
-  const near = 0.5 * (scene.push + hill.off) * t * t + scene.room + road.ds;
+  const near = 0.5 * (scene.push + hill.off) * t * t + scene.most + road.ds;
   const along = reachable(scene, t) + road.ds;
   const first = Math.max(0, Math.floor((scene.s - along) / road.ds));
   const last = Math.min(road.n - 1, Math.ceil((scene.s + along) / road.ds));
@@ -166,7 +170,8 @@ function lowestInLane(scene: Scene, hill: Hill, t: number, wx: number, wy: numbe
     const dy = road.y[i] - cy;
     if (dx * dx + dy * dy > near * near) continue;
     const across = wy * cos[i] - wx * sin[i];
-    const value = wx * dx + wy * dy - (across < 0 ? -across : across) * scene.room;
+    const room = scene.room + (lane[i] - road.lane) / 2;
+    const value = wx * dx + wy * dy - (across < 0 ? -across : across) * room;
     if (value < lowest) lowest = value;
   }
   return lowest;

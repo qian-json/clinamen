@@ -7,7 +7,7 @@ import { G } from './units';
  *
  * SAVED means all of this:
  * 1. The whole car body (a rectangle, 4.5 m by 1.85 m for the usual car) stays inside the lane the entire
- *    time. The body may reach LINE past the lane edge, about the width of a painted line, so a tyre may
+ *    time. The lane is a bit wider in tight bends (see `laneAt`). The body may reach LINE past the lane edge, about the width of a painted line, so a tyre may
  *    touch the line.
  * 2. It doesn't spin.
  * 3. It ends well: the car stops, or it gets past the end of the curve in control (see `isClear`), or the
@@ -28,6 +28,8 @@ export interface Track {
   cos: Float64Array;
   sin: Float64Array;
   length: number;
+  /** Width of the lane at each point, metres. */
+  lane: Float64Array;
   /** Past here the curve counts as behind you. */
   clearAt: number;
   /** Highest speed squared that still leaves room to slow for everything ahead, for `paceGrip`. */
@@ -60,6 +62,7 @@ function trackWith(road: Road, grade: Float64Array | null): Track {
     cos,
     sin,
     length,
+    lane: widthsOf(road),
     clearAt: Math.min(road.curve.end + 10, length - 5),
     pace: new Float64Array(road.n),
     paceGrip: Number.NaN,
@@ -153,6 +156,32 @@ export function locate(track: Track, c: Float64Array): number {
   }
 }
 
+/** How wide the lane is at a spot, metres. This and `overLine` are the rule for who's still in their lane. */
+export const laneAt = (road: Road, s: number): number => trackOf(road).lane[nearestIndex(road, s)];
+
+/**
+ * Tight bends are built wider, because a car needs more room there and nobody steers like a ruler. French road design
+ * makes a lane 25 / radius metres wider in a hairpin, buses and lorries included [15]. Ours starts from nothing at a
+ * radius of 25 m, so it's always less than that, and it stops growing at 5 m, where the rule ends. It narrows back over
+ * TAPER metres, which is shorter than road builders take [16].
+ */
+function widthsOf({ lane, kappa, n, ds }: Road): Float64Array {
+  const widths = new Float64Array(n).fill(lane);
+  const reach = Math.ceil(TAPER / ds);
+  for (let i = 0; i < n; i++) {
+    const wider = WIDER * (Math.min(1 / TIGHTEST, Math.abs(kappa[i])) - 1 / ORDINARY);
+    if (wider <= 0) continue;
+    for (let k = Math.max(0, i - reach); k <= Math.min(n - 1, i + reach); k++) {
+      widths[k] = Math.max(widths[k], lane + wider * (1 - (Math.abs(k - i) * ds) / TAPER));
+    }
+  }
+  return widths;
+}
+const WIDER = 25;
+const ORDINARY = 25;
+const TIGHTEST = 5;
+const TAPER = 25;
+
 export function nearestIndex(road: Road, s: number): number {
   const i = Math.floor(s / road.ds + 0.5);
   return i < 0 ? 0 : i >= road.n ? road.n - 1 : i;
@@ -236,7 +265,7 @@ export function isSteady(track: Track, c: Float64Array, chi: number, grip: numbe
   const drift = u * (chi + slide);
   const away = Math.abs(drift);
   const reach = c[10] * Math.sign(drift) + 0.6 * away + (drift * drift) / (0.7 * grip * G);
-  return reach < centreRoom(track.road.lane, machine) - 0.15;
+  return reach < centreRoom(laneAt(track.road, c[9]), machine) - 0.15;
 }
 
 /** The curve is behind the car and it's still in control. */

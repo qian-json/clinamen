@@ -277,6 +277,29 @@ describe('where to start slowing down', () => {
     expect(slow(slowDown(road, setupFor())).bend).toBeUndefined();
   });
 
+  it('has an answer for every hairpin a car can drive, in every car, and drives it', () => {
+    for (const { spec: car } of STARTERS) {
+      for (const radius of [6, 8, 12]) {
+        const hairpin = makeCurve({ radius, angleDeg: 175, lead: 500, left: true });
+        for (const surface of ['dry', 'rain', 'snow'] as const) {
+          const setup = { ...setupFor({ mph: 37, surface, car }), step: mphToMps(5) };
+          const answer = slow(slowDown(hairpin, setup));
+          for (const day of [setup, { ...setup, grip: worstGrip(setup.grip, surface) }]) {
+            expect(makesIt(hairpin, day, sensibleDriver(setup, answer), answer.start - 50)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('says it is not sure, at once and on every road, when the lane is drawn tighter than a car can turn', () => {
+    const impossible = makeCurve({ radius: 2.5, angleDeg: 170, lead: 300, left: false });
+    for (const surface of ['dry', 'snow'] as const) {
+      const answers = [roughSlowDown(impossible, setupFor({ surface })), slowDown(impossible, setupFor({ surface }))];
+      for (const answer of answers) expect(answer).toMatchObject({ kind: 'unsure', why: 'notFound', nobody: false, usual: null, worksAt: null });
+    }
+  });
+
   it('says what the distance is for, in parts that add up to it', () => {
     const winding = joined(makeCurve({ radius: 25, angleDeg: 60, lead: 500, left: true }), makeCurve({ radius: 90, angleDeg: 70, lead: 90, left: false }));
     for (const on of [road, winding, tilted(curveOf(120, 60), -0.05)]) {

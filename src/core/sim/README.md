@@ -24,7 +24,7 @@ Use the road's real shape and hills. All spots are metres along the road, the sa
 - **`tooLate` equal to `road.curve.start`** means they'd stay in their lane without slowing at all.
 - **`fine`** means this speed already suits the curve and the last seconds before it. `speed` is what a sign would say, never less than they're doing.
 - **`parts`** says what the metres from `start` to our curve are for: `notice` (2.5 seconds, less when there's little to slow down), `slowing` on a usual day, `spare` for a worse day, and `after`, from an earlier bend to our curve. They add up to exactly that distance. `spare` is usually 0 on a dry road, where comfort asks for more than the worst day does.
-- **`unsure`** means there's nothing to put on a sign that would hold on the worst day. `why` is `tooSlippery` when the tyres can't do it, as on a hill nearly as steep as the worst ice can hold a car on, and `notFound` when the simulated car kept leaving its lane. `nobody` is true when even a perfect foot on the brake 1.5 km ahead wouldn't get the car round that day. `usual` is the answer for a usual day, if there is one, and `worksAt` is the highest lower speed that has a real answer. Often there's none: slower doesn't help on a hill the tyres can't hold.
+- **`unsure`** means there's nothing to put on a sign that would hold on the worst day. `why` is `tooSlippery` when the tyres can't do it, as on a hill nearly as steep as the worst ice can hold a car on, and `notFound` when it's something else: the simulated car kept leaving its lane, or the map draws it tighter than that car can turn. `nobody` is true when even a perfect foot on the brake 1.5 km ahead wouldn't get the car round that day. `usual` is the answer for a usual day, if there is one, and `worksAt` is the highest lower speed that has a real answer. Often there's none: slower doesn't help on a hill the tyres can't hold.
 - **`setup.step`** puts every speed on a sign at the nearest of its steps, at least one, and the whole answer is worked out for that speed. When the nearest one doesn't work out on a bad day it's the step below. `start` still moves smoothly as the speed they come with changes.
 
 `sim.ignoring(road, setups, from)` says how it ends for someone who holds their speed and only steers, once for each setup: `round`, `wide` (a wheel over the line) or `crash` (half the car out of its lane, or sliding sideways). Give it one setup for each surface, with the same speed, and the `from` of the real drive.
@@ -51,6 +51,8 @@ For a change of only a few mph the 2.5 seconds shrink, down to nothing for no ch
 **Hills.** Heights come from surveys with a point every 10 to 30 m, a few metres off, so a slope is taken over 120 m of road and capped at 10%. Every way down counts in full. A climb counts as level: it would help, but not surely enough to shorten a warning. The drive itself feels both.
 
 **The full answer** lets the simulated car drive it: a sensible driver on a usual day and on the worst one, and the late one who stamps on the brake. All of them must stay in their lane with 20 cm to spare, and the sensible one has to be down to the sign's speed when the curve begins, give or take 2 mph. If that fails, it's worked out again: a step less on the sign, a little less speed in the bends before, or a little less trust in the brakes, whichever went wrong. The instant answer is the same formulas without the drive.
+
+**Hairpins.** Real tight bends are built wider than the road before them, so the lane is too: 25 / radius metres, less 1, between 25 m and 5 m of radius, and back to 3.6 m over 25 m of road. That's always a bit less than French road design gives [15, 16]. From a radius of 25 m up nothing is different. `laneAt(road, s)` gives the width, and everything that asks who's still in their lane uses it. In bends like that people look less far ahead, and the wheels turn as far as real ones do [17, 18]. Where the map draws a lane tighter than 80% of the car's own tightest turn, no number would mean anything, and the answer is `notFound`.
 
 ### What moves it
 
@@ -93,6 +95,10 @@ The same again for other cars and tyres, on 60 of those curves at 25, 35, 45 and
 ### Checked against real signs
 
 Utah's road agency surveyed the signs on its highways. At 154 of its curve signs, drawn at random, our dry-road sign is within 5 mph of the real one 136 times (88%), and on average 0.2 mph lower. Always guessing the same speed gets at most 40%. The rules for which sign belongs to which curve, and what's left out, were written down before any result was seen, and nothing in the model was changed after. On a smaller set from OpenStreetMap, 32 signs in Vermont and Pennsylvania, it's 25 of 32 (78%), about 4 mph too high on average, and "10 under the limit" does as well there. This tests the speed on the sign, not the distance before it, and not snow or ice. `check/` has the rules, the worst misses, every sign and the script. It isn't part of the site.
+
+### Checked on hairpins
+
+159 bends tighter than 30 m on Lombard Street, Snake Alley, the Stelvio, Trollstigen and the Transfagarasan, both ways, with their real heights. Coming at 60 km/h, an SUV gets an answer at 146 of them on dry road and in rain, and at 145 on snow. At the other 13, all on the inside of hairpins on the Stelvio, the map draws the lane at a radius of 1 to 3 m, and the answer is `notFound`. In 4,240 answers on all five surfaces, flat and with hills, for an SUV, a small car and a pickup, nobody who obeys leaves the lane on a usual day or the worst one.
 
 ## Too late, and the last chance
 
@@ -226,5 +232,9 @@ All opened in December 2026. For 8, 13 and 14 only the abstract. 1, 5, 7 and 9 w
 12. Tyre Reviews at Test World, republished by Wheel-Size. https://www.wheel-size.com/articles/testing-winter-summer-and-all-season-tires-different-temperatures/
 13. Forkenbrock, Flick and Garrott, SAE 1999-01-1287. https://saemobilus.sae.org/content/1999-01-1287
 14. Braking on Dry Pavement and Gravel With and Without ABS, SAE 2010-01-0066. https://saemobilus.sae.org/content/2010-01-0066
+15. Ciampa and Olita, Mountain Roads' Geometric Design, Infrastructures 7(9), 2022, quoting the French standards for hairpins: a lane of 3.5 + 25 / radius metres, and 30 instead of 25 from 10 m down to 5. https://www.mdpi.com/2412-3811/7/9/112
+16. WSDOT Design Manual, chapter 1240: widening tapers of 1:25 up to 6 ft and 1:15 above. https://wsdot.wa.gov/publications/manuals/fulltext/M22-01/1240.pdf
+17. Toyota RAV4 technical specifications, 2024: 5.5 m at the tyre, wheelbase 2.69 m. https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/241127-RAV4-Tech-Specs.pdf
+18. Ford F-150 technical specs, 2024: 47.8 ft with the 145.4 inch wheelbase. https://fromtheroad.ford.com/content/dam/fordmediasite/us/en/library/2024/specs/2024-Ford-F-150-Technical-Specs.pdf
 
 Tests: `npx vitest run tests/sim`.
