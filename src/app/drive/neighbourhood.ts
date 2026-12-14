@@ -1,7 +1,6 @@
 /**
- * What really stands around a curve: side streets, buildings and woods. It comes from the
- * same map squares as the road. The road into the curve is drawn straight here (approach.ts), so everything beside it is
- * moved along, and a side street meets the road just as far from the curve as it really does.
+ * What really stands around a curve: side streets, buildings and woods. It comes from the same map squares as the road,
+ * and the road is drawn as it really is, so everything stands where it really stands.
  */
 import type { RealCurve } from '../../core/road';
 import { DEEP_ZOOM, flatGrid, TILE_UNITS, toLatLon, toUnits, type Point } from '../../core/road/geo';
@@ -40,29 +39,24 @@ const ON_ROAD = 9;
 const STEP = 6;
 const WIDTHS: Record<RoadKind, number> = { motorway: 11, trunk: 9, primary: 9, secondary: 8, tertiary: 7.5, minor: 6.5, service: 4.5 };
 
-/** Puts a spot near the real road where it belongs beside the drawn one. Null when it's too far off to matter. */
-type Move = (p: Point) => { x: number; y: number; s: number; n: number; turn: number } | null;
+/** How far along the road a spot is, and how far beside it. Null when it's too far off to matter. */
+type Find = (p: Point) => { s: number; n: number } | null;
 
-function mover(real: Road, drawn: Road): Move {
-  const extra = drawn.curve.start - real.curve.start;
-  const last = (real.n - 1) * real.ds;
+function finder(road: Road): Find {
+  const last = (road.n - 1) * road.ds;
   return (p) => {
     let [near, least] = [0, Infinity];
-    for (let i = 0; i < real.n; i += 4) {
-      const gap = (real.x[i] - p.x) ** 2 + (real.y[i] - p.y) ** 2;
+    for (let i = 0; i < road.n; i += 4) {
+      const gap = (road.x[i] - p.x) ** 2 + (road.y[i] - p.y) ** 2;
       if (gap < least) [near, least] = [i, gap];
     }
     if (least > (ASIDE + 40) ** 2) return null;
-    const { s, n } = project(real, p.x, p.y, near * real.ds);
-    if (s < -BEFORE || s > Math.min(last + 60, real.curve.end + AFTER) || Math.abs(n) > ASIDE) return null;
-    // From the curve on, the drawn road is the real one.
-    if (s >= real.curve.start) return { ...p, s: s + extra, n, turn: 0 };
-    const at = pointOn(drawn, s + extra, n);
-    return { x: at.x, y: at.y, s: s + extra, n, turn: at.psi - pointOn(real, Math.max(0, s)).psi };
+    const { s, n } = project(road, p.x, p.y, near * road.ds);
+    return s < -BEFORE || s > Math.min(last + 60, road.curve.end + AFTER) || Math.abs(n) > ASIDE ? null : { s, n };
   };
 }
 
-/** A line with a point at least every few metres, so it bends with the road it's moved along. */
+/** A line with a point at least every few metres, so none of it slips past the road unseen. */
 function* fine(points: ArrayLike<number>, toScene: (x: number, y: number) => Point): Generator<Point> {
   let from = toScene(points[0], points[1]);
   yield from;
@@ -89,8 +83,8 @@ const areaOf = (p: readonly Point[]) => p.reduce((sum, a, i) => {
   return sum + (a.x * b.y - b.x * a.y) / 2;
 }, 0);
 
-/** Everything around a curve, or null when the map can't be had. `real` is the curve's own road and `drawn` the one in the scene. */
-export async function fetchNeighbourhood(curve: RealCurve, real: Road, drawn: Road, signal: AbortSignal): Promise<Neighbourhood | null> {
+/** Everything around a curve, or null when the map can't be had. `real` is the curve's own road, without anything added in front. */
+export async function fetchNeighbourhood(curve: RealCurve, real: Road, signal: AbortSignal): Promise<Neighbourhood | null> {
   if (!curve.at || navigator.onLine === false) return null;
   const middle = pointOn(real, (real.curve.start + real.curve.end) / 2);
   const grid = flatGrid(curve.at);
@@ -109,11 +103,11 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, drawn: Ro
       const [tile, buildings] = await Promise.all([loadTile(DEEP_ZOOM, column, row, signal), buildingsOf(column, row, signal).catch(() => [])]);
       return { roads: tile.roads, woods: tile.woods, buildings };
     }));
-    const move = mover(real, drawn);
+    const find = finder(real);
     const toMap = (p: Point) => toUnits(grid.toLatLon({ x: p.x - middle.x, y: p.y - middle.y }));
     return {
-      streets: streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, move),
-      buildings: buildingsFrom(found.flatMap((one) => one.buildings), toScene, move),
+      streets: streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, find),
+      buildings: buildingsFrom(found.flatMap((one) => one.buildings), toScene, find),
       woods: woodsBeside(found.flatMap((one) => one.woods), real, toMap),
     };
   } catch {
@@ -121,10 +115,10 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, drawn: Ro
   }
 }
 
-function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, move: Move): SideStreet[] {
+function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, find: Find): SideStreet[] {
   const moved = lines.map((line) => {
-    const spots = [...fine(line.points, toScene)].map(move);
-    const along = spots.filter((spot) => spot && Math.abs(spot.n) < ON_ROAD).length * STEP;
+    const spots = [...fine(line.points, toScene)].map((p) => ({ p, at: find(p) }));
+    const along = spots.filter(({ at }) => at && Math.abs(at.n) < ON_ROAD).length * STEP;
     return { line, spots, along, isOwn: along > 45 || line.name === own || line.refs.includes(own) };
   });
   // Streets that meet a motorway nearly always pass over or under it.
@@ -137,12 +131,9 @@ function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: numbe
       if (piece.length > 2) streets.push({ line: piece, width: WIDTHS[line.kind] });
       piece = [];
     };
-    let before: ReturnType<Move> = null;
-    for (const spot of spots) {
-      const apart = before && spot ? Math.hypot(spot.x - before.x, spot.y - before.y) : 0;
-      if (!spot || apart > STEP * 3 || Math.abs(spot.n) < least) keep();
-      if (spot && Math.abs(spot.n) >= least) piece.push({ x: spot.x, y: spot.y });
-      before = spot;
+    for (const { p, at } of spots) {
+      if (!at || Math.abs(at.n) < least) keep();
+      else piece.push(p);
     }
     keep();
   }
@@ -171,18 +162,28 @@ function within(ring: Int32Array, x: number, y: number): boolean {
   return odd;
 }
 
-function buildingsFrom(rings: readonly Float64Array[], toScene: (x: number, y: number) => Point, move: Move): Building[] {
+function buildingsFrom(rings: readonly Float64Array[], toScene: (x: number, y: number) => Point, find: Find): Building[] {
   return rings.flatMap((ring) => {
-    const outline: Point[] = [];
+    const corners: Point[] = [];
     // The last point repeats the first.
-    for (let i = 0; i + 3 < ring.length; i += 2) outline.push(toScene(ring[i], ring[i + 1]));
-    const centre = { x: outline.reduce((sum, p) => sum + p.x, 0) / outline.length, y: outline.reduce((sum, p) => sum + p.y, 0) / outline.length };
-    const to = move(centre);
-    if (!to || outline.length < 3) return [];
-    const [c, s] = [Math.cos(to.turn), Math.sin(to.turn)];
-    // Moved in one piece, so its walls stay straight.
-    const corners = outline.map(({ x, y }) => ({ x: to.x + (x - centre.x) * c - (y - centre.y) * s, y: to.y + (x - centre.x) * s + (y - centre.y) * c }));
-    const area = areaOf(corners);
-    return [{ corners: area < 0 ? corners.reverse() : corners, area: Math.abs(area) }];
+    for (let i = 0; i + 3 < ring.length; i += 2) corners.push(toScene(ring[i], ring[i + 1]));
+    const centre = { x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length, y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length };
+    const walls = straightened(corners);
+    if (walls.length < 3 || !find(centre)) return [];
+    const area = areaOf(walls);
+    return [{ corners: area < 0 ? walls.reverse() : walls, area: Math.abs(area) }];
   });
+}
+
+/** The same outline without the corners nobody would see. Some are drawn with a point every metre, and then no wall is long enough for a window. */
+function straightened(corners: readonly Point[]): Point[] {
+  const kept = [...corners];
+  for (let i = 0; i < kept.length && kept.length > 3;) {
+    const [a, p, b] = [kept[(i + kept.length - 1) % kept.length], kept[i], kept[(i + 1) % kept.length]];
+    const long = Math.hypot(b.x - a.x, b.y - a.y);
+    const off = long ? Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / long : Infinity;
+    if (off < 0.35) kept.splice(i, 1);
+    else i++;
+  }
+  return kept;
 }

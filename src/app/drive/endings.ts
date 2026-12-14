@@ -1,18 +1,23 @@
 /** The one line at the end of a drive. The crash has its own, painted on the road. */
+import type { SurfaceId } from '../../core/sim';
 import { speedNumber } from '../units';
 
-export type Ending = 'made' | 'shown' | 'stopped' | 'spun' | 'crashed' | 'off';
+export type Ending = 'made' | 'gotAway' | 'shown' | 'stopped' | 'stuck' | 'spun' | 'steered' | 'crashed' | 'off';
 
-/** `entry` is the speed at the curve and `wanted` the sign's, m/s. `before` is true when the curve is still ahead. */
-export function lineFor(ending: Ending, entry: number, wanted: number, before: boolean): string {
+const ON: Record<SurfaceId, string> = { dry: 'On a dry road', rain: 'In the rain', gravel: 'On gravel', snow: 'On snow', ice: 'On ice' };
+
+/** `entry` is the speed at the curve, m/s. `before` is true when the curve is still ahead. `worse` is the road that would have got them. */
+export function lineFor(ending: Ending, entry: number, before: boolean, worse: SurfaceId | null): string {
   const at = `${speedNumber(entry)} at the curve.`;
-  if (ending === 'shown') return `That’s it. ${at}`;
-  if (ending === 'stopped') return before ? 'You stopped too early.' : 'You stopped in the curve.';
-  if (ending === 'spun') return 'You spun.';
-  if (ending === 'off') return 'You slid off.';
-  if (ending === 'crashed') return 'You’d already crashed here.';
-  // The sign leaves room for a worse day than this one, so faster can work too. It just isn't a plan.
-  if (entry > wanted * 1.15 + 0.5) return `Made it this time. ${at}`;
-  if (entry < wanted * 0.6) return `Made it, very slowly. ${at}`;
-  return `Made it. ${at}`;
+  switch (ending) {
+    case 'made': return `Made it. ${at}`;
+    case 'gotAway': return worse ? `Made it. ${ON[worse]} you’d have crashed.` : `Made it. ${at}`;
+    case 'shown': return `That’s it. ${at}`;
+    case 'stopped': return before ? 'You stopped before the curve.' : 'You stopped in the curve.';
+    case 'stuck': return 'Too slippery to get up this hill.';
+    case 'spun': return 'You spun.';
+    case 'steered': return 'You steered off the road.';
+    case 'off': return 'You slid off.';
+    case 'crashed': return 'You’d already crashed here.';
+  }
 }

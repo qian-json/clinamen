@@ -258,7 +258,7 @@ export function createTable(options: TableOptions): Table {
         model.setHills(relief.hills);
         model.setClimate(climateAt(at.lat, at.lon, relief.altitude), middle);
       }) : Promise.resolve();
-      void Promise.all([fetchNeighbourhood(next.curve, real, real, signal), within(PATIENCE, high)]).then(([found]) => {
+      void Promise.all([fetchNeighbourhood(next.curve, real, signal), within(PATIENCE, high)]).then(([found]) => {
         if (signal.aborted) return;
         around = found ? { streets: found.streets, buildings: found.buildings, woods: found.woods } : NOTHING;
         model.setAround(around);

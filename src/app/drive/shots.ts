@@ -1,9 +1,24 @@
 /** Every place the camera goes. It never cuts while you're in here, so these are all stops on one long move. */
 import { MathUtils, Spherical, Vector3 } from 'three';
 import type { Framing, Shot, Stage, Subject } from '../../core/world';
+import { noise2 } from '../../core/world/random';
 
 /** Tall pictures have the buttons under the car, wide ones beside it. */
-export interface Frame { tall: boolean }
+export interface Frame {
+  tall: boolean;
+  /** Rough ground under the car, 0 to 1. */
+  shake: number;
+}
+
+/** A hand that can't quite hold the camera still. */
+function shaken(out: Framing, { shake }: Frame, seconds: number): void {
+  if (!shake) return;
+  const by = (seed: number, pace: number) => noise2(seconds * pace, seed, 9) * shake;
+  out.eye.y += by(1, 13) * 0.16;
+  out.look.y += by(2, 11) * 0.3;
+  out.look.x += by(3, 10) * 0.22;
+  out.look.z += by(4, 10) * 0.22;
+}
 
 export interface Glider {
   /** With `along`, what the camera sees now is carried along with the car first, for a shot that was tied to a spot the car is leaving. */
@@ -100,6 +115,7 @@ export function behind(frame: Frame): Shot {
     out.eye.x += Math.sin(car.travel) * swing * 5;
     out.eye.z += Math.cos(car.travel) * swing * 5;
     out.fov = 46 + Math.abs(swing) * 16;
+    shaken(out, frame, seconds);
   };
 }
 
@@ -111,17 +127,17 @@ export const arriving = (frame: Frame): Shot => (out, car) => {
 
 /** Round the curve and gone: a little higher, with the road ahead. */
 export const lifted = (frame: Frame): Shot => (out, car) => {
-  trail(out, car, car.road, frame.tall ? 15 : 13.5, frame.tall ? 9 : 6.8, 12, -0.6);
+  trail(out, car, car.road, frame.tall ? 15 : 14, frame.tall ? 9 : 7, 12, frame.tall ? -0.6 : -2.4);
   out.fov = 44;
 };
 
 /** Over the car and the words painted on the road after it. `nose` is how far the paint starts ahead of the car's middle. */
-export const overPaint = (frame: Frame, nose: number): Shot => (out, car, seconds) => {
+export const overPaint = (frame: Frame, nose: number, leftHand: boolean): Shot => (out, car, seconds) => {
   // A last slow push, and then it's still.
   const push = 1.2 * (1 - Math.exp(-seconds * 0.9));
   trail(out, car, car.road, (frame.tall ? 14.5 : 14) - push, frame.tall ? 14 : 8.8, nose + (frame.tall ? 5 : 8.5), 0);
-  const c = Math.cos(car.road), s = Math.sin(car.road), aside = frame.tall ? 1.8 : 1.5;
-  // The words are as wide as the road, and the middle of that is to the left of the car.
+  const c = Math.cos(car.road), s = Math.sin(car.road), aside = (frame.tall ? 1.8 : 1.5) * (leftHand ? -1 : 1);
+  // The words are as wide as the road, and the middle of that is on the far side of the car.
   for (const point of [out.eye, out.look]) {
     point.x -= s * aside;
     point.z -= c * aside;
@@ -131,7 +147,7 @@ export const overPaint = (frame: Frame, nose: number): Shot => (out, car, second
 
 /** After it has gone wrong: from behind the spot where it left the lane, with the car wherever it ended up beyond it. */
 export function aftermath(spot: { x: number; y: number; h: number; heading: number }, frame: Frame): Shot {
-  return (out, car) => {
+  return (out, car, seconds) => {
     const dx = car.at.x - spot.x, dz = car.at.z + spot.y, far = Math.hypot(dx, dz);
     const along = far > 4 ? Math.atan2(-dz, dx) : spot.heading, c = Math.cos(along), s = Math.sin(along);
     // A fast one goes a long way, so the camera comes after it.
@@ -139,5 +155,6 @@ export function aftermath(spot: { x: number; y: number; h: number; heading: numb
     out.eye.set(spot.x - c * back, spot.h + (frame.tall ? 6.4 : 4.6), -spot.y + s * back);
     out.look.set(spot.x + c * reach, spot.h + 0.3, -spot.y - s * reach);
     out.fov = 44;
+    shaken(out, frame, seconds);
   };
 }

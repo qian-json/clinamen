@@ -11,7 +11,7 @@ const SIZE = 0.32;
 const ASIDE = 4.3;
 
 export interface Post {
-  stand(road: Road, s: number, speed: number, heightAt: (x: number, y: number, near: number) => number): void;
+  stand(sign: { road: Road; s: number; speed: number; left: boolean; leftHand: boolean }, heightAt: (x: number, y: number, near: number) => number): void;
   hide(): void;
   /** True while it's still coming up. */
   step(seconds: number): boolean;
@@ -23,10 +23,9 @@ export function createPost(scene: Scene): Post {
   sign.size = SIZE;
   scene.add(sign.object);
   return {
-    stand(road, s, speed, heightAt) {
-      const at = pointOn(road, s, -ASIDE);
-      // The same rounding as on the table.
-      sign.say(speedNumber(Math.max(0, speed - 0.2)), speedUnit(), road.curve.left);
+    stand({ road, s, speed, left, leftHand }, heightAt) {
+      const at = pointOn(road, s, leftHand ? ASIDE : -ASIDE);
+      sign.say(speedNumber(speed), speedUnit(), left);
       sign.stand(at.x, at.y, heightAt(at.x, at.y, s), at.psi, Math.PI / 2 - at.psi);
       sign.show(true);
     },

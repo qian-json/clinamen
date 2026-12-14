@@ -6,11 +6,13 @@
   position: fixed; z-index: 2; inset: 0; overflow: hidden; color: var(--ink); background: #14212b;
   font: 500 17px/1.35 'Overpass Variable', 'Overpass', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; touch-action: none;
-  opacity: 1; transition: opacity 0.32s;
+  opacity: 1; will-change: opacity; transition: opacity 0.32s;
 }
 .drive[hidden], .drive [hidden] { display: none; }
 /* Getting ready behind whatever is showing now, or on its way out. */
 .drive.out { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.32s, visibility 0s 0.32s; }
+/* Ready, and lying over the table where nobody can see it, so the browser has every layer made by the time it opens. */
+.drive.ready { opacity: 0.002; visibility: visible; transition: none; }
 .drive *, .drive *::before { box-sizing: border-box; margin: 0; }
 .drive button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 .drive :focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px var(--ink); }
@@ -56,6 +58,8 @@
 .drive-end { position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); max-width: calc(100% - 2 * var(--edge)); display: grid; justify-items: start; gap: 18px; pointer-events: none; }
 .drive-line { padding: 16px 22px 10px; border-radius: 14px; color: #fff; background: var(--ink); font-size: clamp(26px, 2.9vw, 42px); font-weight: 800; line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; font-variant-numeric: tabular-nums; }
 .drive-line:empty { display: none; }
+/* While somebody is shown how, the way out of that goes where the picture of the keys was. */
+[data-act='drive'] .drive-end { left: 50%; right: auto; translate: -50% 0; }
 /* These words are on the road already. */
 [data-act='late'] .drive-line { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .drive-buttons { display: flex; gap: 10px; }
@@ -74,10 +78,10 @@
   .drive-speed { left: 50%; bottom: auto; top: calc(14px + env(safe-area-inset-top)); translate: -50% 0; padding: 16px 18px 9px; }
   .drive-speed b { font-size: 68px; }
   .drive-hint { bottom: calc(84px + env(safe-area-inset-bottom)); width: 190px; margin-left: -95px; }
-  .drive-end { left: 16px; right: 16px; bottom: calc(34px + env(safe-area-inset-bottom)); max-width: none; justify-items: stretch; gap: 10px; }
+  .drive-end { left: 16px; right: 16px; bottom: calc(52px + env(safe-area-inset-bottom)); max-width: none; justify-items: stretch; gap: 10px; }
   .drive-line { font-size: 27px; text-align: center; }
   .drive-buttons button { flex: 1; padding-inline: 10px; }
-  .drive-credit { right: auto; left: 50%; translate: -50% 0; white-space: nowrap; }
+  .drive-credit { right: auto; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); justify-content: center; font-size: 10px; }
 }
 /* A phone on its side. */
 @media (max-height: 520px) and (orientation: landscape) {

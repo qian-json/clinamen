@@ -18,11 +18,13 @@ const [NEAR, FAR] = [420, 15_000];
 const TRUE = 2200;
 const REACH = 3200;
 
-interface Spot { x: number; y: number }
+interface Spot { x: number; y: number; z: number }
 
 export interface Hills {
-  /** `middle` is where the curve's middle sits in the simulation's metres, and `from` is where the drawn road begins. */
-  build(land: Land, at: LatLon, middle: Spot, from: Spot): void;
+  /**
+   * `middle` is where the curve's middle sits in the simulation's metres, `along` some spots on the whole drawn road.
+   * `pines` is the share of conifers in the woods. */
+  build(land: Land, at: LatLon, pines: number, middle: Spot, along: readonly Spot[]): void;
   clear(): void;
 }
 
@@ -39,7 +41,8 @@ const VERTEX = /* glsl */ `
   }`;
 
 const FRAGMENT = /* glsl */ `
-  uniform vec3 uGrass, uGrassDark, uNeedle, uNeedleDark;
+  uniform vec3 uGrass, uGrassDark, uNeedle, uNeedleDark, uLeaf, uLeafDark;
+  uniform float uPines, uDry;
   varying vec3 vSlope, vPos;
   varying vec2 vLand;
   float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -76,9 +79,10 @@ const FRAGMENT = /* glsl */ `
     // Nobody asked the map where the woods are. Most hills have some, and less of it up high.
     // At the edges they thin out tree by tree.
     float thick = smoothstep(0.34, 0.62, noise(world / 640.0) * 0.6 + noise(world / 210.0) * 0.4 + 0.06 - max(0.0, vPos.y - 260.0) * 0.0009);
-    float woods = smoothstep(-0.14, 0.14, thick * 1.3 - 0.12 - (noise(world / 11.0) * 0.6 + noise(world / 5.0) * 0.4));
+    float woods = smoothstep(-0.14, 0.14, thick * 1.3 - 0.12 - uDry * 0.9 - (noise(world / 11.0) * 0.6 + noise(world / 5.0) * 0.4));
     float crowns = noise(world / 9.0) * 0.5 + noise(world / 4.0) * 0.5;
-    vec3 trees = mix(uNeedleDark * 0.7, uNeedle, smoothstep(0.25, 0.7, crowns)) * mix(1.0, 1.25, uWinter);
+    vec3 needles = mix(uNeedleDark * 0.7, uNeedle, smoothstep(0.25, 0.7, crowns)), leaves = mix(uLeafDark * 0.75, uLeaf, smoothstep(0.25, 0.7, crowns));
+    vec3 trees = mix(leaves, needles, smoothstep(0.0, 0.5, uPines + (noise(world / 60.0) - 0.5) * 0.5)) * mix(1.0, 1.25, uWinter);
     albedo = mix(albedo, trees, woods * 0.9);
     vec3 c = albedo * (skyLight(n) + uKey * max(0.0, dot(n, uKeyDir)));
     // As hazy as the stage's own land where that ends, and then fading slower than fog this thick would have it, or
@@ -101,10 +105,9 @@ export function createHills(scene: Scene, low: boolean): Hills {
   };
   return {
     clear,
-    build(land, at, middle, from) {
+    build(land, at, pines, middle, along) {
       clear();
       const home = toUnits(at), unit = metresPerUnit(at.lat), level = land(home.x, home.y);
-      const back = { x: from.x - middle.x, y: from.y - middle.y };
       const count = SPOKES * RINGS;
       const [position, about, slope] = [new Float32Array(count * 3), new Float32Array(count * 2), new Float32Array(count * 3)];
       const rises = new Float32Array(count);
@@ -114,14 +117,17 @@ export function createHills(scene: Scene, low: boolean): Hills {
         const r = radius[j];
         for (let i = 0; i < SPOKES; i++) {
           const [east, north] = [turn[i][0] * r, turn[i][1] * r];
-          // Near the road, all of it, the land eases down to the flat the cars drive on.
-          const along = Math.max(0, Math.min(1, (east * back.x + north * back.y) / (back.x ** 2 + back.y ** 2)));
-          const away = Math.hypot(east - back.x * along, north - back.y * along);
+          // Near the road, all of it, the land goes under the stage's own, which lies level with the road.
+          let [away, lies] = [Infinity, 0];
+          for (const spot of along) {
+            const gap = Math.hypot(middle.x + east - spot.x, middle.y + north - spot.y);
+            if (gap < away) [away, lies] = [gap, spot.z];
+          }
           const part = Math.min(1, Math.max(0, (away - NEAR) / 650));
           const eased = part * part * (3 - 2 * part);
           const [x, y] = [home.x + east / unit, home.y - north / unit];
           const k = j * SPOKES + i;
-          rises[k] = (land(x, y) - level) * eased - 14 * (1 - eased);
+          rises[k] = middle.z + (land(x, y) - level) * eased + (lies - middle.z - 14) * (1 - eased);
           const drawn = r < TRUE ? r : TRUE + (1 - Math.exp((TRUE - r) / 4500)) * REACH;
           position.set([middle.x + (east * drawn) / r, (rises[k] * drawn) / r, -(middle.y + (north * drawn) / r)], k * 3);
           about.set([r, r / drawn], k * 2);
@@ -153,7 +159,7 @@ export function createHills(scene: Scene, low: boolean): Hills {
       g.setAttribute('land', new BufferAttribute(about, 2));
       g.setAttribute('slope', new BufferAttribute(slope, 3));
       g.setIndex(new BufferAttribute(index, 1));
-      mesh = new Mesh(g, stageLight(scene, low).material({ side: DoubleSide, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
+      mesh = new Mesh(g, stageLight(scene, low).material({ side: DoubleSide, own: { uPines: { value: pines } }, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
       mesh.frustumCulled = false;
       scene.add(mesh);
     },

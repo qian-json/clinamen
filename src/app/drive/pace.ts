@@ -4,12 +4,12 @@
  */
 
 /** Longest the way from the sign to the curve should feel, in seconds. A shorter one is left alone. */
-const LONGEST = 8;
+const LONGEST = 6;
 /** The last seconds before the curve are always real, even if that makes the longest ways a little longer. */
-const SHORTEST = 2;
-const FASTEST = 4;
+const SHORTEST = 1.6;
+const FASTEST = 6;
 /** A crawling car may go by faster, as long as it looks like no more than this, in m/s. */
-const LOOKS = 40, CRAWLING = 8;
+const LOOKS = 60, CRAWLING = 12;
 
 /** How long the way takes when time runs `left / calm` times as fast, with `left` seconds still to go. */
 export function felt(way: number, calm: number): number {

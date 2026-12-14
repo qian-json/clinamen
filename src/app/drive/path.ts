@@ -10,6 +10,14 @@ export function pointOn({ x, y, psi, ds, n: count }: Road, s: number, n = 0): { 
   return { x: x[k] + (x[k + 1] - x[k]) * part - Math.sin(way) * n, y: y[k] + (y[k + 1] - y[k]) * part + Math.cos(way) * n, psi: way };
 }
 
+/** The paved edges of the road, in metres left of the middle of your lane. The other lane is on your left, or on your right where people drive on the left. */
+export interface Paved { right: number; left: number }
+const SHOULDER = 0.55;
+export const pavedOn = ({ lane }: Road, leftHand: boolean): Paved => {
+  const [near, far] = [lane / 2 + SHOULDER, lane * 1.5 + SHOULDER];
+  return leftHand ? { right: -far, left: near } : { right: -near, left: far };
+};
+
 const SMOOTH = ['x', 'y', 'psi', 'u', 'v', 'r', 'steer', 's', 'n'] as const;
 
 /** A drive between two of its frames, so 50 frames a second still look smooth on a faster screen. */

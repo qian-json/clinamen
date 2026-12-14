@@ -86,6 +86,8 @@ export function createTrips(options: TripOptions): Trips {
   let laid: { visit: TableVisit; ready: Promise<void> } | null = null;
   /** The same for the drive. */
   let fuelled: { visit: TableVisit; ready: Promise<void> } | null = null;
+  /** The road someone switched to in the drive, for its table to show when they come back. */
+  let switched: { curve: RealCurve; surface: SurfaceId } | null = null;
 
   /** Each screen can take the keyboard when it opens. */
   function add(element: HTMLElement): void {
@@ -118,6 +120,14 @@ export function createTrips(options: TripOptions): Trips {
           home();
           options.onLast();
         };
+      },
+      onSurface(surface) {
+        if (want.place !== 'drive') return;
+        const visit = { ...want.visit, surface };
+        want = here = { place: 'drive', visit };
+        switched = { curve: visit.curve, surface };
+        history.replaceState(page(), '', addressOf(want));
+        options.onSurface(surface);
       },
     });
     add(made.element);
@@ -189,6 +199,10 @@ export function createTrips(options: TripOptions): Trips {
     if (said) {
       const curve = opened.get(id ?? 0)?.curve ?? said.visit.curve;
       want = { place: said.driving ? 'drive' : 'table', visit: { ...said.visit, curve, name: curve.name, place: curve.place } };
+      if (want.place === 'table' && switched?.curve === curve) {
+        want.visit.surface = switched.surface;
+        history.replaceState(page(), '', addressOf(want));
+      }
     } else {
       want = { place: 'map' };
       if (location.hash.length > 1) {
@@ -196,6 +210,7 @@ export function createTrips(options: TripOptions): Trips {
         history.replaceState({}, '', addressOf(want));
       }
     }
+    switched = null;
     void settle();
   }
   addEventListener('popstate', follow);

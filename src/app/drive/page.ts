@@ -25,6 +25,6 @@ const drive = createDrive({
   },
 });
 document.body.append(drive.element);
-await go();
+if (!asked.has('wait')) await go();
 // So it can be worked from the console.
 Object.assign(window, { drive });

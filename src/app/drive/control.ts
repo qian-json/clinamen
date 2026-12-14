@@ -1,13 +1,15 @@
 /**
- * Hands on the car. Arrow keys or WASD, or press anywhere and pull: sideways steers, down brakes, up is gas. The ring on
- * screen is all the grip the tyres have, and the dot is what you're asking of them. Pull past it and the car slides.
+ * Hands on the car. Arrow keys or WASD, or press anywhere: pulling sideways steers, down brakes, up is gas, and just
+ * holding on brakes too. The ring on screen is all the grip the tyres have, and the dot is what you're asking of them.
+ * Pull past it and the car slides.
  */
 export interface Control {
   /** What's being asked for, as shares of the grip: to the right, and backwards. */
   readonly pull: { x: number; y: number };
   /** Resolves when no driving key is down, so a held space bar doesn't press a button that just appeared. */
   released(): Promise<void>;
-  start(): void;
+  /** With `onTap`, a press on the picture does that and doesn't take the wheel. The keys still do. */
+  start(onTap?: () => void): void;
   stop(): void;
   update(dt: number): void;
   dispose(): void;
@@ -20,6 +22,9 @@ const PAST = 1.35;
 /** What a key asks for by itself, and what each gets when steering and braking share the grip. */
 const ALONE = 0.95, SHARED = 0.7;
 
+/** A finger that hasn't moved this far, in pixels, for this long, in ms, is pressing the brake. */
+const STILL = 9, HELD = 140;
+
 const KEYS: Record<string, 'left' | 'right' | 'gas' | 'brake'> = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', Space: 'brake',
 };
@@ -30,7 +35,8 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
   const dot = ring.firstElementChild as HTMLElement;
   const over = new AbortController(), { signal } = over;
   let on = false, touched = false;
-  let press: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
+  let press: { id: number; x: number; y: number; dx: number; dy: number; since: number; pulled: boolean } | null = null;
+  let tap: (() => void) | undefined;
   let waiting: (() => void)[] = [];
 
   const first = () => {
@@ -40,7 +46,8 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
   };
   const down = (e: PointerEvent) => {
     if (!on || press || e.button > 0) return;
-    press = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+    if (tap) return tap();
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, since: performance.now(), pulled: false };
     pad.setPointerCapture(e.pointerId);
     const box = pad.getBoundingClientRect();
     ring.style.left = `${e.clientX - box.left}px`;
@@ -50,6 +57,7 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
   };
   const move = (e: PointerEvent) => {
     if (press?.id !== e.pointerId) return;
+    press.pulled ||= Math.hypot(e.clientX - press.x, e.clientY - press.y) > STILL;
     const dx = (e.clientX - press.x) / RADIUS, dy = (e.clientY - press.y) / RADIUS, far = Math.max(1, Math.hypot(dx, dy) / PAST);
     press.dx = dx / far;
     press.dy = dy / far;
@@ -91,7 +99,8 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
   return {
     pull,
     released: () => (held.size ? new Promise((done) => waiting.push(done)) : Promise.resolve()),
-    start() {
+    start(onTap) {
+      tap = onTap;
       on = true;
       touched = false;
       press = null;
@@ -107,7 +116,8 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
     update(dt) {
       const turn = (has('right') ? 1 : 0) - (has('left') ? 1 : 0), foot = (has('brake') ? 1 : 0) - (has('gas') ? 1 : 0);
       const each = turn && foot > 0 ? SHARED : ALONE;
-      const x = press ? press.dx : turn * each, y = press ? press.dy : foot * each;
+      const pressing = press && !press.pulled && performance.now() - press.since > HELD;
+      const x = press ? press.dx : turn * each, y = pressing ? ALONE : press ? press.dy : foot * each;
       // A finger is followed at once. A key turns the wheel over about a third of a second.
       pull.x += (x - pull.x) * (1 - Math.exp(-dt * (press ? 22 : 7)));
       pull.y += (y - pull.y) * (1 - Math.exp(-dt * (press ? 22 : 12)));
