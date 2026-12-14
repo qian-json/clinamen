@@ -16,7 +16,7 @@ import { makeTrails, type FuturesOptions } from './effects/trails';
 import { makeGround, type Ground, type Town } from './ground/heights';
 import type { Land } from './ground/land';
 import { groundMaterial } from './ground/material';
-import { headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
+import { edgeAt, headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
 import { freeWidth, makeRibbon, NOWHERE, stripMap } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
@@ -479,7 +479,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   function stand(sign: PlacedSign, { s, side = ground?.path.leftHand ? 'left' : 'right', out = 2 }: SignSpot) {
     if (!ground) return;
     const { path } = ground, sign_ = side === 'left' ? 1 : -1;
-    const n = side === 'left' ? path.left + out : path.right - out;
+    const n = edgeAt(path, s, sign_) + sign_ * out;
     const p = pointAt(path, s, n, { x: 0, y: 0, psi: 0 });
     sign.object.position.set(p.x, ground.on(s, n, p.x, p.y), -p.y);
     sign.object.rotation.y = p.psi + Math.PI + 0.1 * sign_;

@@ -1,13 +1,13 @@
 import { DataTexture, type BufferAttribute, type InstancedBufferGeometry, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
-import { driveWith, F, makeCurve, mphToMps, ordinaryDriver, startState, STRIDE, type Drive, type Road } from '../src/core/sim';
+import { driveWith, F, laneAt, makeCurve, mphToMps, ordinaryDriver, startState, STRIDE, type Drive, type Road } from '../src/core/sim';
 import { SIZES } from '../src/core/car/sizes';
 import { SURFACES } from '../src/core/sim/surfaces';
 import { makeCarSize } from '../src/core/world/carSize';
 import { makeTrace, replay } from '../src/core/world/effects/trace';
 import { makeTrails } from '../src/core/world/effects/trails';
-import { makeGround, pastEdge } from '../src/core/world/ground/heights';
-import { besideCar, headingAt, makePath, pointAt, roadHeight, slideRoom } from '../src/core/world/ground/path';
+import { makeGround } from '../src/core/world/ground/heights';
+import { asUsual, besideCar, edgeAt, headingAt, makePath, pastEdge, pointAt, roadHeight, slideRoom } from '../src/core/world/ground/path';
 import { columnAt, freeWidth, makeRibbon, MAP_COLUMNS, stripMap } from '../src/core/world/ground/ribbon';
 import { makeTerrain } from '../src/core/world/ground/terrain';
 import { climateAt } from '../src/core/world/climate';
@@ -302,7 +302,7 @@ describe('the real land', () => {
     const near = Array.from({ length: position.count }, (_, i) => slope.locate(position.getX(i), -position.getZ(i)).dist < 26);
     for (let i = 0; i < index.count; i += 3) if (near[index.getX(i)]) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) for (const t of [0, 0.5]) {
       const [x, h, z] = (['getX', 'getY', 'getZ'] as const).map((get) => position[get](index.getX(i + a)) * (1 - t) + position[get](index.getX(i + b)) * t);
-      const { s, n } = slope.locate(x, -z), past = pastEdge(alone, n);
+      const { s, n } = slope.locate(x, -z), past = pastEdge(alone, s, n);
       if (s < 0 || s > alone.length || past < 5 || past > 16) continue;
       const over = h - slope.at(x, -z, s, 1);
       above = Math.max(above, over);
@@ -318,6 +318,39 @@ describe('the real land', () => {
       const [x, h, y] = ['getX', 'getY', 'getZ'].map((get) => [0, 1, 2].reduce((sum, k) => sum + position[get as 'getX'](index.getX(i + k)), 0) / 3);
       const { s, n, dist } = ground.locate(x, -y);
       if (dist < 8 && s > 0 && s < path.length && n > path.right + 0.6 && n < path.left - 0.6) expect(h - roadHeight(path, s)).toBeLessThan(-0.05);
+    }
+  });
+});
+
+describe('a tight bend', () => {
+  const tight = (radius: number, left = true) => makeCurve({ radius, angleDeg: 170, lead: 80, left, runout: 80 });
+  it('is paved as wide as the lane counts, on both driving sides', () => {
+    for (const radius of [8, 12, 18]) for (const leftHand of [false, true]) for (const left of [false, true]) {
+      const road = tight(radius, left), path = makePath(road, leftHand), own = leftHand ? 1 : -1;
+      for (let s = 0; s <= path.length; s += 1) {
+        const lane = laneAt(road, s), line = own * (lane / 2);
+        expect(Math.abs(edgeAt(path, s, own)), `${radius} ${s}`).toBeCloseTo(lane / 2 + 0.55, 1);
+        // The painted lines are where the normal road has them: at the edge of your lane, and between the two.
+        expect(asUsual(path, s, line - own * 0.06)).toBeCloseTo(own * 1.74, 1);
+        expect(asUsual(path, s, -line)).toBeCloseTo(-own * 1.8, 1);
+        expect(asUsual(path, s, edgeAt(path, s, 1) + 2)).toBeCloseTo(path.left + 2, 6);
+        // The other lane never runs past the point the bend turns around, and there's always some of it.
+        expect(-own * edgeAt(path, s, -own)).toBeGreaterThan(lane / 2 + 2.9);
+        if (road.kappa[Math.round(s / road.ds)] * -own > 0) expect(-own * edgeAt(path, s, -own)).toBeLessThanOrEqual(radius * 0.8 + 0.01);
+      }
+    }
+  });
+  it('changes nothing from 25 m up', () => {
+    for (const radius of [25, 60]) expect(makePath(tight(radius)).wider).toBe(null);
+    expect(makePath(tight(24)).wider).not.toBe(null);
+  });
+  it('has its bank right behind the wider edge', () => {
+    const path = makePath(tight(8)), ground = makeGround(path, 7), from = { x: 0, y: 0, psi: 0 };
+    for (let s = 0; s <= path.length; s += 2) for (const side of [-1, 1]) {
+      const n = edgeAt(path, s, side) + side * 0.01;
+      pointAt(path, s, n, from);
+      expect(ground.on(s, n, from.x, from.y)).toBeCloseTo(0, 1);
+      expect(ground.on(s, edgeAt(path, s, side) + side * 1.2, from.x, from.y, 1)).toBeGreaterThan(0.15);
     }
   });
 });

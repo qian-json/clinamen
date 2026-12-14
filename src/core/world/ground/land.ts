@@ -1,5 +1,5 @@
 import { mix, noise2, smoothstep } from '../random';
-import { roadHeight, type Path } from './path';
+import { edgeAt, roadHeight, type Path } from './path';
 import type { Valley } from './valley';
 
 /** Height of the real land at a spot, in metres, with the same zero as the road's own heights. Null where nobody knows. */
@@ -19,26 +19,28 @@ const MOVED = [220, 700] as const;
 /** The road goes on past its ends. There it follows the land, but never steeper than this. */
 const STEEPEST = 0.08;
 
-/** Numbers kept for each piece: where it starts, how it runs, one over its length squared, how far the land is off there, and the width of its level strip. */
-const KEPT = 9;
+/** Numbers kept for each piece: where it starts, how it runs, one over its length squared, how far the land is off there, the width of its level strip, and half the width of the road. */
+const KEPT = 10;
 
 /**
  * The real land around a road. Measured heights are a few metres off and far apart, and the road has been smoothed, so
  * the road always wins: the land is moved to meet it, and held back from it on both sides.
  */
 export function makeLand(path: Path, land: Land, seed: number): Valley {
-  const middle = (path.left + path.right) / 2, half = (path.left - path.right) / 2;
-  const centre = (i: number) => [path.x[i] - Math.sin(path.psi[i]) * middle, path.y[i] + Math.cos(path.psi[i]) * middle] as const;
+  const centre = (i: number) => {
+    const s = path.first + i, middle = (edgeAt(path, s, 1) + edgeAt(path, s, -1)) / 2;
+    return [path.x[i] - Math.sin(path.psi[i]) * middle, path.y[i] + Math.cos(path.psi[i]) * middle] as const;
+  };
   carryOn(path, land, centre);
 
   const count = Math.floor((path.count - 1) / PIECE), all = new Float64Array(count * KEPT), off = new Float64Array(count);
   let known = 0;
   for (let k = 0; k < count; k++) {
     const i = k * PIECE, [ax, ay] = centre(i), [bx, by] = centre(i + PIECE), [dx, dy] = [bx - ax, by - ay];
-    const here = land((ax + bx) / 2, (ay + by) / 2);
+    const along = path.first + i + PIECE / 2, here = land((ax + bx) / 2, (ay + by) / 2);
     off[k] = here === null ? NaN : (path.z[i] + path.z[i + PIECE]) / 2 - here;
     if (here !== null) known++;
-    all.set([ax, ay, path.z[i], dx, dy, path.z[i + PIECE] - path.z[i], 1 / (dx * dx + dy * dy || 1), 0, STRIP], k * KEPT);
+    all.set([ax, ay, path.z[i], dx, dy, path.z[i + PIECE] - path.z[i], 1 / (dx * dx + dy * dy || 1), 0, STRIP, (edgeAt(path, along, 1) - edgeAt(path, along, -1)) / 2], k * KEPT);
   }
   // Blended along the road, so a bump in the measurements doesn't become a bump beside it.
   for (let k = 0; k < count; k++) {
@@ -50,7 +52,7 @@ export function makeLand(path: Path, land: Land, seed: number): Valley {
     }
     all[k * KEPT + 7] = weights ? sum / weights : 0;
   }
-  const spare = giveRoom(all, count, half);
+  const spare = giveRoom(all, count);
 
   const pick = (kept: (o: number) => boolean) => {
     const list: number[] = [];
@@ -71,7 +73,7 @@ export function makeLand(path: Path, land: Land, seed: number): Valley {
     for (let o = 0; o < from.length; o += KEPT) {
       const px = x - from[o], py = y - from[o + 1], dx = from[o + 3], dy = from[o + 4];
       const t = Math.min(1, Math.max(0, (px * dx + py * dy) * from[o + 6])), ex = px - dx * t, ey = py - dy * t;
-      const d = Math.max(0, Math.sqrt(ex * ex + ey * ey) - half), z = from[o + 2] + from[o + 5] * t, room = from[o + 8];
+      const d = Math.max(0, Math.sqrt(ex * ex + ey * ey) - from[o + 9]), z = from[o + 2] + from[o + 5] * t, room = from[o + 8];
       const flat = TILT * Math.min(d, room), past = Math.max(0, d - room * set), high = z + flat + up * past, low = z - flat - EMBANKMENT * past;
       if (high < most) { most = high; mostFar = d; }
       if (low > least) { least = low; leastFar = d; }
@@ -146,15 +148,16 @@ function carryOn(path: Path, land: Land, centre: (i: number) => readonly [number
 }
 
 /** Where two stretches of road lie close together, neither gets the full level strip. Returns half the gap between them, for every piece. */
-function giveRoom(all: Float64Array, count: number, half: number): Float64Array {
+function giveRoom(all: Float64Array, count: number): Float64Array {
   const spare = new Float64Array(count);
   for (let k = 0; k < count; k++) {
     let gap = Infinity;
     for (let j = 0; j < count; j += 2) {
       if (Math.abs(j - k) * PIECE < 50) continue;
-      gap = Math.min(gap, (all[j * KEPT] - all[k * KEPT]) ** 2 + (all[j * KEPT + 1] - all[k * KEPT + 1]) ** 2);
+      const apart = Math.hypot(all[j * KEPT] - all[k * KEPT], all[j * KEPT + 1] - all[k * KEPT + 1]);
+      gap = Math.min(gap, apart - all[j * KEPT + 9] - all[k * KEPT + 9]);
     }
-    spare[k] = Math.max(0.3, Math.sqrt(gap) / 2 - half);
+    spare[k] = Math.max(0.3, gap / 2);
     all[k * KEPT + 8] = Math.min(STRIP, spare[k] * 0.5);
   }
   // Narrower little by little, not in steps.

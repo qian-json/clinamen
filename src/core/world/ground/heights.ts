@@ -1,5 +1,5 @@
 import { mix, noise2, smoothstep } from '../random';
-import { locate, roadHeight, type Path, type Spot } from './path';
+import { edgeAt, locate, pastEdge, roadHeight, wideAt, type Path, type Spot } from './path';
 import { makeLand, type Land } from './land';
 import { makeValley, type Valley } from './valley';
 
@@ -32,9 +32,6 @@ const DITCH = 0.17;
 const KERB = 0.13, PAVEMENT = 2.05;
 /** Towns begin and end over this many metres. */
 const FADE = 24;
-
-/** Metres past the paved edge. Negative on the road. */
-export const pastEdge = (path: Path, n: number) => (n < 0 ? path.right - n : n - path.left);
 
 /** How much of a town it is, from 0 to 1: the same everywhere, or for a spot. */
 export type Town = number | ((x: number, y: number) => number);
@@ -87,12 +84,12 @@ export function makeGround(path: Path, seed: number, hills = 1, land?: Land, tow
     real: !!land,
     deep: 1,
     on(s, n, x, y, deep = ground.deep) {
-      const past = pastEdge(path, n);
+      const past = pastEdge(path, s, n);
       return valley(x, y, s, past) + beside(past, s, n < 0 ? -1 : 1, deep) + (past > 0 ? rolling(x, y, past) : 0);
     },
     at(x, y, near, deep = ground.deep) {
       locate(path, x, y, spot, near);
-      const beyond = Math.max(pastEdge(path, spot.n), spot.dist - path.wide);
+      const beyond = Math.max(pastEdge(path, spot.s, spot.n), spot.dist - wideAt(path, spot.s));
       return valley(x, y, spot.s, beyond) + beside(beyond, spot.s, spot.n < 0 ? -1 : 1, deep) + (beyond > 0 ? rolling(x, y, beyond) : 0);
     },
     locate: (x, y, near) => locate(path, x, y, spot, near),
@@ -107,7 +104,7 @@ function townAlong(path: Path, town: Town): Ground['town'] {
   const STEP = 4, ASIDE = 14, reach = FADE / STEP / 2, count = Math.ceil(path.count / STEP);
   const sides = [-1, 1].map((side) => {
     const raw = Array.from({ length: count }, (_, k) => {
-      const i = Math.min(path.count - 1, k * STEP), n = side < 0 ? path.right - ASIDE : path.left + ASIDE;
+      const i = Math.min(path.count - 1, k * STEP), n = edgeAt(path, path.first + i, side) + side * ASIDE;
       return town(path.x[i] - Math.sin(path.psi[i]) * n, path.y[i] + Math.cos(path.psi[i]) * n);
     });
     return Float32Array.from(raw, (_, k) => {

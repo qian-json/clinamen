@@ -1,6 +1,6 @@
 /** Paint on the road: the yellow stretch where you should be slowing down, and the words where it was already too late. */
 import { BufferAttribute, BufferGeometry, CanvasTexture, Color, Mesh, type Scene, type ShaderMaterial, type Texture } from 'three';
-import type { Road } from '../../core/sim';
+import { laneAt, type Road } from '../../core/sim';
 import { END } from '../../core/world/shade';
 import { stageLight } from './light';
 import { pavedOn, pointOn } from './path';
@@ -99,12 +99,12 @@ export function createRoadPaint(scene: Scene, low: boolean, heightAt: HeightAt):
   }
 
   /** A strip of road between two spots along it, with rows close enough to follow a bend. */
-  function strip(mesh: Mesh<BufferGeometry>, road: Road, from: number, to: number, right: number, left: number, across: number): void {
+  function strip(mesh: Mesh<BufferGeometry>, road: Road, from: number, to: number, across: number, sides: (s: number) => readonly [right: number, left: number]): void {
     const rows = Math.max(2, Math.ceil((to - from) / 1.5) + 1), index: number[] = [];
     const position = new Float32Array(rows * across * 3), uv = new Float32Array(rows * across * 2);
-    for (let i = 0; i < rows; i++) for (let j = 0; j < across; j++) {
+    for (let i = 0; i < rows; i++) for (let j = 0, s = from + ((to - from) * i) / (rows - 1), [right, left] = sides(s); j < across; j++) {
       const k = i * across + j, [u, v] = [j / (across - 1), i / (rows - 1)];
-      const s = from + (to - from) * v, p = pointOn(road, s, left + (right - left) * u);
+      const p = pointOn(road, s, left + (right - left) * u);
       position.set([p.x, heightAt(p.x, p.y, s) + 0.035, -p.y], k * 3);
       uv.set([u, v], k * 2);
       if (i && j) index.push(k - across - 1, k - across, k - 1, k - 1, k - across, k);
@@ -123,14 +123,22 @@ export function createRoadPaint(scene: Scene, low: boolean, heightAt: HeightAt):
   };
   return {
     tint(road, from, late, to) {
-      strip(stretch, road, from, to, -road.lane / 2 + 0.1, road.lane / 2 - 0.1, 3);
+      strip(stretch, road, from, to, 3, (s) => {
+        const half = laneAt(road, s) / 2 - 0.1;
+        return [-half, half];
+      });
       stretch.material.uniforms.uLong.value = to - from;
       stretch.material.uniforms.uLate.value = late >= to - NEARLY ? 1e6 : late - from;
     },
     fadeTint: (strength) => show(stretch, strength),
     late(road, s, leftHand) {
-      const { right, left } = pavedOn(road, leftHand);
-      strip(sign, road, s, s + LONG, right + 0.15, left - 0.15, 12);
+      // As wide as the narrowest road it lies on, in the middle of it, so the words keep their shape where the road gets wider.
+      const all = Array.from({ length: 12 }, (_, i) => pavedOn(road, leftHand, s + (LONG * i) / 11));
+      const half = Math.min(...all.map(({ right, left }) => left - right)) / 2 - 0.15;
+      strip(sign, road, s, s + LONG, 12, (at) => {
+        const { right, left } = pavedOn(road, leftHand, at), middle = (left + right) / 2;
+        return [middle - half, middle + half];
+      });
     },
     draw: (part) => show(sign, part),
     dispose() {

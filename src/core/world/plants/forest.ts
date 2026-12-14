@@ -2,8 +2,8 @@ import {
   Color, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, LinearMipmapLinearFilter,
   Matrix4, Mesh, OrthographicCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderTarget, BufferGeometry, type ShaderMaterial, type Texture, type WebGLRenderer,
 } from 'three';
-import { pastEdge, type Ground } from '../ground/heights';
-import { pointAt, slideRoom, type Path } from '../ground/path';
+import type { Ground } from '../ground/heights';
+import { edgeAt, pastEdge, pointAt, slideRoom, wideAt, type Path } from '../ground/path';
 import { mix, noise2, random, smoothstep } from '../random';
 import type { Work } from '../pieces';
 import type { Shade } from '../shade';
@@ -354,7 +354,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
     for (let gy = y0 - FAR; gy < y1 + FAR; gy += step) {
       const x = gx + rnd() * step, y = gy + rnd() * step, dice = rnd(), pick = rnd(), tall = rnd();
       const { s, n, dist } = ground.locate(x, y);
-      const past = Math.max(pastEdge(path, n), dist - path.wide), wood = woods ? woods(x, y) : 0;
+      const past = Math.max(pastEdge(path, s, n), dist - wideAt(path, s)), wood = woods ? woods(x, y) : 0;
       if (past < Math.max(wood > 0.5 ? 6.8 : 8.5, slideRoom(path, s, Math.sign(n)) + 1.5) || past > FAR) continue;
       const stand = smoothstep(-0.12, 0.42, noise2(x / 46, y / 46, seed + 20) + 0.35 * noise2(x / 15, y / 15, seed + 21));
       const loose = amount * openField(s, n) * (0.035 + stand * (0.1 + 0.75 * smoothstep(14, 60, past)));
@@ -380,7 +380,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   if (dry > 0.15) for (let s = path.first + 60; s < path.first + path.count - 60; s += low ? 8 : 5) {
     for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
       const past = Math.max(5.6, slideRoom(path, s, side) + 1) + place() ** 1.6 * 95, along = s + place() * 5, size = 0.7 + place() ** 2 * 1.9, turn = place() * 6.283;
-      const spot = pointAt(path, along, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
+      const spot = pointAt(path, along, edgeAt(path, along, side) + side * past, { x: 0, y: 0, psi: 0 });
       if (place() > dry * (0.25 + 0.5 * smoothstep(-0.3, 0.5, noise2(spot.x / 30, spot.y / 30, seed + 50)))) continue;
       if (ground.locate(spot.x, spot.y).dist < Math.min(past, 8) || inClearing(spot.x, spot.y)) continue;
       out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, along) - 0.06, size, kind: -1, summer: BUSH, turn });
@@ -390,7 +390,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   for (let s = path.first + 120, k = 0; s < path.first + path.count - 120; s += 13, k++) for (const side of [-1, 1]) {
     const built = ground.town(s, side);
     if (built < 0.55 || slideRoom(path, s, side) || (k * 7 + side) % 5 === 0 || noise2(s / 9, side * 5, seed + 70) < dry - 0.45) continue;
-    const spot = pointAt(path, s + noise2(s, side, seed + 71) * 2, side < 0 ? path.right - 3.3 : path.left + 3.3, { x: 0, y: 0, psi: 0 });
+    const along = s + noise2(s, side, seed + 71) * 2, spot = pointAt(path, along, edgeAt(path, along, side) + side * 3.3, { x: 0, y: 0, psi: 0 });
     if (ground.locate(spot.x, spot.y).dist < 5 || inClearing(spot.x, spot.y)) continue;
     const kind = BROADLEAF + (k % 2), size = 6.6 + noise2(s / 3, side * 3, seed + 72) * 1.6;
     out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, s) - 0.1, size, kind, summer: kind, turn: (k * 2.4) % 6.283 });
@@ -402,7 +402,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
       const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.7 + other() ** 2 * 3.2, turn = other() * 6.283;
       const usual = amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump)) * (1 - 0.85 * ground.town(s, side)), wanted = other();
       if (!woods && wanted > usual) continue;
-      const spot = pointAt(path, s + other() * 6, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
+      const along = s + other() * 6, spot = pointAt(path, along, edgeAt(path, along, side) + side * past, { x: 0, y: 0, psi: 0 });
       if (woods && wanted > mix(usual * OPEN, amount * 0.8, woods(spot.x, spot.y))) continue;
       if (ground.locate(spot.x, spot.y).dist < Math.min(past, 8) || inClearing(spot.x, spot.y)) continue;
       out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, s) - 0.08, size, kind: -1, summer: BUSH, turn });

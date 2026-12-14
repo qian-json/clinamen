@@ -1,8 +1,8 @@
 import { BufferAttribute, BufferGeometry, DataTexture, FloatType, NearestFilter, RGBAFormat } from 'three';
 import type { Work } from '../pieces';
 import { smoothstep } from '../random';
-import { pastEdge, type Ground } from './heights';
-import { locate, roadHeight, type Path, type Spot } from './path';
+import type { Ground } from './heights';
+import { acrossRoad, asUsual, edgeAt, locate, pastEdge, roadHeight, type Path, type Spot } from './path';
 
 /** Sideways rows of the strip, in metres past the paved edge. Tight where the bank curls up. */
 const ROWS = [0, 0.18, 0.4, 0.65, 0.9, 1.15, 1.4, 1.7, 2.1, 2.6, 3.2, 4, 5.2, 7, 9.5, 12.5, 16];
@@ -21,10 +21,9 @@ export function* freeWidth(path: Path): Work<{ left: Float32Array; right: Float3
   for (const side of ['left', 'right'] as const) {
     const raw = new Float32Array(path.count);
     const sign = side === 'left' ? 1 : -1;
-    const edge = side === 'left' ? path.left : -path.right;
     for (let i = 0; i < path.count; i++) {
       if (i % 400 === 399) yield;
-      const tight = path.kappa[i] * sign > 0 ? 0.72 / (path.kappa[i] * sign) - edge : Infinity;
+      const edge = sign * edgeAt(path, path.first + i, sign), tight = path.kappa[i] * sign > 0 ? 0.72 / (path.kappa[i] * sign) - edge : Infinity;
       let w = Math.max(1.5, Math.min(REACH, tight));
       for (; w > 1.5; w -= 2.5) {
         const n = edge + w;
@@ -89,8 +88,9 @@ export function* stripMap(strip: BufferGeometry, ground: Ground): Work<DataTextu
   for (const side of [-1, 1]) for (const [f, past] of FIELD.entries()) {
     yield;
     let open = true;
-    const column = side < 0 ? FIELD.length - 1 - f : FIELD.length + COLUMNS + f, n = side < 0 ? path.right - past : path.left + past;
+    const column = side < 0 ? FIELD.length - 1 - f : FIELD.length + COLUMNS + f, told = side < 0 ? path.right - past : path.left + past;
     for (let i = 0; i < path.count; i += APART) {
+      const n = edgeAt(path, path.first + i, side) + side * past;
       const x = path.x[i] - Math.sin(path.psi[i]) * n, y = path.y[i] + Math.cos(path.psi[i]) * n;
       // Where another stretch of road is closer, this spot isn't ours to plant.
       const free = ground.locate(x, y).dist > Math.abs(n) - 1;
@@ -98,7 +98,7 @@ export function* stripMap(strip: BufferGeometry, ground: Ground): Work<DataTextu
       for (let j = i ? 1 : APART; j <= APART; j++) {
         const to = ((i - APART + j) * MAP_COLUMNS + column) * 4;
         for (let c = 0; c < 3; c++) data[to + c] = before[c] + (at[c] - before[c]) * (j / APART);
-        data[to + 3] = free && open ? n + townCode(ground.town(path.first + i, side)) : NOWHERE;
+        data[to + 3] = free && open ? told + townCode(ground.town(path.first + i, side)) : NOWHERE;
       }
       open = free;
       before.set(at);
@@ -133,14 +133,15 @@ interface Halfway { left: Float32Array; right: Float32Array }
 function* halfway(ground: Ground, width: { left: Float32Array; right: Float32Array }): Work<Halfway> {
   const { path } = ground, out = { left: new Float32Array(path.count).fill(Infinity), right: new Float32Array(path.count).fill(Infinity) };
   for (const side of ['left', 'right'] as const) {
-    const sign = side === 'left' ? 1 : -1, edge = side === 'left' ? path.left : -path.right, raw = out[side].slice();
+    const sign = side === 'left' ? 1 : -1, raw = out[side].slice();
     for (let i = 0; i < path.count; i++) {
       if (width[side][i] > 3) continue;
       if (i % 20 === 19) yield;
+      const edge = sign * edgeAt(path, path.first + i, sign);
       for (let n = 1.5; n < edge + 1.6; n += 0.2) {
         const x = path.x[i] - Math.sin(path.psi[i]) * n * sign, y = path.y[i] + Math.cos(path.psi[i]) * n * sign, near = ground.locate(x, y);
         // Closer to the middle of another stretch, counted from its edges.
-        if (Math.abs(near.s - path.first - i) > 12 && pastEdge(path, near.n) < n - edge - 0.05) {
+        if (Math.abs(near.s - path.first - i) > 12 && pastEdge(path, near.s, near.n) < n - edge - 0.05) {
           raw[i] = n - 0.1;
           break;
         }
@@ -155,27 +156,29 @@ function* halfway(ground: Ground, width: { left: Float32Array; right: Float32Arr
 /** The road, its banks and the first metres of field as one smooth strip. */
 export function* makeRibbon(ground: Ground, width: { left: Float32Array; right: Float32Array }): Work<BufferGeometry> {
   const { path } = ground;
-  const inner = INNER, columns = COLUMNS;
+  const columns = COLUMNS;
   const total = path.count * columns;
   const position = new Float32Array(total * 3);
   const normal = new Float32Array(total * 3);
   const bare = new Float32Array(total * 4);
   const road = new Float32Array(total * 3), mirrored = path.leftHand ? 2 : 0;
-  const span = path.left - path.right;
-  const ends = ground.real ? yield* halfway(ground, width) : null;
+  const ends = ground.real || path.wider ? yield* halfway(ground, width) : null;
 
+  let surface: number[] = [], edges = [0, 0];
   const offset = (c: number, i: number) => {
-    if (c >= ROWS.length && c < ROWS.length + inner) return path.right + (span * (c - ROWS.length + 1)) / (inner + 1);
+    if (c >= ROWS.length && c < ROWS.length + INNER) return surface[c - ROWS.length];
     const right = c < ROWS.length;
-    const row = ROWS[right ? ROWS.length - 1 - c : c - ROWS.length - inner];
+    const row = ROWS[right ? ROWS.length - 1 - c : c - ROWS.length - INNER];
     const free = (right ? width.right : width.left)[i];
     const past = row <= KEEP ? Math.min(row, free) : KEEP + ((row - KEEP) * Math.max(0, free - KEEP)) / (REACH - KEEP);
-    return right ? path.right - past : path.left + past;
+    return right ? edges[0] - past : edges[1] + past;
   };
 
   for (let i = 0; i < path.count; i++) {
     if (i % 30 === 29) yield;
     const c = Math.cos(path.psi[i]), q = Math.sin(path.psi[i]), s = path.first + i;
+    surface = acrossRoad(path, s);
+    edges = [edgeAt(path, s, -1), edgeAt(path, s, 1)];
     const height = (along: number, n: number, deep: number) => {
       const x = path.x[i] + c * along - q * n, y = path.y[i] + q * along + c * n;
       return ground.on(s + along, n, x, y, deep);
@@ -202,10 +205,10 @@ export function* makeRibbon(ground: Ground, width: { left: Float32Array; right: 
         position.set([x, foot, -y], v * 3);
         normal.set(wall ? [-q * side, 0, -c * side] : [0, 1, 0], v * 3);
         // Far enough from the road to be rock and not asphalt.
-        road.set([s, wall ? (side < 0 ? path.right - 6 : path.left + 6) : n, mirrored], v * 3);
+        road.set([s, wall ? (side < 0 ? path.right - 6 : path.left + 6) : asUsual(path, s, n), mirrored], v * 3);
         continue;
       }
-      const past = n < 0 ? path.right - n : n - path.left;
+      const past = n < 0 ? edges[0] - n : n - edges[1];
       const snowy = lie(n, 1);
       const tuck = k === 0 || k === columns - 1 ? TUCK : 0;
       position.set([path.x[i] - q * n, snowy.h - tuck, -(path.y[i] + c * n)], v * 3);
@@ -214,7 +217,7 @@ export function* makeRibbon(ground: Ground, width: { left: Float32Array; right: 
         const under = lie(n, 0);
         bareAt(bare, v * 4, snowy.h, under.h - tuck, under.nx, under.nz);
       }
-      road.set([s, n, mirrored + ground.town(s, n)], v * 3);
+      road.set([s, asUsual(path, s, n), mirrored + ground.town(s, n)], v * 3);
     }
   }
 

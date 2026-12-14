@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import type { Work } from '../pieces';
-import { pastEdge, type Ground } from './heights';
+import type { Ground } from './heights';
+import { pastEdge, wideAt } from './path';
 import { bareAt, sink, TIGHT, widthAt } from './ribbon';
 
 const SMALLEST = 4;
@@ -43,8 +44,8 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
   const steep = ({ x, y, size }: Cell) => {
     const { s, n, dist } = ground.locate(x + size / 2, y + size / 2);
     if (dist > 60) return false;
-    const past = pastEdge(path, n), room = ground.real ? widthAt(path, width, s, n) : 0;
-    if (ground.real && past < 3 + size && dist < path.wide + 4 + size && room < TIGHT) return true;
+    const past = pastEdge(path, s, n), room = ground.real ? widthAt(path, width, s, n) : 0;
+    if (ground.real && past < 3 + size && dist < wideAt(path, s) + 4 + size && room < TIGHT) return true;
     // Here the fields and the strip lie on top of each other, so they have to agree closely.
     const shared = ground.real && Math.abs(past - room + 2.5) < 3 + size;
     if (size <= REAL_FINEST && ground.real && !shared) return false;
@@ -112,7 +113,7 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
     const known = seen.get(key);
     if (known !== undefined) return known;
     const { s, n, dist } = ground.locate(x, y);
-    const past = Math.max(pastEdge(path, n), dist - path.wide);
+    const past = Math.max(pastEdge(path, s, n), dist - wideAt(path, s));
     const e = past > 100 ? 4 : 1;
     const id = position.length / 3, room = widthAt(path, width, s, n);
     let down = sink(past, room, ground.real);
@@ -121,8 +122,9 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
       const here = ground.at(x, y, s, 1), low = Math.min(...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ground.at(x + dx, y + dy, undefined, 1)));
       if (here - low > (room < 3 ? 0.7 : 1.5)) down = Math.max(down, here - low + 0.5);
     }
-    // Past the strip only "how far from the road" matters, and it must not flip sides between corners.
-    road.push(s, path.wide + Math.max(past, 2), ground.town(s, n));
+    // Past the strip only "how far from the road" matters, and it must not flip sides between corners. Between tight bends
+    // the strip can end halfway across a pavement, and then the rest of it is drawn here.
+    road.push(s, path.wide + Math.max(past, path.wider ? Math.min(2, room - 0.5) : 2), ground.town(s, n));
     bare.push(0, 0, 0, 0);
     seen.set(key, id);
     if (ground.real && past > BY_FACES) {

@@ -28,7 +28,7 @@ const MOUTH = 1.6;
 
 type HeightAt = (x: number, y: number, near?: number) => number;
 
-/** The main road, as everything beside it needs to know it. */
+/** The main road, as everything beside it needs to know it. The edges are the usual ones, which is how the ground counts them in wider bends too. */
 interface Main extends Paved {
   road: Road;
   /** Metres past the paved edge for a spot near the road, and how far along it that is. Negative on the road. */
@@ -142,9 +142,8 @@ export function createTown(scene: Scene, low: boolean): Town {
 }
 
 function mainRoad(road: Road, leftHand: boolean): Main {
-  const { right, left } = pavedOn(road, leftHand), wide = Math.max(left, -right);
   return {
-    road, right, left,
+    road, ...pavedOn(road, leftHand),
     beside({ x, y }) {
       let [near, least] = [0, Infinity];
       for (let i = 0; i < road.n; i += 6) {
@@ -152,6 +151,8 @@ function mainRoad(road: Road, leftHand: boolean): Main {
         if (gap < least) [near, least] = [i, gap];
       }
       const { s, n } = project(road, x, y, near * road.ds);
+      // Tight bends are wider.
+      const { right, left } = pavedOn(road, leftHand, s), wide = Math.max(left, -right);
       return { past: Math.max(n < 0 ? right - n : n - left, Math.sqrt(least) - wide - 3), s };
     },
   };

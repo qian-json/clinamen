@@ -194,10 +194,10 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       mark(next);
       await drawn();
     },
-    clearOf: (state) => (course ? pastRoad(state, pavedOn(course.road, leftHand), car.measures.width) - car.measures.width : 0),
+    clearOf: (state) => (course ? pastRoad(state, pavedOn(course.road, leftHand, state.s), car.measures.width) - car.measures.width : 0),
     show(state, live = false) {
       const brake = state.brake > 0.02 ? 1 : 0;
-      const paved = course && pavedOn(course.road, leftHand), past = paved ? pastRoad(state, paved, car.measures.width) : 0;
+      const paved = course && pavedOn(course.road, leftHand, state.s), past = paved ? pastRoad(state, paved, car.measures.width) : 0;
       if (live) outAt = past > 0 ? (outAt ?? state.t) : null;
       const jolt = outAt === null ? null : joltOf(state, past, state.t - outAt, winter);
       shake = jolt?.shake ?? 0;

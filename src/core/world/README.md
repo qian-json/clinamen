@@ -94,11 +94,12 @@ stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees })
 | `resolution.ts`, `detail.ts` | how many pixels and how much detail this machine can manage |
 | `camera.ts`, `carriage.ts`, `carSize.ts` | shots and gliding between them, sitting the car on uneven ground, and how big it is |
 
-Five things worth knowing before changing it.
+Six things worth knowing before changing it.
 
 - The road strip and the wide terrain overlap and wear the same material, which depends only on world position, so you can't see where one ends.
 - That material exists five times: one for each kind of ground with everything else left out, and one that can mix them, used only while the road is changing. All are built before the first picture, in the background, because building one later holds up the page.
 - Anything that takes longer than a few milliseconds while a road is built is a generator that pauses with `yield` (`pieces.ts`). Keep it that way, and swap in what it made only at the very end of `build`.
+- Bends tighter than 25 m are wider. `ground/edges.ts` says where the paving ends, from the simulation's `laneAt`, and the world, the drive and its paint all ask there. The other lane gets less, because it's farther out. The shader still thinks every road has its usual width: each corner is told the place it would have on one (`asUsual`), so lines and kerbs keep their size. Use `edgeAt` and `pastEdge`, not `path.left` and `path.right`, for anything beside the road.
 - Anything that lies on the ground must get its height from `ground/heights.ts`. With real land that's `ground/land.ts` underneath, which works out a fine grid beside the road once and then only reads from it. The last 5 m of the strip and the fields lie on top of each other, so there the fields stay 0.3 m lower and have smaller cells. Without that, a field's big flat cells cut across the strip's hollows.
 - Grass and splashes have no places of their own. They look up where they stand in a small picture of the strip (`stripMap`), so they cost the processor nothing and a new road needs no new ones.
 

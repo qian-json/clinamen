@@ -1,4 +1,5 @@
 import type { Road } from '../../sim/types';
+import { edgesAt, usualEdges } from './edges';
 
 /**
  * The road as the world needs it: one point per metre, and carried on in a straight line past both
@@ -13,7 +14,10 @@ export interface Path {
   z: Float32Array;
   psi: Float32Array;
   kappa: Float32Array;
-  /** Edges of the paved surface, measured sideways from the lane centre. The other lane lies on the far side. */
+  /**
+   * Edges of the paved surface where the road has its usual width, measured sideways from the lane centre. The other lane
+   * lies on the far side. Tight bends are wider: `edgeAt` says where the edge really is.
+   */
   right: number;
   left: number;
   /** The farther of the two. */
@@ -21,6 +25,8 @@ export interface Path {
   /** True where people drive on the left, so the other lane is on your right. */
   leftHand: boolean;
   lane: number;
+  /** The real edges and width of your lane for every point. Null when the road has its usual width all the way. */
+  wider: { right: Float64Array; left: Float64Array; lane: Float64Array } | null;
   curve: Road['curve'];
   bends: Bend[];
   /** Length of the real road, without the added ends. */
@@ -38,17 +44,17 @@ export interface Bend {
 }
 
 const RUN_ON = 420;
-const SHOULDER = 0.55;
 
 export function makePath(road: Road, leftHand = false): Path {
   const length = (road.n - 1) * road.ds;
-  const count = Math.round(length + 2 * RUN_ON) + 1, near = road.lane / 2 + SHOULDER, wide = road.lane * 1.5 + SHOULDER;
+  const count = Math.round(length + 2 * RUN_ON) + 1, { right, left } = usualEdges(road.lane, leftHand);
   const p: Path = {
     count, first: -RUN_ON, length, lane: road.lane, curve: road.curve, bends: [],
     x: new Float32Array(count), y: new Float32Array(count), z: new Float32Array(count),
     psi: new Float32Array(count), kappa: new Float32Array(count),
-    right: leftHand ? -wide : -near, left: leftHand ? near : wide, wide, leftHand,
+    right, left, wide: Math.max(left, -right), leftHand, wider: null,
   };
+  const wider = { right: new Float64Array(count), left: new Float64Array(count), lane: new Float64Array(count) };
   for (let i = 0; i < count; i++) {
     const s = p.first + i;
     const at = Math.min(Math.max(s, 0), length) / road.ds;
@@ -59,10 +65,64 @@ export function makePath(road: Road, leftHand = false): Path {
     p.x[i] = road.x[a] + (road.x[a + 1] - road.x[a]) * f + Math.cos(psi) * over;
     p.y[i] = road.y[a] + (road.y[a + 1] - road.y[a]) * f + Math.sin(psi) * over;
     p.z[i] = road.z[a] + (road.z[a + 1] - road.z[a]) * f;
+    const edges = edgesAt(road, leftHand, s);
+    [wider.right[i], wider.left[i], wider.lane[i]] = [edges.right, edges.left, edges.lane];
     p.kappa[i] = over ? 0 : road.kappa[a] + (road.kappa[a + 1] - road.kappa[a]) * f;
   }
+  if (wider.lane.some((lane) => lane > road.lane)) p.wider = wider;
   p.bends = findBends(p);
   return p;
+}
+
+/** A number kept for every metre, at any distance along the road. */
+function between(p: Path, values: Float64Array, s: number): number {
+  const at = Math.min(Math.max(s - p.first, 0), p.count - 1.001), i = Math.floor(at);
+  return values[i] + (values[i + 1] - values[i]) * (at - i);
+}
+
+/** Where the paving ends, in metres left of the middle of your lane. `side` below 0 is the right edge, else the left. */
+export const edgeAt = (p: Path, s: number, side: number): number =>
+  p.wider ? between(p, side < 0 ? p.wider.right : p.wider.left, s) : side < 0 ? p.right : p.left;
+
+/** The farther of the two edges. */
+export const wideAt = (p: Path, s: number): number => (p.wider ? Math.max(edgeAt(p, s, 1), -edgeAt(p, s, -1)) : p.wide);
+
+/** Metres past the paved edge. Negative on the road. */
+export const pastEdge = (p: Path, s: number, n: number) => (n < 0 ? edgeAt(p, s, -1) - n : n - edgeAt(p, s, 1));
+
+/**
+ * Sideways places on the road that keep their size when it gets wider: a strip with the line in it at both edges and
+ * in the middle. What's added goes between them, where the wheels run. Going towards the other lane, from the edge on your side.
+ */
+const stops = (near: number, half: number, far: number) => [-near, -half + 0.3, half - 0.25, half + 0.25, far - 0.85, far];
+
+/** Moves a place between the edges from one width of road to another. */
+function moved(n: number, from: number[], to: number[]): number {
+  let k = 0;
+  while (k < from.length - 2 && n > from[k + 1]) k++;
+  return to[k] + ((n - from[k]) * (to[k + 1] - to[k])) / (from[k + 1] - from[k]);
+}
+
+const usualStops = (p: Path) => stops(Math.min(p.left, -p.right), p.lane / 2, p.wide);
+function realStops(p: Path, s: number): number[] {
+  const [right, left] = [-edgeAt(p, s, -1), edgeAt(p, s, 1)];
+  return stops(p.leftHand ? left : right, between(p, p.wider!.lane, s) / 2, p.leftHand ? right : left);
+}
+
+/**
+ * The place on a road of the usual width that looks the same as this one. Everything that draws the road thinks of it
+ * as having its usual width, and follows a wider one through this.
+ */
+export function asUsual(p: Path, s: number, n: number): number {
+  if (!p.wider) return n;
+  const past = pastEdge(p, s, n), hand = p.leftHand ? -1 : 1;
+  return past >= 0 ? (n < 0 ? p.right - past : p.left + past) : hand * moved(n * hand, realStops(p, s), usualStops(p));
+}
+
+/** Places across the road that its surface needs a point at, from right to left, so lines stay as wide as they are. */
+export function acrossRoad(p: Path, s: number): number[] {
+  const inner = (p.wider ? realStops(p, s) : usualStops(p)).slice(1, -1);
+  return p.leftHand ? inner.reverse().map((n) => -n) : inner;
 }
 
 function findBends(p: Path): Bend[] {

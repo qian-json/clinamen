@@ -1,5 +1,6 @@
 /** Where a spot on the road is, and a drive at any moment, also between two of its stored ones. */
 import { F, stateAt, STRIDE, type CarState, type Drive, type Road } from '../../core/sim';
+import { edgesAt, usualEdges } from '../../core/world/ground/edges';
 
 /** A spot along the road, `n` metres left of the middle of your lane, and the way the road runs there. */
 export function pointOn({ x, y, psi, ds, n: count }: Road, s: number, n = 0): { x: number; y: number; psi: number } {
@@ -12,11 +13,8 @@ export function pointOn({ x, y, psi, ds, n: count }: Road, s: number, n = 0): { 
 
 /** The paved edges of the road, in metres left of the middle of your lane. The other lane is on your left, or on your right where people drive on the left. */
 export interface Paved { right: number; left: number }
-const SHOULDER = 0.55;
-export const pavedOn = ({ lane }: Road, leftHand: boolean): Paved => {
-  const [near, far] = [lane / 2 + SHOULDER, lane * 1.5 + SHOULDER];
-  return leftHand ? { right: -far, left: near } : { right: -near, left: far };
-};
+/** At a distance along the road, because tight bends are wider. Without one it's the usual width. */
+export const pavedOn = (road: Road, leftHand: boolean, s?: number): Paved => (s === undefined ? usualEdges(road.lane, leftHand) : edgesAt(road, leftHand, s));
 
 const SMOOTH = ['x', 'y', 'psi', 'u', 'v', 'r', 'steer', 's', 'n'] as const;
 

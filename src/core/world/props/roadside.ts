@@ -1,7 +1,7 @@
 import { Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
 import type { CarSize } from '../carSize';
 import { melts, type Ground } from '../ground/heights';
-import { pointAt, roadHeight, slideRoom, type Path } from '../ground/path';
+import { edgeAt, pointAt, roadHeight, slideRoom, type Path } from '../ground/path';
 import { random } from '../random';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
@@ -57,7 +57,7 @@ export function makeRoadside(ground: Ground, wear: Wardrobe, shadows: Shadows, c
   const outside = path.curve.left ? -1 : 1;
 
   const beside = (s: number, side: number, past: number) => {
-    const n = side < 0 ? path.right - past : path.left + past;
+    const n = edgeAt(path, s, side) + side * past;
     pointAt(path, s, n, spot);
     return { x: spot.x, y: spot.y, turn: spot.psi, h: ground.on(s, n, spot.x, spot.y, 1), sinks: melts(ground, s, n, spot.x, spot.y) };
   };

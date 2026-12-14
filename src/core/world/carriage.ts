@@ -1,8 +1,8 @@
 import { Group, Matrix4, Vector3 } from 'three';
 import type { CarSize } from './carSize';
 import type { Moving } from './effects/trace';
-import { pastEdge, type Ground } from './ground/heights';
-import { besideCar, roadHeight } from './ground/path';
+import type { Ground } from './ground/heights';
+import { besideCar, pastEdge, roadHeight } from './ground/path';
 import { mix, smoothstep } from './random';
 
 /**
@@ -23,7 +23,7 @@ export function makeCarriage(size: CarSize): Carriage {
   const spot = { s: 0, n: 0 };
 
   const firm = (ground: Ground, s: number, n: number, x: number, y: number) => {
-    const past = pastEdge(ground.path, n);
+    const past = pastEdge(ground.path, s, n);
     const top = ground.on(s, n, x, y);
     // Wheels press half-way into loose snow.
     return past > 0 ? mix(top, roadHeight(ground.path, s), 0.5 * smoothstep(0, 1, past)) : top;

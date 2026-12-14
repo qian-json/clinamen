@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, CircleGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh } from 'three';
 import { F, STRIDE, type CarState, type Drive } from '../../sim/types';
-import { pastEdge, type Ground } from '../ground/heights';
-import { besideCar } from '../ground/path';
+import type { Ground } from '../ground/heights';
+import { besideCar, pastEdge } from '../ground/path';
 import { makeCarSize, type CarSize } from '../carSize';
 import type { Cover } from '../place';
 import { noise2, smoothstep } from '../random';
@@ -118,7 +118,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () =
       const [ahead, aside] = car.wheels[w];
       const front = w < 2;
       const x = m.x + c * ahead - q * aside, y = m.y + q * ahead + c * aside;
-      const { s, n } = besideCar(g.path, m, ahead, aside, spot), past = pastEdge(g.path, n);
+      const { s, n } = besideCar(g.path, m, ahead, aside, spot), past = pastEdge(g.path, s, n);
       // Speed of this wheel over the ground, in the car's frame, then how much of it is sideways to the tyre.
       const fx = m.u - m.r * aside, fy = m.v + m.r * ahead, a = front ? m.steer : 0;
       const slide = Math.abs(-fx * Math.sin(a) + fy * Math.cos(a));
