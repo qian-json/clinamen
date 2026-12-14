@@ -1,12 +1,14 @@
 import { DataTexture, type InstancedBufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { driveWith, F, makeCurve, mphToMps, ordinaryDriver, startState, STRIDE, type Drive, type Road } from '../src/core/sim';
+import { SIZES } from '../src/core/car/sizes';
 import { SURFACES } from '../src/core/sim/surfaces';
+import { makeCarSize } from '../src/core/world/carSize';
 import { makeTrace, replay } from '../src/core/world/effects/trace';
 import { makeTrails } from '../src/core/world/effects/trails';
 import { makeGround } from '../src/core/world/ground/heights';
 import { besideCar, makePath, pointAt, slideRoom } from '../src/core/world/ground/path';
-import { COLUMNS, columnAt, freeWidth, makeRibbon, stripMap } from '../src/core/world/ground/ribbon';
+import { columnAt, freeWidth, makeRibbon, MAP_COLUMNS, stripMap } from '../src/core/world/ground/ribbon';
 import { days } from '../src/core/world/looks';
 import { Cover, places } from '../src/core/world/place';
 import { makePosts } from '../src/core/world/props/posts';
@@ -85,13 +87,35 @@ describe('the land without snow', () => {
   });
 
   it('tells grass where it stands', () => {
-    const map = stripMap(makeRibbon(ground, freeWidth(path))), data = map.image.data as Float32Array;
-    for (const side of [-1, 1]) for (const past of [0.5, 1.4, 3.6]) {
+    const map = stripMap(makeRibbon(ground, freeWidth(path)), ground), data = map.image.data as Float32Array;
+    for (const side of [-1, 1]) for (const past of [0.5, 1.4, 3.6, 12, 24, 40]) {
       const column = columnAt(past, side), a = Math.floor(column), f = column - a, row = 500;
-      const at = (k: number) => data[(row * COLUMNS + a) * 4 + k] * (1 - f) + data[(row * COLUMNS + a + 1) * 4 + k] * f;
+      const at = (k: number) => data[(row * MAP_COLUMNS + a) * 4 + k] * (1 - f) + data[(row * MAP_COLUMNS + a + 1) * 4 + k] * f;
       expect(side < 0 ? path.right - at(3) : at(3) - path.left).toBeCloseTo(past, 4);
-      expect(Math.abs(at(1) - ground.at(at(0), -at(2), path.first + row, 0))).toBeLessThan(0.03);
+      expect(Math.abs(at(1) - ground.at(at(0), -at(2), path.first + row, 0))).toBeLessThan(past < 10 ? 0.03 : 0.3);
     }
+  });
+});
+
+describe('the size of the car', () => {
+  it('follows the car that is on the stage', () => {
+    const size = makeCarSize();
+    const usual = size.wheels.map((w) => [...w]);
+    for (const [shape, long] of [['suv', 4.52], ['hatch', 4.09], ['pickup', 5.85]] as const) {
+      const m = SIZES[shape];
+      size.set(m);
+      const { uBody, uRoof, uHead, uTail } = size.uniforms, [body, roof] = [uBody.value, uRoof.value];
+      expect(body.y * 2, shape).toBeCloseTo(long, 1);
+      expect(size.wheels[0]).toEqual([m.axles[0], m.track]);
+      expect(uHead.value.x).toBeLessThan(m.nose + 0.01);
+      expect(-uTail.value.x).toBeGreaterThan(m.tail - 0.01);
+      // The cabin sits on the body and inside its ends.
+      expect(roof.w).toBeGreaterThan(body.w + 0.2);
+      expect(roof.x - roof.y).toBeGreaterThan(m.tail);
+      expect(roof.x + roof.y).toBeLessThan(m.nose - 0.8);
+    }
+    size.set(SIZES.suv);
+    size.wheels.forEach((w, i) => w.forEach((v, k) => expect(v).toBeCloseTo(usual[i][k], 2)));
   });
 });
 

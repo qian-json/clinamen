@@ -43,8 +43,8 @@ export class Builder {
     return this.position.length / 3 - 1;
   }
 
-  /** A tapering round limb. */
-  limb(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ra: number, rb: number, sides: number, open = 0.9, kind = WOOD) {
+  /** A tapering round limb. Returns its first vertex. The rest follow, two for each side and two to close it. */
+  limb(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ra: number, rb: number, sides: number, open = 0.9, kind = WOOD): number {
     const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz);
     const flat = Math.abs(dy / l) > 0.95;
     // Any two directions at right angles to the limb.
@@ -65,6 +65,7 @@ export class Builder {
       const i = base + k * 2;
       this.index.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
     }
+    return base;
   }
 
   build(): BufferGeometry {

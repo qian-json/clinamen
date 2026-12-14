@@ -17,8 +17,11 @@ export interface Grass {
   update(camera: PerspectiveCamera, winter: number): void;
 }
 
-/** Windows, smallest first: metres along the road, share of all tufts, and how much bigger they grow than the ones up close. */
-const WINDOWS = [[26, 0.42, 1], [66, 0.34, 1.25], [150, 0.24, 1.7]];
+/**
+ * Windows: metres along the road, share of all tufts, how much bigger they grow than the ones up close, and how far past
+ * the edge of the road they start and end. The last one is the open field, seen flat from a low camera.
+ */
+const WINDOWS = [[26, 0.37, 1, 0.12, 15.8], [66, 0.3, 1.25, 0.12, 15.8], [150, 0.19, 1.7, 0.12, 15.8], [92, 0.14, 2.1, 15, 46]];
 const BLADES = 6;
 /** From this high up a blade is too small to see, and the ground alone does it. */
 const TOO_HIGH = 34;
@@ -38,7 +41,8 @@ export function makeGrass(shade: Shade, most: number): Grass {
   for (let i = 0, w = 0, until = WINDOWS[0][1]; i < most; i++) {
     if (i / most >= until && w < WINDOWS.length - 1) until += WINDOWS[++w][1];
     // More of them near the road, where you look.
-    tufts.set([rnd(), columnAt(0.12 + 15.6 * rnd() ** 1.5, rnd() < 0.5 ? -1 : 1), rnd(), w], i * 4);
+    const [, , , near, far] = WINDOWS[w];
+    tufts.set([rnd(), columnAt(near + (far - near) * rnd() ** 1.5, rnd() < 0.5 ? -1 : 1), rnd(), w], i * 4);
   }
   g.setAttribute('tuft', new InstancedBufferAttribute(tufts, 4));
   g.instanceCount = most;
@@ -55,7 +59,7 @@ export function makeGrass(shade: Shade, most: number): Grass {
       uniform vec2 uEdges, uScreen;
       varying vec3 vColor;
       ${MEADOW}
-      const vec3 WINDOWS[3] = vec3[3](${WINDOWS.map(([long, , big]) => `vec3(${long.toFixed(1)}, ${big.toFixed(2)}, 0.0)`).join(', ')});
+      const vec3 WINDOWS[4] = vec3[4](${WINDOWS.map(([long, , big]) => `vec3(${long.toFixed(1)}, ${big.toFixed(2)}, 0.0)`).join(', ')});
       float dice(float k) { return fract(sin(k * 12.9898 + tuft.x * 78.233 + tuft.z * 37.719) * 43758.5453); }
       void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -73,7 +77,7 @@ export function makeGrass(shade: Shade, most: number): Grass {
           mix(texelFetch(uStrip, at, 0), texelFetch(uStrip, at + ivec2(1, 0), 0), f.x),
           mix(texelFetch(uStrip, at + ivec2(0, 1), 0), texelFetch(uStrip, at + ivec2(1, 1), 0), f.x), f.y);
         // Places to keep clear are marked by being nowhere near.
-        if (abs(spot.w) > 60.0) return;
+        if (abs(spot.w) > 70.0) return;
         float past = spot.w < 0.0 ? uEdges.x - spot.w : spot.w - uEdges.y;
         vec3 root = spot.xyz;
         float dist = distance(root, cameraPosition);
@@ -87,10 +91,12 @@ export function makeGrass(shade: Shade, most: number): Grass {
         // Short where wheels and mowers get to, tall in the ditch, knee-high in patches of the field.
         float tall = mix(0.1, 0.2, smoothstep(0.3, 1.2, sown)) + 0.26 * smoothstep(1.0, 2.0, past) * smoothstep(5.5, 3.4, past);
         tall += 0.16 * smoothstep(0.52, 0.66, mid.r) * smoothstep(3.0, 6.0, past);
+        // The field thins out to nothing, so it has no edge.
+        tall *= smoothstep(46.0, 30.0, past);
         tall *= (0.6 + 0.75 * dice(1.0)) * window.y * grows * edge * smoothstep(own * 0.4 + 0.6, own * 0.4, uWinter) * smoothstep(${TOO_HIGH.toFixed(1)}, ${(TOO_HIGH * 0.6).toFixed(1)}, uWindow.z);
         if (tall < 0.015) return;
-        vec2 q = abs(inCar(root));
-        if (uCar.w > 0.0 && q.x < 2.5 && q.y < 1.05 && abs(root.y - uCar.y) < 2.0) tall *= 0.22;
+        vec2 q = abs(inCar(root) - vec2(uBody.x, 0.0)) - uBody.yz;
+        if (uCar.w > 0.0 && q.x < 0.25 && q.y < 0.2 && abs(root.y - uCar.y) < 2.0) tall *= 0.22;
 
         float k = position.z, turn = dice(k + 3.0) * 6.283, t = position.y;
         vec2 way = vec2(cos(turn), sin(turn));

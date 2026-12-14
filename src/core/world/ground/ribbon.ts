@@ -7,6 +7,8 @@ import { locate, type Path, type Spot } from './path';
 const ROWS = [0, 0.18, 0.4, 0.65, 0.9, 1.15, 1.4, 1.7, 2.1, 2.6, 3.2, 4, 5.2, 7, 9.5, 12.5, 16];
 const KEEP = 4;
 export const REACH = ROWS[ROWS.length - 1];
+/** How far the outermost points go under the terrain, so the two never leave a gap. */
+const TUCK = 0.5;
 
 /**
  * How far the strip may spread to each side before another part of the road is closer. Keeps
@@ -45,28 +47,55 @@ export function freeWidth(path: Path): { left: Float32Array; right: Float32Array
 const INNER = 4;
 export const COLUMNS = ROWS.length * 2 + INNER;
 
-/** Which column of the strip lies this many metres past the edge, between two columns as a fraction. */
+/** The map goes on into the field with these rows, in metres past the edge, so grass can stand there too. */
+const FIELD = [21, 27, 35, 46];
+const MAP_ROWS = [...ROWS, ...FIELD];
+export const MAP_COLUMNS = COLUMNS + FIELD.length * 2;
+/** The field is measured every so many metres along the road, and drawn straight in between. */
+const APART = 4;
+/** Sideways distance that means: nothing grows here. */
+export const NOWHERE = 1e4;
+
+/** Which column of the map lies this many metres past the edge, between two columns as a fraction. */
 export function columnAt(past: number, side: number): number {
   let i = 0;
-  while (i < ROWS.length - 2 && ROWS[i + 1] < past) i++;
-  const row = i + Math.min(1, (past - ROWS[i]) / (ROWS[i + 1] - ROWS[i]));
-  return side < 0 ? ROWS.length - 1 - row : ROWS.length + INNER + row;
+  while (i < MAP_ROWS.length - 2 && MAP_ROWS[i + 1] < past) i++;
+  const row = i + Math.min(1, (past - MAP_ROWS[i]) / (MAP_ROWS[i + 1] - MAP_ROWS[i]));
+  return side < 0 ? MAP_ROWS.length - 1 - row : MAP_ROWS.length + INNER + row;
 }
 
 /**
- * The strip without its snow as a picture: x, height and z of every point, and metres left of the lane's middle.
- * Grass and splashes look up where they stand in it, so thousands of them cost the processor nothing.
+ * The land beside the road without its snow, as a picture: x, height and z of every point, and metres left of the
+ * lane's middle. Grass and splashes look up where they stand in it, so thousands of them cost the processor nothing.
  */
-export function stripMap(strip: BufferGeometry): DataTexture {
+export function stripMap(strip: BufferGeometry, ground: Ground): DataTexture {
   const position = strip.getAttribute('position').array, bare = strip.getAttribute('bare').array, road = strip.getAttribute('road').array;
-  const count = road.length / 2, data = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    data[i * 4] = position[i * 3];
-    data[i * 4 + 1] = bare[i * 4] ? bare[i * 4 + 1] : position[i * 3 + 1];
-    data[i * 4 + 2] = position[i * 3 + 2];
-    data[i * 4 + 3] = road[i * 2 + 1];
+  const { path } = ground, data = new Float32Array(path.count * MAP_COLUMNS * 4);
+  for (let i = 0; i < path.count; i++) for (let k = 0; k < COLUMNS; k++) {
+    const from = i * COLUMNS + k, to = (i * MAP_COLUMNS + FIELD.length + k) * 4;
+    data[to] = position[from * 3];
+    // The outermost points are tucked under the field. Here they lie on it.
+    data[to + 1] = (bare[from * 4] ? bare[from * 4 + 1] : position[from * 3 + 1]) + (k === 0 || k === COLUMNS - 1 ? TUCK : 0);
+    data[to + 2] = position[from * 3 + 2];
+    data[to + 3] = road[from * 2 + 1];
   }
-  const map = new DataTexture(data, COLUMNS, count / COLUMNS, RGBAFormat, FloatType);
+  const at = new Float64Array(4), before = new Float64Array(4);
+  for (const side of [-1, 1]) FIELD.forEach((past, f) => {
+    const column = side < 0 ? FIELD.length - 1 - f : FIELD.length + COLUMNS + f, n = side < 0 ? path.right - past : path.left + past;
+    for (let i = 0; i < path.count; i += APART) {
+      const x = path.x[i] - Math.sin(path.psi[i]) * n, y = path.y[i] + Math.cos(path.psi[i]) * n;
+      // Where another stretch of road is closer, this spot isn't ours to plant.
+      const free = ground.locate(x, y).dist > Math.abs(n) - 1;
+      at.set([x, free ? ground.at(x, y, path.first + i, 0) : 0, -y, free ? n : NOWHERE]);
+      for (let j = i ? 1 : APART; j <= APART; j++) {
+        for (let c = 0; c < 4; c++) data[((i - APART + j) * MAP_COLUMNS + column) * 4 + c] = before[c] + (at[c] - before[c]) * (j / APART);
+      }
+      before.set(at);
+    }
+    // The last rows past the final measurement.
+    for (let i = path.count - ((path.count - 1) % APART); i < path.count; i++) data[(i * MAP_COLUMNS + column) * 4 + 3] = NOWHERE;
+  });
+  const map = new DataTexture(data, MAP_COLUMNS, path.count, RGBAFormat, FloatType);
   map.minFilter = map.magFilter = NearestFilter;
   map.needsUpdate = true;
   return map;
@@ -120,8 +149,7 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
     for (let k = 0; k < columns; k++) {
       const n = offset(k, i), v = i * columns + k, past = n < 0 ? path.right - n : n - path.left;
       const snowy = lie(n, 1);
-      // The last row tucks under the terrain so the two never leave a gap.
-      const tuck = k === 0 || k === columns - 1 ? 0.5 : 0;
+      const tuck = k === 0 || k === columns - 1 ? TUCK : 0;
       position.set([path.x[i] - q * n, snowy.h - tuck, -(path.y[i] + c * n)], v * 3);
       normal.set([snowy.nx, snowy.up, snowy.nz], v * 3);
       if (past > 0 && past < 6) {

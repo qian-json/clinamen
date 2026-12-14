@@ -1,4 +1,5 @@
 import { Group, Matrix4, Vector3 } from 'three';
+import type { CarSize } from './carSize';
 import type { Moving } from './effects/trace';
 import { pastEdge, type Ground } from './ground/heights';
 import { besideCar, roadHeight } from './ground/path';
@@ -15,9 +16,7 @@ export interface Carriage {
   sit(state: Pick<Moving, 'x' | 'y' | 'psi' | 's' | 'n'>, ground: Ground): void;
 }
 
-const AHEAD = 1.35, ASIDE = 0.79;
-
-export function makeCarriage(): Carriage {
+export function makeCarriage(size: CarSize): Carriage {
   const object = new Group();
   object.matrixAutoUpdate = false;
   const lift = new Matrix4(), back = new Matrix4(), shift = new Matrix4(), ahead = new Vector3(), left = new Vector3(), up = new Vector3();
@@ -40,9 +39,10 @@ export function makeCarriage(): Carriage {
         besideCar(ground.path, car, a, b, spot);
         return firm(ground, spot.s, spot.n, x + c * a - q * b, y + q * a + c * b);
       };
-      const fl = at(AHEAD, ASIDE), fr = at(AHEAD, -ASIDE), rl = at(-AHEAD, ASIDE), rr = at(-AHEAD, -ASIDE);
-      const h = (fl + fr + rl + rr) / 4;
-      const pitch = (fl + fr - rl - rr) / (4 * AHEAD), roll = (fl + rl - fr - rr) / (4 * ASIDE);
+      const [fl, fr, rl, rr] = size.wheels.map(([a, b]) => at(a, b)), [[front, track], , [rear]] = size.wheels;
+      const pitch = (fl + fr - rl - rr) / (2 * (front - rear)), roll = (fl + rl - fr - rr) / (4 * track);
+      // Under the centre of mass, which isn't halfway between the axles.
+      const h = (fl + fr) / 2 - pitch * front;
       ahead.set(c, pitch, -q).normalize();
       left.set(-q, roll, -c);
       up.crossVectors(ahead, left).normalize();

@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, CircleGeometry, DynamicDrawUsage, Inst
 import { F, STRIDE, type CarState, type Drive } from '../../sim/types';
 import { pastEdge, type Ground } from '../ground/heights';
 import { besideCar } from '../ground/path';
+import { makeCarSize, type CarSize } from '../carSize';
 import type { Cover } from '../place';
 import { noise2, smoothstep } from '../random';
 import { END, type Shade } from '../shade';
@@ -39,8 +40,6 @@ const PUFFS = 2048;
 const SPACING = 0.22;
 /** Puffs per second from a wheel that throws as much as it can. Their area on screen is what spray costs. */
 const RATE = 42;
-/** Wheels: forward and sideways from the centre of mass. */
-const WHEELS = [[1.2, 0.79], [1.2, -0.79], [-1.5, 0.79], [-1.5, -0.79]];
 
 /** How much a wheel throws up from the road, 0 to 1, for a sideways speed and a speed over the ground. */
 function thrown({ winter, wet, gravel }: Cover, grip: number, slide: number, speed: number, front: boolean): number {
@@ -53,7 +52,7 @@ function thrown({ winter, wet, gravel }: Cover, grip: number, slide: number, spe
   return winter * snow + bare * (gravel * dust + (1 - gravel) * (wet * spray + (1 - wet) * smoke));
 }
 
-export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () => Cover, grip: () => number): Trace {
+export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () => Cover, grip: () => number, car: CarSize = makeCarSize()): Trace {
   // ---- tracks: two edges for each of four wheels, per sample ----
   const strip = new BufferGeometry();
   const position = new BufferAttribute(new Float32Array(SAMPLES * 8 * 3), 3).setUsage(DynamicDrawUsage);
@@ -116,7 +115,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () =
     const made = cover(), deep = made.winter;
     const i = cursor % SAMPLES;
     for (let w = 0; w < 4; w++) {
-      const [ahead, aside] = WHEELS[w];
+      const [ahead, aside] = car.wheels[w];
       const front = w < 2;
       const x = m.x + c * ahead - q * aside, y = m.y + q * ahead + c * aside;
       const { s, n } = besideCar(g.path, m, ahead, aside, spot), past = pastEdge(g.path, n);
@@ -126,7 +125,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () =
       const speed = Math.hypot(fx, fy);
       const dx = (c * fx - q * fy) / (speed || 1), dy = (q * fx + c * fy) / (speed || 1);
       if (mark_) {
-        const half = 0.1 + 0.07 * Math.min(1, slide / Math.max(speed, 3));
+        const half = car.tread + 0.07 * Math.min(1, slide / Math.max(speed, 3));
         for (const e of [-1, 1]) {
           const v = i * 8 + w * 2 + (e > 0 ? 1 : 0);
           const ex = x - dy * half * e, ey = y + dx * half * e;
@@ -229,8 +228,8 @@ function trackMaterial(shade: Shade) {
       void main() {
         if (vMark.x > uNow) discard;
         // Not under the car itself, where the wheels have sunk below what the mark lies on.
-        vec2 q = abs(inCar(vPos));
-        if (vMark.w > 0.0 && uCar.w > 0.0 && q.x < 1.85 && q.y < 0.93) discard;
+        vec2 q = abs(inCar(vPos) - vec2(uBody.x, 0.0)) - uBody.yz;
+        if (vMark.w > 0.0 && uCar.w > 0.0 && q.x < -0.38 && q.y < 0.08) discard;
         vec2 w = vPos.xz;
         float grit = texture2D(uNoise, w * 1.9).r, coarse = texture2D(uNoise, w * 0.31).r;
         float deep = smoothstep(0.0, 0.5, vMark.w);

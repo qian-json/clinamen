@@ -2,7 +2,11 @@ import type { BufferGeometry } from 'three';
 import { mix, random } from '../random';
 import { Builder, LEAF, TWIG } from './conifer';
 
-interface Tip { x: number; y: number; z: number; depth: number }
+interface Tip { x: number; y: number; z: number }
+/** Where it ends, and which vertices it's made of. */
+interface Limb extends Tip { first: number; count: number }
+/** Where leaves start, and how far out a spot is: 1 at the edge. */
+interface Crown { low: number; out(x: number, y: number, z: number): number }
 
 /** Widest a crown may be as a share of the tree's height, so it fits the pictures taken for far away. */
 const WIDEST = 0.295;
@@ -16,7 +20,7 @@ export function growBroadleaf(seed: number, fine: number): BufferGeometry {
   const b = new Builder();
   const deepest = fine > 0.7 ? 6 : 4;
   const thick = fine > 0.7 ? 1 : 1.35;
-  const tips: Tip[] = [];
+  const tips: Tip[] = [], limbs: Limb[] = [];
 
   const grow = (x: number, y: number, z: number, dx: number, dy: number, dz: number, length: number, r: number, depth: number) => {
     const bits = depth < 2 ? 3 : 2;
@@ -27,12 +31,14 @@ export function growBroadleaf(seed: number, fine: number): BufferGeometry {
       const m = Math.hypot(dx, dy, dz);
       dx /= m; dy /= m; dz /= m;
       const nx = x + dx * l, ny = y + dy * l, nz = z + dz * l, thin = r * 0.86;
-      b.limb(x, y, z, nx, ny, nz, r * thick, thin * thick, depth === 0 ? 8 : depth < 3 ? 5 : 3, 0.95, depth > 2 ? TWIG : undefined);
+      const sides = depth === 0 ? 8 : depth < 3 ? 5 : 3;
+      const first = b.limb(x, y, z, nx, ny, nz, r * thick, thin * thick, sides, 0.95, depth > 2 ? TWIG : undefined);
+      limbs.push({ x: nx, y: ny, z: nz, first, count: sides * 2 + 2 });
       x = nx; y = ny; z = nz; r = thin;
       // Side shoots part-way along.
       if (depth < deepest && i < bits - 1 && (depth > 0 || i > 0)) shoot(x, y, z, dx, dy, dz, length * (0.55 + rnd() * 0.2), r * 0.55, depth + 1, 0.75);
     }
-    if (depth > 1) tips.push({ x, y, z, depth });
+    if (depth > 1) tips.push({ x, y, z });
     if (depth >= deepest) return;
     const kids = depth === 0 ? 3 : 2 + (rnd() < 0.35 ? 1 : 0);
     for (let k = 0; k < kids; k++) shoot(x, y, z, dx, dy, dz, length * (0.64 + rnd() * 0.2), r * (k ? 0.62 : 0.8), depth + 1, 0.5);
@@ -42,7 +48,11 @@ export function growBroadleaf(seed: number, fine: number): BufferGeometry {
     grow(x, y, z, dx + Math.cos(a) * wide, dy + 0.12, dz + Math.sin(a) * wide, length, r, depth);
   };
   grow(0, -0.02, 0, 0, 1, 0, 0.34, 0.0135, 0);
-  addLeaves(b, tips, random(seed + 100), fine > 0.7 ? 330 : 90, fine > 0.7 ? 0.066 : 0.11);
+  const crown = addLeaves(b, tips, random(seed + 100), fine > 0.7 ? 330 : 90, fine > 0.7 ? 0.066 : 0.11);
+  // Thick branches that reach out of the crown go away with the twigs once it has leaves.
+  for (const { x, y, z, first, count } of limbs) {
+    if (y > crown.low && crown.out(x, y, z) > 0.9) for (let v = first; v < first + count; v++) b.trait[v * 2 + 1] = TWIG;
+  }
   return b.build();
 }
 
@@ -56,14 +66,14 @@ export function growBush(seed: number, fine: number): BufferGeometry {
   }
   for (let k = 0; k < 90; k++) {
     const up = rnd(), a = rnd() * 6.283, r = 0.25 * Math.sqrt(1 - up * up) * Math.sqrt(0.3 + 0.7 * rnd());
-    tips.push({ x: Math.cos(a) * r, y: 0.07 + up * 0.8, z: Math.sin(a) * r, depth: 4 });
+    tips.push({ x: Math.cos(a) * r, y: 0.07 + up * 0.8, z: Math.sin(a) * r });
   }
   addLeaves(b, tips, rnd, fine > 0.7 ? 150 : 50, fine > 0.7 ? 0.085 : 0.14);
   return b.build();
 }
 
 /** Hangs cards of leaves around the ends of the branches. Each faces whoever looks, and is lit as part of one round crown. */
-function addLeaves(b: Builder, tips: Tip[], rnd: () => number, count: number, size: number) {
+function addLeaves(b: Builder, tips: Tip[], rnd: () => number, count: number, size: number): Crown {
   const low = Math.min(...tips.map((t) => t.y)), high = Math.min(0.99, Math.max(...tips.map((t) => t.y))), middle = (low + high) / 2;
   const reach = (high - low) / 2;
   for (let k = 0; k < count; k++) {
@@ -83,4 +93,5 @@ function addLeaves(b: Builder, tips: Tip[], rnd: () => number, count: number, si
       b.vertex(x, y, z, x * 1.6, (y - middle) * 1.1 + 0.16, z * 1.6, u + 0.005 + cx * 0.49, v + 0.005 + cy * 0.49, open, LEAF + big));
     b.index.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
   }
+  return { low: low + reach * 0.2, out: (x, y, z) => Math.hypot(x / WIDEST, (y - middle) / reach, z / WIDEST) };
 }

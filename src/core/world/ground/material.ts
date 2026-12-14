@@ -93,9 +93,9 @@ vec3 lampStreaks(vec3 R, float rough) {
   vec3 sum = vec3(0.0);
   float tight = mix(900.0, 130.0, rough), strength = mix(2.2, 0.75, rough);
   for (int k = 0; k < 2; k++) {
-    float side = k == 0 ? 0.62 : -0.62;
+    float side = k == 0 ? 1.0 : -1.0;
     vec3 across = vec3(-uCarDir.y, 0.0, uCarDir.x) * side, along = vec3(uCarDir.x, 0.0, uCarDir.y);
-    vec3 tail = normalize(d - along * 2.2 + across + vec3(0.0, 0.78, 0.0)) - R, head = normalize(d + along * 2.1 + across + vec3(0.0, 0.68, 0.0)) - R;
+    vec3 tail = normalize(d - along * uTail.x + across * uTail.z + vec3(0.0, uTail.y, 0.0)) - R, head = normalize(d + along * uHead.x + across * uHead.z + vec3(0.0, uHead.y, 0.0)) - R;
     tail.y *= 0.2 + 0.5 * (1.0 - rough);
     head.y *= 0.2 + 0.5 * (1.0 - rough);
     sum += RED * (uLamps.y * 0.7 + uLamps.z * 1.6) * exp(-dot(tail, tail) * tight) * step(0.0, dot(vPos - uCar.xyz, -along) - 2.0);

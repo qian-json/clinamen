@@ -2,6 +2,7 @@ import {
   Color, Matrix4, ShaderMaterial, Vector2, Vector3, Vector4, type IUniform, type ShaderMaterialParameters, type Texture,
 } from 'three';
 import type { Light } from './looks';
+import { makeCarSize, type CarSize } from './carSize';
 import type { Cover } from './place';
 import type { Noise } from './textures';
 
@@ -19,7 +20,7 @@ export interface Shade {
   material(p: ShaderMaterialParameters & { own?: Uniforms; lightOnce?: boolean }): ShaderMaterial;
 }
 
-export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
+export function makeShade(noise: Noise, empty: Texture, low: boolean, car: CarSize = makeCarSize()): Shade {
   const uniforms: Uniforms = {
     uTime: { value: 0 },
     /** The moment of the drive being shown. */
@@ -72,6 +73,7 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
     uCar: { value: new Vector4(0, -1000, 0, 0) },
     uCarDir: { value: new Vector2(1, 0) },
     uLamps: { value: new Vector3() },
+    ...car.uniforms,
   };
   const header = /* glsl */ `${low ? '#define LOW' : ''}\n${LIGHTING}\n`;
 
@@ -119,15 +121,13 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
   };
 }
 
-/** Where the lamps are, in metres from the centre of mass: ahead, up, to each side, and the tail lights behind. */
-const LAMP = { ahead: '2.05', up: '0.66', side: '0.66', tail: '2.35' } as const;
-
 export const LIGHTING = /* glsl */ `
 uniform float uTime;
 uniform sampler2D uNoise, uBumps, uShadowMap;
 uniform vec3 uZenith, uSky, uHorizon, uGlow, uGlowDir, uKey, uKeyDir, uAmbient, uFogColor, uDrift, uHouse, uLamps;
 uniform vec2 uGlowShape, uFog, uCarDir, uShadowShape;
-uniform vec4 uCar;
+uniform vec4 uCar, uBody, uRoof; // the last two: middle, half length, half width and top
+uniform vec3 uHead, uTail; // how far ahead or behind, how high, and how far to each side
 uniform float uStars, uClouds, uWindows, uShadowOn, uWinter, uWet, uGravel;
 uniform mat4 uShadowMatrix;
 
@@ -186,12 +186,13 @@ vec2 inCar(vec3 p) { vec2 d = p.xz - uCar.xz; return vec2(dot(d, uCarDir), dot(d
 vec2 carShadow(vec3 p) {
   vec2 q = inCar(p);
   if (uCar.w <= 0.0 || dot(q, q) > 130.0) return vec2(1.0);
-  float gap = boxGap(q, vec2(2.12, 0.84), 0.5);
+  // A tall car stands higher, so light reaches farther in under its ends.
+  float gap = boxGap(q - vec2(uBody.x, 0.0), uBody.yz - max(uBody.w - 0.9, 0.0) * vec2(1.8, 0.6), 0.5);
   float open = 1.0 - 0.9 * exp(-max(gap + 0.16, 0.0) * 4.6) - 0.2 * exp(-max(gap, 0.0) * 1.3);
   vec2 sun = vec2(dot(uKeyDir.xz, uCarDir), dot(uKeyDir.xz, vec2(-uCarDir.y, uCarDir.x))) / max(uKeyDir.y, 0.12);
   // Right down to the ground: a low sun reaching in under the floor looks like a lamp left on there.
-  float body = boxShade(q, vec2(2.14, 0.86), 0.0, 0.82, sun);
-  float cabin = boxShade(q - vec2(-0.3, 0.0), vec2(1.02, 0.66), 0.8, 1.42, sun);
+  float body = boxShade(q - vec2(uBody.x, 0.0), uBody.yz + 0.02, 0.0, uBody.w, sun);
+  float cabin = boxShade(q - vec2(uRoof.x, 0.0), uRoof.yz, uBody.w - 0.02, uRoof.w, sun);
   // Edges soften the farther the shadow falls from what casts it.
   float away = max(0.0, gap), soft = 0.05 + away * 0.07;
   float lit = min(smoothstep(-soft, soft, body), smoothstep(-soft, soft, cabin));
@@ -209,13 +210,13 @@ float beam(vec3 fromLamp) {
   // Held back close to the lamps, the way an eye or a camera would adjust, so a bank right in front keeps its texture.
   return shape * low * smoothstep(0.05, 0.8, x) * 95.0 / (d2 * 0.7 + 62.0 + 220.0 * exp(-d2 * 0.02));
 }
-vec3 lampOffset(float side) { return vec3(uCarDir.x * ${LAMP.ahead} - uCarDir.y * side, ${LAMP.up}, uCarDir.y * ${LAMP.ahead} + uCarDir.x * side); }
+vec3 lampOffset(float side) { return vec3(uCarDir.x * uHead.x - uCarDir.y * side, uHead.y, uCarDir.y * uHead.x + uCarDir.x * side); }
 /** Light arriving at a point from both headlights, before the surface angle. */
 float headlights(vec3 p) {
   if (uLamps.x <= 0.0) return 0.0;
   vec3 d = p - uCar.xyz;
   if (dot(d, d) > 14400.0) return 0.0;
-  return (beam(d - lampOffset(${LAMP.side})) + beam(d - lampOffset(-${LAMP.side}))) * uLamps.x;
+  return (beam(d - lampOffset(uHead.z)) + beam(d - lampOffset(-uHead.z))) * uLamps.x;
 }
 const vec3 WARM = vec3(1.0, 0.86, 0.66);
 const vec3 RED = vec3(1.0, 0.055, 0.03);
@@ -226,9 +227,9 @@ vec3 carLights(vec3 p, vec3 n) {
   vec3 toLamp = normalize(lampOffset(0.0) - d);
   // Snow is rough close up, so even grazing light finds something to hit.
   vec3 sum = WARM * headlights(p) * (0.16 + 0.84 * max(dot(n, toLamp), 0.0));
-  vec2 q = inCar(p) + vec2(${LAMP.tail}, 0.0);
+  vec2 q = inCar(p) + vec2(uTail.x, 0.0);
   if (q.x < 0.4 && uLamps.y + uLamps.z > 0.0) {
-    vec3 t = vec3(q.x, d.y - 0.75, max(abs(q.y) - 0.55, 0.0));
+    vec3 t = vec3(q.x, d.y - uTail.y, max(abs(q.y) - uTail.z + 0.12, 0.0));
     float d2 = dot(t, t);
     sum += RED * (uLamps.y * 0.42 + uLamps.z * 0.95) * smoothstep(0.4, -2.2, q.x) / (d2 + 1.1);
   }

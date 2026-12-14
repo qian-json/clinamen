@@ -11,7 +11,7 @@ const stage = createStage(canvas, days.rain);
 stage.setSurface('rain', 0);      // 'dry' | 'rain' | 'gravel' | 'snow' | 'ice'. Second argument: seconds to get there, 1.5 unless you say
 stage.setRoad(road);              // any Road: a made curve or a real one, up to about 2 km
 const car = createCar({ contactShadow: false, changed: () => stage.redraw() }); // the stage draws its own shade
-stage.addCar(car.object);         // the model places itself on flat ground, the stage fits it to the ground
+stage.addCar(car.object, car.measures); // the model places itself on flat ground, the stage fits it to this one
 
 stage.setDrive(drive);            // tyre tracks and spray for the whole drive
 car.setPose(state);
@@ -39,6 +39,7 @@ The canvas takes its size from CSS. The stage draws at full speed only while som
 
 ## Good to know
 
+- **Another car:** `if (await car.setBuild(other)) stage.measureCar(car.measures)`. The measures say where the shade falls, where the lamps shine from, where the tyres mark the road and throw things up, and which posts get hit. Leave them out and the stage takes it for the usual SUV.
 - **A frozen moment:** `stage.freeze(true)` hangs the flakes and spray in the air. `setTime` still moves them, so dragging back makes the snow or the rain rise.
 - **Someone driving live:** call `stage.addMoment(state)` each step instead of `setDrive`. `stage.cutAfter(t)` forgets what came later, for a second try from an earlier moment.
 - **Futures:** up to 200 drives. Saved ones are warm white and unbroken. Lost ones are red and break into pieces after they leave the lane. `highlight: index` makes one stand out. `stage.futureAt(x, y)` says which one is under the pointer.
@@ -66,7 +67,7 @@ The canvas takes its size from CSS. The stage draws at full speed only while som
 | `effects/` | flakes, rain, beams, tracks and spray, light trails |
 | `mirror.ts`, `shadows.ts`, `surroundings.ts` | what ice and wet asphalt show, what blocks the sun, what the car's paint reflects |
 | `resolution.ts`, `detail.ts` | how many pixels and how much detail this machine can manage |
-| `camera.ts`, `carriage.ts` | shots and gliding between them, and sitting the car on uneven ground |
+| `camera.ts`, `carriage.ts`, `carSize.ts` | shots and gliding between them, sitting the car on uneven ground, and how big it is |
 
 Four things worth knowing before changing it.
 

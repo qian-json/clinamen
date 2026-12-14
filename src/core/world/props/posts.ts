@@ -1,4 +1,5 @@
 import { BufferAttribute, DynamicDrawUsage, Mesh, type ShaderMaterial } from 'three';
+import { makeCarSize, type CarSize } from '../carSize';
 import type { Moving } from '../effects/trace';
 import { slideRoom, type Path } from '../ground/path';
 import type { Beside, Free } from './roadside';
@@ -17,11 +18,11 @@ export interface Posts {
 }
 
 const DARK: Finish = { color: '#2f2b29' };
-/** Half the car's length and width, with a little to spare. */
-const LONG = 2.35, WIDE = 0.97;
+/** A little to spare around the car, in metres. */
+const NEAR = 0.04;
 const NEVER = 1e9;
 
-export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, free: Free): Posts {
+export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, free: Free, size: CarSize = makeCarSize()): Posts {
   const solid = new Solid();
   const spots: { x: number; y: number; h: number; t: number }[] = [];
   for (let s = -180; s < path.length + 180;) {
@@ -60,7 +61,7 @@ export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, 
       const c = Math.cos(car.psi), q = Math.sin(car.psi);
       spots.forEach((p, i) => {
         const dx = p.x - car.x, dy = p.y - car.y, ahead = dx * c + dy * q, left = dy * c - dx * q;
-        if (p.t < NEVER || Math.abs(ahead) > LONG || Math.abs(left) > WIDE) return;
+        if (p.t < NEVER || ahead > size.nose + NEAR || ahead < size.tail - NEAR || Math.abs(left) > size.width / 2 + NEAR) return;
         // It falls the way this part of the car is going.
         const u = car.u - car.r * left, v = car.v + car.r * ahead;
         p.t = car.t;

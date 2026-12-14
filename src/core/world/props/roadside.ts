@@ -1,4 +1,5 @@
 import { Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
+import type { CarSize } from '../carSize';
 import { melts, type Ground } from '../ground/heights';
 import { pointAt, slideRoom, type Path } from '../ground/path';
 import { random } from '../random';
@@ -41,7 +42,7 @@ const TIMBER: Finish = { color: '#4a3d33' };
 /** Metres past the edge of the road. Farther out where cars slide off. */
 const POLE_PAST = 10.5;
 
-export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shadows: Shadows, seed: number, want: RoadsideOptions): Roadside {
+export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Roadside {
   const solid = new Solid();
   const { path } = ground;
   const object = new Group();
@@ -60,7 +61,7 @@ export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shado
     return near.dist > room || Math.abs(near.s - s) < 30;
   };
 
-  const posts = want.posts ? makePosts(wear.posts, path, beside, free) : null;
+  const posts = want.posts ? makePosts(wear.posts, path, beside, free, car) : null;
   if (posts) object.add(posts.mesh);
   if (want.rail) addRails(solid, path, beside, free);
   if (want.poles) {
