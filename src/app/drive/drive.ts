@@ -1,11 +1,12 @@
 /** The last screen: your road, your car, and the sign that says where to slow down. Make the curve, or see where it was already too late. */
 import '@fontsource-variable/overpass/wght.css';
 import './style.css';
-import { toRoad } from '../../core/road';
+import { toRoad, type RealCurve } from '../../core/road';
 import {
   createSim, driveSeconds, roughSlowDown, SURFACES,
   type Drive as Film, type Hopeless, type Road, type Setup, type SlowDown, type SurfaceId,
 } from '../../core/sim';
+import { madeUpHouses } from '../table/model/homes';
 import type { TableVisit } from '../table/table';
 import { createCredits } from '../ui/credits';
 import { button, el, icon } from '../ui/dom';
@@ -14,7 +15,7 @@ import { courseOn, cutFrom, questionOf, settleRoad, startOf, unseen, type Course
 import { lineFor, type Ending } from './endings';
 import { fetchLand } from './hills';
 import { createHint } from './hint';
-import { fetchNeighbourhood } from './neighbourhood';
+import { fetchNeighbourhood, unpavedAt, type Neighbourhood } from './neighbourhood';
 import { momentOf, pointOn } from './path';
 import { createPlace, type Place } from './place';
 import { leftAlone, startRide, type Ride } from './ride';
@@ -42,11 +43,15 @@ export interface DriveOptions {
   onSurface?(surface: SurfaceId): void;
 }
 
-/** Longest to wait for the neighbours and the hills, and for the car's shape, before going without, in ms. */
-const PATIENCE = { around: 2500, car: 1500 } as const;
+/** Longest to wait for the neighbours and the hills, for the car's shape, and for what the road is made of, before going without, in ms. */
+const PATIENCE = { around: 2500, car: 1500, road: 1500 } as const;
 const FADE = 320;
-/** Seconds of sliding after the car is out of its lane, and then of nothing, before time turns around. */
-const SLIDE = 1.7, STUNNED = 0.45;
+/**
+ * Once the car is out of its lane it goes on until anybody can see what happened: this many metres clear of the road, turned
+ * this far around beside it, or standing still. But no longer than `longest` seconds. Then time runs out over `fading`
+ * seconds, and nothing moves for `stunned` ones before it turns around.
+ */
+const SLIDE = { clear: 3, spun: 1.4, still: 0.8, longest: 2.5, fading: 0.5, stunned: 0.45 } as const;
 /** Longest the car hangs there while the proof is worked out, in ms. It takes a few hundredths of a second, if that. */
 const PROOF = 4000;
 /** Somebody who comes to the curve with this share of the speed they set out with ignored the sign. */
@@ -69,7 +74,7 @@ type Act =
   | { name: 'rest' }
   | { name: 'drive' }
   | { name: 'onward'; passed: number }
-  | { name: 'slide'; passed: number; film: Film | null; proof: Promise<Hopeless | null> | null }
+  | { name: 'slide'; passed: number; /** When it had gone far enough. */ enough: number | null; film: Film | null; proof: Promise<Hopeless | null> | null }
   | { name: 'rewind'; film: Film; from: number; to: number; passed: number; seconds: number }
   | { name: 'paint'; s: number; passed: number };
 
@@ -148,8 +153,16 @@ export function createDrive(options: DriveOptions): Drive {
     if (ride!.outcome === 'stopped') return end(ride!.stuck ? 'stuck' : 'stopped');
     act = { name: 'onward', passed: 0 };
     if (!calm.matches) glider!.glide(lifted(frame), 2.4);
-    const { setup, slow } = course!;
-    end(lesson ? 'shown' : slow.kind === 'slow' && ride!.entry! > IGNORED * setup.speed ? 'gotAway' : 'made');
+    end(lesson ? 'shown' : gotAway());
+  }
+
+  /** How it went for somebody who's round the curve: by the sign, or lucky with the road, or somewhere the sign only asks for comfort. */
+  function gotAway(): Ending {
+    const { setup, slow, road } = course!;
+    if (slow.kind !== 'slow' || ride!.entry! <= IGNORED * setup.speed) return 'made';
+    if (worse) return 'gotAway';
+    // Where there's red on the road the sign means it, and they were only good at the wheel.
+    return slow.tooLate < road.curve.start ? 'made' : 'comfort';
   }
 
   /** The car and its marks where the ride is now. */
@@ -166,7 +179,7 @@ export function createDrive(options: DriveOptions): Drive {
     element.dataset.act = 'slide';
     // Their own doing, at a speed that was fine there, isn't what this is about.
     const proof = film.leftLaneAt === null || ride!.steeredOff ? null : within(PROOF, sim.hopeless(road, film, setup));
-    act = { name: 'slide', passed: 0, film: null, proof };
+    act = { name: 'slide', passed: 0, enough: null, film: null, proof };
     const out = momentOf(film, film.leftLaneAt ?? driveSeconds(film));
     const spot = { x: out.x, y: out.y, h: place!.stage.heightAt(out.x, out.y, out.s), heading: pointOn(road, out.s).psi };
     if (!calm.matches) glider!.glide(aftermath(spot, frame), 1.7);
@@ -174,10 +187,13 @@ export function createDrive(options: DriveOptions): Drive {
 
   function sliding(now: Extract<Act, { name: 'slide' }>, dt: number): void {
     now.passed += dt;
-    const still = now.passed > SLIDE || ride!.over;
+    const { state, over } = ride!, clear = place!.clearOf(state);
+    const turned = Math.abs(Math.atan2(state.v, state.u)) > SLIDE.spun && clear > -1;
+    if (now.passed > SLIDE.longest || clear > SLIDE.clear || turned || Math.hypot(state.u, state.v) < SLIDE.still) now.enough ??= now.passed;
     // The last bit goes slower and slower, until it hangs there.
-    if (!still) {
-      ride!.move(control.pull, dt, Math.min(1, 0.12 + (SLIDE - now.passed) / 0.5));
+    const left = now.enough === null ? 1 : 1 - (now.passed - now.enough) / SLIDE.fading;
+    if (left > 0 && !over) {
+      ride!.move(control.pull, dt, left);
       follow();
       return;
     }
@@ -185,7 +201,7 @@ export function createDrive(options: DriveOptions): Drive {
     const film = (now.film = ride!.record()), mine = act;
     frame.shake = 0;
     if (!now.proof) return end(ride!.steeredOff ? (film.leftLaneAt === null ? 'spun' : 'steered') : 'spun');
-    void Promise.all([now.proof, new Promise((done) => setTimeout(done, STUNNED * 1000))]).then(([proven]) => {
+    void Promise.all([now.proof, new Promise((done) => setTimeout(done, SLIDE.stunned * 1000))]).then(([proven]) => {
       if (act !== mine) return;
       // Only what's proven gets painted on the road.
       if (proven?.t == null) return end('off');
@@ -237,17 +253,16 @@ export function createDrive(options: DriveOptions): Drive {
   // ---- the words at the end ----
   function end(ending: Ending): void {
     const { entry, state } = ride!, { slow, road } = course!, next = options.next();
-    const made = ending === 'made' || ending === 'shown' || ending === 'gotAway';
+    const made = ending === 'made' || ending === 'shown' || ending === 'gotAway' || ending === 'comfort';
     if (!made && ending !== 'crashed') act = { name: 'rest' };
     element.dataset.act = made ? 'made' : ending === 'crashed' ? 'late' : 'ended';
 
     const choices: [string, () => void][] = [];
     if (ending === 'gotAway' && worse) choices.push([`Try ${worse.surface}`, () => void tryWorse()]);
     if (choices.length === 0 || !next) choices.push([ending === 'shown' ? 'Your turn' : 'Again', () => roll(false)]);
-    if ((made || ending === 'stuck') && next) choices.push(['Next curve', next]);
     if (!made && ending !== 'stuck' && slow.kind === 'slow') choices.push(['Show me', () => roll(true)]);
-    // Once you've made it, going on comes first.
-    if (ending === 'made' || (ending === 'gotAway' && !worse)) choices.reverse();
+    // There's always a way on, and once you've made it, it comes first.
+    if (next) choices[ending === 'made' || ending === 'comfort' ? 'unshift' : 'push'](['Next curve', next]);
     say(lineFor(ending, entry ?? state.u, state.s < road.curve.start, worse?.surface ?? null), ...choices.map(([name, go], i) => button(name, i ? 'drive-quiet' : 'drive-main', go)));
   }
 
@@ -288,12 +303,14 @@ export function createDrive(options: DriveOptions): Drive {
   sizes.observe(element);
 
   /** The mildest of the slipperier roads that throws off somebody who holds this speed. Null when this one does, or none would. */
-  async function worseThan(road: Road, today: Day, dayOf: (surface: SurfaceId) => Setup): Promise<Day | null> {
+  async function worseThan(road: Road, today: Day, dayOf: (surface: SurfaceId) => Setup, unpaved: Promise<boolean | null>): Promise<Day | null> {
     if (today.slow.kind !== 'slow') return null;
     const ends = async ({ setup, slow }: Day) => (await sim.ignoring(road, [setup], startOf(road, setup, slow)))?.[0];
     if ((await ends(today)) === 'crash') return null;
     for (const { id, grip } of SURFACES) {
       if (grip >= SURFACES.find((one) => one.id === today.surface)!.grip) continue;
+      // Nobody finds gravel on a road that's paved.
+      if (id === 'gravel' && !(await unpaved)) continue;
       const setup = dayOf(id), slow = await sim.slowDown(road, setup);
       if (!slow || slow.kind !== 'slow') continue;
       const day = { surface: id, setup, slow };
@@ -334,14 +351,15 @@ export function createDrive(options: DriveOptions): Drive {
         place.stage.onFrame(step);
       }
       const dayOf = (on: SurfaceId): Setup => questionOf(curve, next, on).setup;
+      const unpaved = within(PATIENCE.road, unpavedAt(curve, toRoad(curve)).catch(() => false));
       const days = settleRoad(curve).then(async (road) => {
         const setup = dayOf(surface);
         const today: Day = { surface, setup, slow: next.slow ?? (await sim.slowDown(road, setup)) ?? roughSlowDown(road, setup) };
-        return { road, today, worst: mine === visit ? await worseThan(road, today, dayOf) : null };
+        return { road, today, worst: mine === visit ? await worseThan(road, today, dayOf, unpaved) : null };
       });
       const [{ road: whole, today, worst }, neighbours, land] = await Promise.all([
         days,
-        within(PATIENCE.around, fetchNeighbourhood(curve, toRoad(curve), signal)),
+        within(PATIENCE.around, fetchNeighbourhood(curve, toRoad(curve), signal).then((found) => found && withHouses(curve, found))),
         at ? within(PATIENCE.around, fetchLand(at)) : null,
         within(PATIENCE.car, place.setCar(car)),
         within(PATIENCE.car, document.fonts.load('850 100px "Overpass Variable"')),
@@ -400,6 +418,12 @@ export function createDrive(options: DriveOptions): Drive {
       element.remove();
     },
   };
+}
+
+/** With the houses that the board makes up for a town where the map has none. */
+async function withHouses(curve: RealCurve, found: Neighbourhood): Promise<Neighbourhood> {
+  const more = await madeUpHouses(curve, found).catch(() => []);
+  return more.length ? { ...found, buildings: [...found.buildings, ...more] } : found;
 }
 
 /** Draws the first picture and the last one out of sight, so the graphics chip has met everything before it counts. */

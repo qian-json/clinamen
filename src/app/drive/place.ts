@@ -3,28 +3,29 @@ import type { Scene } from 'three';
 import { createCar, type Car } from '../../core/car';
 import type { OwnCar } from '../../core/cars';
 import type { LatLon } from '../../core/road';
-import type { CarState, SurfaceId } from '../../core/sim';
+import type { CarState, Road, SurfaceId } from '../../core/sim';
 import { climateAt, createStage, days, type Scenery, type Stage } from '../../core/world';
 import { metresPerUnit, toUnits } from '../../core/road/geo';
+import { plateFor } from '../table/words';
 import { createClods, type Clods } from './clods';
 import type { Course } from './course';
-import { createHills, type Land } from './hills';
+import { createHills, type Land, type RealLand } from './hills';
 import type { Neighbourhood } from './neighbourhood';
 import { joltOf, pastRoad } from './jolt';
 import { pavedOn, pointOn } from './path';
 import { createPost } from './post';
 import { createRoadPaint, type RoadPaint } from './roadPaint';
 import { createRuts, type Ruts } from './ruts';
-import { createTown, streetsAt } from './town';
+import { createTown, streetsAt, townAt } from './town';
 
 /** The same red car everywhere. */
 const PAINT = '#d01512';
 /** With more buildings than this around, it's a town. */
 const BUILT = 14;
-/** Faster than this, m/s, a car slides as far as the rail, and it can't hit one. */
-const RAILED = 27;
+/** Faster than this, m/s, or on a hairpin tighter than this, in metres, a car slides as far as the rail, and it can't hit one. */
+const RAILED = { speed: 26, radius: 20 } as const;
 /** How far around the curve the land is looked at, in metres. With less than `flat` metres between its lowest and highest spot it's a plain, and with more than `hilly` it's mountains. */
-const LOOKS = [600, 2500, 6000, 10_000] as const, RELIEF = { flat: 40, hilly: 400 } as const;
+const LOOKS = [600, 2500, 6000, 10_000] as const, CLOSE = [250, 500, 900] as const, RELIEF = { flat: 40, hilly: 400 } as const;
 /** How strong the yellow on the lane is. */
 const TINT = 0.5;
 
@@ -38,7 +39,7 @@ const isWinter = (surface: SurfaceId) => surface === 'snow' || surface === 'ice'
 
 export interface Around {
   neighbours: Neighbourhood | null;
-  land: Land | null;
+  land: RealLand | null;
   at?: LatLon;
   /** True where people drive on the left. */
   leftHand: boolean;
@@ -57,6 +58,8 @@ export interface Place {
   show(state: CarState, live?: boolean): void;
   /** Before another drive: no marks, no lumps of earth, posts up again. */
   tidy(): void;
+  /** Metres from the edge of the road to the car's nearer side, at this moment. Below 0 a wheel is still on it. */
+  clearOf(state: CarState): number;
   /** How much the ground shakes the camera right now, 0 to 1. */
   readonly shake: number;
   /** The line across the road, painted as far as `part`, 0 to 1. Null takes it away. */
@@ -68,22 +71,39 @@ export interface Place {
   dispose(): void;
 }
 
+const spotOn = (road: Road, s: number) => ({ ...pointOn(road, s), z: road.z[Math.round(s / road.ds)] });
+/** The middle of the curve, which is the spot that's known on the map. */
+const middleOf = (road: Road) => spotOn(road, (road.curve.start + road.curve.end) / 2);
+
+/** The land in the simulation's metres, up and down too. */
+function onRoad(land: Land, at: LatLon, road: Road): (x: number, y: number) => number {
+  const home = toUnits(at), unit = metresPerUnit(at.lat), middle = middleOf(road), up = middle.z - land(home.x, home.y);
+  return (x, y) => land(home.x + (x - middle.x) / unit, home.y - (y - middle.y) / unit) + up;
+}
+
 /** What the world beside the road is like, going by the map where it knows and by the climate where it doesn't. */
-function sceneryOf({ neighbours, land, at, leftHand }: Around, speed: number): Partial<Scenery> {
-  const houses = neighbours?.buildings.length ?? 0, built = houses > BUILT;
+function sceneryOf({ neighbours, land: real, at, leftHand }: Around, { road, setup: { speed } }: Course): Partial<Scenery> {
+  const houses = neighbours?.buildings.length ?? 0, built = houses > BUILT, land = real?.height;
   const home = at && toUnits(at), altitude = home && land?.(home.x, home.y);
   const climate = at ? climateAt(at.lat, at.lon, altitude ?? undefined) : null;
   const unit = at ? metresPerUnit(at.lat) : 1;
-  const rises = home && land ? LOOKS.flatMap((far) => Array.from({ length: 12 }, (_, i) => land(home.x + (Math.cos(i / 1.91) * far) / unit, home.y + (Math.sin(i / 1.91) * far) / unit))) : null;
-  const relief = rises ? Math.max(...rises) - Math.min(...rises) : 120, hills = Math.max(0, Math.min(1, (relief - RELIEF.flat) / (RELIEF.hilly - RELIEF.flat)));
+  const reliefWithin = (looks: readonly number[]) => {
+    if (!home || !land) return null;
+    const rises = looks.flatMap((far) => Array.from({ length: 12 }, (_, i) => land(home.x + (Math.cos(i / 1.91) * far) / unit, home.y + (Math.sin(i / 1.91) * far) / unit)));
+    return Math.max(...rises) - Math.min(...rises);
+  };
+  const relief = reliefWithin(LOOKS) ?? 120, hills = Math.max(0, Math.min(1, (relief - RELIEF.flat) / (RELIEF.hilly - RELIEF.flat)));
   return {
-    leftHand, hills, pines: climate?.pines, dry: climate?.dry,
+    leftHand, hills, town: neighbours ? townAt(neighbours) : 0,
+    // On a plain the road's own height says it all.
+    land: at && real?.sharp && (reliefWithin(CLOSE) ?? 0) > RELIEF.flat ? onRoad(real.height, at, road) : undefined,
+    pines: climate?.pines, dry: climate?.dry,
     // With a map, the map says where they stand, and the climate how many there can be.
     trees: (neighbours ? 1 : 0.5) * (climate?.trees ?? 1), woods: neighbours?.woodsAt,
     // Two yellow lines are an American thing.
     middle: !leftHand && (!at || at.lon < -30) ? 'yellow' : 'white',
     mouths: neighbours ? streetsAt(neighbours) : undefined,
-    poles: false, house: !houses, rail: !built && speed < RAILED,
+    poles: false, house: !houses, rail: !built && speed < RAILED.speed && road.curve.radius > RAILED.radius,
   };
 }
 
@@ -117,10 +137,10 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
     course = next;
     const { road, slow } = next;
     if (slow.kind === 'slow') {
-      // On a winding road the sign can be about a bend that comes first. The same on the table.
-      const { bend } = slow;
+      // The very sign that stands on the table, which can be about a bend that comes first.
+      const { speed, left } = plateFor(slow, road.curve.left);
       paint?.tint(road, slow.start, slow.tooLate, road.curve.start);
-      post.stand({ road, s: slow.start, speed: Math.min(slow.speed, bend?.speed ?? Infinity), left: bend?.left ?? road.curve.left, leftHand }, heightAt);
+      post.stand({ road, s: slow.start, speed, left, leftHand }, heightAt);
     } else post.hide();
     place.tint(1);
   }
@@ -140,7 +160,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       winter = isWinter(surface);
       // First, because the ground beside the road lies lower when there's no snow.
       stage.setSurface(surface, 0);
-      const scenery = sceneryOf({ neighbours, land, at, leftHand }, next.setup.speed);
+      const scenery = sceneryOf({ neighbours, land, at, leftHand }, next);
       if (!(await stage.loadRoad(road, { ...scenery, seed }))) return false;
       // A little at a time, because somebody may be looking at the table meanwhile.
       const mine = ++loading;
@@ -152,9 +172,8 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       if (neighbours) stage.keepClear(town.covers);
       await breath();
       if (mine !== loading) return false;
-      const { start, end } = road.curve;
-      const spot = (s: number) => ({ ...pointOn(road, s), z: road.z[Math.round(s / road.ds)] });
-      if (land && at) hills.build(land, at, scenery.pines ?? 0.5, spot((start + end) / 2), Array.from({ length: Math.ceil((road.n * road.ds) / 120) }, (_, i) => spot(i * 120)));
+      const spot = (s: number) => spotOn(road, s);
+      if (land && at) hills.build(land.height, at, scenery.pines ?? 0.5, middleOf(road), Array.from({ length: Math.ceil((road.n * road.ds) / 120) }, (_, i) => spot(i * 120)), !!scenery.land);
       else hills.clear();
       await breath();
       if (mine !== loading) return false;
@@ -175,6 +194,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       mark(next);
       await drawn();
     },
+    clearOf: (state) => (course ? pastRoad(state, pavedOn(course.road, leftHand), car.measures.width) - car.measures.width : 0),
     show(state, live = false) {
       const brake = state.brake > 0.02 ? 1 : 0;
       const paved = course && pavedOn(course.road, leftHand), past = paved ? pastRoad(state, paved, car.measures.width) : 0;

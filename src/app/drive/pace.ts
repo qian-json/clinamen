@@ -32,3 +32,10 @@ export function calmFor(way: number): number {
 
 export const rateAt = (left: number, calm: number, speed: number): number =>
   Math.max(1, Math.min(Math.max(FASTEST, Math.min(CRAWLING, LOOKS / Math.max(1, speed))), left / calm));
+
+/** Nothing can go wrong any more on the way there, so it may look this fast, in m/s, and only the last of it is real. */
+const ROLLING = { looks: 95, fastest: 14, real: 1.1 } as const;
+
+/** How fast time runs for a car that has slowed down enough and only has to get to the curve, `left` seconds away. */
+export const crawlAt = (left: number, speed: number): number =>
+  Math.max(1, Math.min(ROLLING.fastest, ROLLING.looks / Math.max(1, speed), left / ROLLING.real));

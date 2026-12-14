@@ -2,6 +2,7 @@
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, ShapeUtils, Vector2, type Scene } from 'three';
 import type { Point } from '../../core/road';
+import { looksOf } from '../table/model/homes';
 import { project, type Road } from '../../core/sim';
 import { Solid, solidMaterial, solidShadow, type Finish } from '../../core/world/props/solid';
 import { groundIn, stageLight } from './light';
@@ -14,11 +15,11 @@ const SUN_LAYER = 1;
 const CLEAR = 9;
 /** Buildings stay under this slope from the road, so the camera can always see the road over them. */
 const OVERLOOK = 0.2;
-const WALLS: readonly Finish[] = ['#c9c4b8', '#a8533f', '#7f9fb5', '#d8c48f', '#8fa98c', '#b5735a', '#dfe3e6', '#5f7f99'].map((color) => ({ color, snow: 0.2 }));
 const GLASS: Finish = { color: '#1d242b', snow: 0 };
 /** Somebody's home. How bright it is follows the time of day. */
 const LAMPLIT: Finish = { color: '#5f452b', snow: 0, glow: 1 };
-const ROOF: Finish = { color: '#6a6f74', snow: 1.6 };
+/** Snow lies thick on a roof, and hardly any sticks to a wall. */
+const THICK = 1.6, THIN = 0.2;
 /** The edge of the snow on a roof, and the edge of the roof itself when there is none. */
 const EAVES: Finish = { color: '#dfe6ee', bare: '#4f565c' };
 
@@ -56,6 +57,27 @@ export function streetsAt({ streets }: Neighbourhood): (x: number, y: number) =>
     const [ex, ey] = [b.x - a.x, b.y - a.y], t = clamp(((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey || 1));
     return Math.hypot(x - a.x - ex * t, y - a.y - ey * t) < reach;
   })));
+}
+
+/** A spot is in a town with about this many houses around it, in metres, and not with fewer than the first. */
+const AROUND = 75, SOME = [1.5, 4.5] as const;
+
+/** How much of a town it is at a spot, 0 to 1, going by the buildings around. It changes slowly, so one empty lot doesn't show. */
+export function townAt({ buildings }: Neighbourhood): (x: number, y: number) => number {
+  const squares = new Map<string, { x: number; y: number; counts: number }[]>();
+  for (const { corners: [p], area } of buildings) {
+    const key = `${Math.floor(p.x / AROUND)},${Math.floor(p.y / AROUND)}`;
+    // A shed isn't a house, and a supermarket is more than one.
+    (squares.get(key) ?? squares.set(key, []).get(key)!).push({ ...p, counts: Math.min(2.5, Math.sqrt(area / 150)) * (area < 45 ? 0.5 : 1) });
+  }
+  return (x, y) => {
+    const [cx, cy] = [Math.floor(x / AROUND), Math.floor(y / AROUND)];
+    let sum = 0;
+    for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) for (const house of squares.get(`${cx + dx},${cy + dy}`) ?? []) {
+      sum += house.counts * Math.max(0, 1 - ((house.x - x) ** 2 + (house.y - y) ** 2) / AROUND ** 2);
+    }
+    return ease(clamp((sum - SOME[0]) / (SOME[1] - SOME[0])));
+  };
 }
 
 export function createTown(scene: Scene, low: boolean): Town {
@@ -142,28 +164,28 @@ const pickFrom = ({ x, y }: Point) => Math.abs(Math.sin(Math.round(x) * 12.9898 
 function raise({ corners, area }: Building, main: Main, heightAt: HeightAt, take: Take): BufferGeometry | null {
   const gap = Math.min(...corners.map((p) => main.beside(p).past));
   if (gap < CLEAR || area < 12) return null;
-  const dice = pickFrom(corners[0]);
-  const wanted = area < 45 ? 2.5 : area < 320 ? 4.4 + dice * 1.6 : area < 1500 ? 6.5 + dice * 3 : 8 + dice * 5;
-  const tall = Math.min(wanted, 1.5 + gap * OVERLOOK);
+  // It looks like the little one on the board.
+  const looks = looksOf({ corners, area }), dice = pickFrom(corners[0]);
+  const tall = Math.min(looks.tall, 1.5 + gap * OVERLOOK);
   if (tall < 2) return null;
   const foot = Math.min(...corners.map((p) => heightAt(p.x, p.y))) - 0.4;
   const top = Math.max(...corners.map((p) => heightAt(p.x, p.y))) + tall;
-  const wall = WALLS[Math.floor(dice * 997) % WALLS.length];
+  const wall: Finish = { color: looks.wall, snow: THIN }, roof: Finish = { color: looks.roof, snow: THICK };
   const solid = new Solid();
   for (const { x, y } of corners) take(x, y, 4);
   const centre = { x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length, y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length };
   take(centre.x, centre.y, 4 + Math.sqrt(area) / 2);
 
-  const plain = area < 320 ? boxAround(corners) : corners;
+  const plain = looks.flat ? corners : boxAround(corners);
   plain.forEach((a, i) => {
     const b = plain[(i + 1) % plain.length];
     solid.face([[a.x, a.y, foot], [b.x, b.y, foot], [b.x, b.y, top], [a.x, a.y, top]], wall);
     windows(solid, a, b, top - tall, tall, dice + i * 0.37);
   });
-  if (area < 320) gable(solid, plain, top, wall);
+  if (!looks.flat) gable(solid, plain, top, wall, roof);
   else {
     const flat = ShapeUtils.triangulateShape(plain.map((p) => new Vector2(p.x, p.y)), []);
-    for (const three of flat) solid.face(three.map((i) => [plain[i].x, plain[i].y, top + 0.25]), ROOF);
+    for (const three of flat) solid.face(three.map((i) => [plain[i].x, plain[i].y, top + 0.25]), roof);
     plain.forEach((a, i) => {
       const b = plain[(i + 1) % plain.length];
       solid.face([[a.x, a.y, top], [b.x, b.y, top], [b.x, b.y, top + 0.25], [a.x, a.y, top + 0.25]], EAVES);
@@ -203,7 +225,7 @@ function boxAround(corners: readonly Point[]): Point[] {
 }
 
 /** A pitched roof over a box whose first side is a long one, with eaves and a thick layer of snow. */
-function gable(solid: Solid, [a, b, c, d]: readonly Point[], top: number, wall: Finish): void {
+function gable(solid: Solid, [a, b, c, d]: readonly Point[], top: number, wall: Finish, roof: Finish): void {
   const [long, wide] = [Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - b.x, c.y - b.y)];
   const [ux, uy, vx, vy] = [(b.x - a.x) / long, (b.y - a.y) / long, (c.x - b.x) / wide, (c.y - b.y) / wide];
   const rise = Math.min(2.6, wide * 0.32);
@@ -216,7 +238,7 @@ function gable(solid: Solid, [a, b, c, d]: readonly Point[], top: number, wall: 
     const peak = (u: number, up: number) => at(u, wide / 2, ridge + up);
     const [left, right] = [-over, long + over];
     const order = (points: number[][]) => (sign > 0 ? points : points.reverse());
-    solid.face(order([eave(left, snow), eave(right, snow), peak(right, snow), peak(left, snow)]), ROOF);
+    solid.face(order([eave(left, snow), eave(right, snow), peak(right, snow), peak(left, snow)]), roof);
     solid.face(order([eave(left, 0), eave(right, 0), eave(right, snow), eave(left, snow)]), EAVES);
     solid.face([eave(right, 0), peak(right, 0), peak(right, snow), eave(right, snow)], EAVES);
     solid.face([peak(left, 0), eave(left, 0), eave(left, snow), peak(left, snow)], EAVES);

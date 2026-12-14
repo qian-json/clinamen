@@ -3,8 +3,9 @@ import {
   CAR, carefulDriver, DT, driveWith, F, G, holdSpeed, machineFor, ordinaryDriver, overLine, sensibleDriver, startState, STRIDE, takeWheel,
   type Ask, type CarState, type Drive, type Hands,
 } from '../../core/sim';
+import type { Pull } from './control';
 import type { Course } from './course';
-import { calmFor, rateAt } from './pace';
+import { calmFor, crawlAt, rateAt } from './pace';
 import { pointOn } from './path';
 
 /** What became of it: round the curve, stopped, or out of the lane for good. */
@@ -29,7 +30,7 @@ export interface Ride {
   /** Run ahead to just before the curve begins, or to the end once it's past that. `seen` gets a few moments on the way. */
   skip(seen: (state: CarState) => void): void;
   /** Move on by the time since the last picture. `pull` is what the person asks for, see control.ts. */
-  move(pull: { x: number; y: number }, seconds: number, freeze?: number): void;
+  move(pull: Pull, seconds: number, freeze?: number): void;
   record(): Drive;
 }
 
@@ -47,12 +48,19 @@ const GUARD = 1;
 const SOON = 0.95;
 /** Seconds after the sign before time may run faster. */
 const SEEN = 0.8;
-/** Time runs at most this much faster while someone is slowing down, and while they're being shown how. */
-const BRAKING = 2.2, LESSON = 7;
+/** Time runs at most this much faster while someone is slowing down, while they do and are already slow enough, and while they're being shown how. */
+const BRAKING = 2.2, ON_PACE = 5, LESSON = 7;
 /** Where a bend asks for this share of the grip something is happening, so time goes back to normal. */
 const BUSY = [0.3, 0.6] as const, NEARLY_OFF = [0.8, 1] as const;
 /** Seconds for which turning the wheel still explains leaving the road. */
 const RECENT = 2;
+/**
+ * A key is on or off, and nobody should have to tap it. So holding it presses like a foot does: from `first` of the grip to
+ * all of it in `builds` seconds, and no harder than it takes to be where the sign wants them `ahead` seconds from now. Once
+ * they're as slow as they need to be it holds them there, and after `long` seconds more it's a foot that wants to stop.
+ * Those are seconds on the clock of whoever is pressing, however fast time runs in here.
+ */
+const FOOT = { first: 0.22, builds: 1.5, ahead: 2.2, catches: 1.1, long: 4 } as const;
 /** Steep enough to blame, as rise per metre. */
 const UPHILL = 0.02;
 /** Metres after the curve that still belong to it. */
@@ -88,6 +96,8 @@ export function startRide(course: Course, show: boolean): Ride {
   let braked = -Infinity;
   /** The speed the car keeps with no pedal pressed. */
   let keep = setup.speed, pressed = false;
+  /** Seconds the brake has been held, and how many of those they've been slow enough, on their own clock. */
+  let holding = 0, settled = 0;
 
   const at = (s: number) => Math.max(0, Math.min(road.n - 1, Math.round(s / road.ds)));
   const chi = () => car.psi - pointOn(road, car.s).psi;
@@ -103,8 +113,25 @@ export function startRide(course: Course, show: boolean): Ride {
     for (const key of ['x', 'y', 'psi', 'u', 'v', 'r', 'steer', 'brake', 'gas', 's', 'n'] as const) c[F[key]] = car[key];
   }
 
+  /** How far down the pedal goes while the brake is only held. */
+  function foot(): number {
+    holding += DT;
+    const { u } = car, full = (setup.grip * G) / CAR.fullBrake;
+    const build = Math.min(1, FOOT.first + (1 - FOOT.first) * (holding / FOOT.builds)) * full;
+    const next = allowed(car.s + FOOT.ahead * u);
+    // Before the sign nothing is asked of anyone, so it's just a foot on the brake.
+    if (slow.kind !== 'slow' || next === Infinity || car.s + FOOT.ahead * u < slow.start) return build;
+    // What the pace itself loses on the way there, and what they're too fast by.
+    const after = allowed(car.s + FOOT.ahead * u + 1), falls = Math.max(0, (next * next - after * after) / 2);
+    // Pressing it is always felt, until they're well below that.
+    const wanted = Math.max(u > 0.93 * next && next > slowest + 0.5 ? FOOT.first * setup.grip * G : 0, falls + (u - next) / FOOT.catches);
+    settled = u < next - 1 || (u < next + 0.4 && falls < 0.1) ? settled + DT / rate : 0;
+    if (settled > FOOT.long) return build;
+    return Math.max(0, Math.min(build, (wanted - G * grade()) / CAR.fullBrake));
+  }
+
   /** The person's hands and feet, as steering angle and pedals. */
-  function follow(pull: { x: number; y: number }): void {
+  function follow(pull: Pull): void {
     // The most the front wheels can turn at this speed and still bite: enough for the curve, plus the few degrees a tyre slips at its best.
     const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, car.u * car.u));
     if (Math.abs(pull.x) > 0.3) steered = time;
@@ -122,6 +149,8 @@ export function startRide(course: Course, show: boolean): Ride {
     const busy = Math.min(1, 1.1 * turning(0.6)), spare = Math.max(0.1, Math.sqrt(1 - busy * busy) * (1 - 0.8 * Math.min(1, busy / 0.5)));
     const left = past + (1 - past) * spare;
     ask.brake = Math.min(1, (brake * left * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
+    if (pull.held && brake > 0) ask.brake = Math.min(ask.brake, foot());
+    else holding = settled = 0;
     const now = brake > 0 || gas > 0;
     if (pressed && !now) keep = Math.max(floor, car.u);
     pressed = now;
@@ -171,17 +200,20 @@ export function startRide(course: Course, show: boolean): Ride {
     }
   }
 
-  function wanted(pull: { x: number; y: number }): number {
+  function wanted(pull: Pull): number {
     if (outcome !== 'driving' || car.s > curve.start || car.s < seen) return 1;
     if ((!auto && Math.abs(pull.x) > 0.2) || Math.abs(car.v) > 0.06 * car.u) return 1;
-    const most = rateAt((curve.start - car.s) / Math.max(1, car.u), calm, car.u), braking = car.brake > 0.01;
-    const free = Math.min(most, show && auto ? LESSON : braking ? BRAKING : Infinity);
+    const left = (curve.start - car.s) / Math.max(1, car.u), braking = car.brake > 0.01;
+    // Slow enough for everything up to the curve, so all that's left is getting there.
+    const crawls = !auto && !pressed && car.u < 0.7 * setup.speed && car.u < allowed(curve.start) + 1.5 && car.u < allowed(car.s + 4 * car.u) + 0.5;
+    const most = crawls ? crawlAt(left, car.u) : rateAt(left, calm, car.u);
+    const free = Math.min(most, show && auto ? LESSON : settled > FOOT.long ? 1 : pressed && pull.held && car.u < allowed(car.s) + 0.5 ? ON_PACE : braking && !crawls ? BRAKING : Infinity);
     // With nobody at the wheel a bend is only news when the car can hardly hold it.
-    const [some, lots] = auto ? NEARLY_OFF : BUSY;
+    const [some, lots] = auto || crawls ? NEARLY_OFF : BUSY;
     return 1 + (free - 1) * (1 - between(some, lots, turning(auto ? 0.5 : 1.5)));
   }
 
-  function tick(pull: { x: number; y: number }): void {
+  function tick(pull: Pull): void {
     pack();
     const turn = chi();
     if (auto) auto(c, turn, time, DT, ask);

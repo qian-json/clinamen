@@ -8,6 +8,7 @@ import { fetchBytes } from '../../core/road/net';
 import { loadTile, type RoadKind, type RoadLine } from '../../core/road/tiles';
 import { readTile } from '../../core/road/vectorTile';
 import { project, type Road } from '../../core/sim';
+import { isUnpaved } from '../route/unpaved';
 import { pointOn } from './path';
 
 export interface SideStreet {
@@ -18,7 +19,7 @@ export interface SideStreet {
 
 export interface Building {
   /** Its outline on the ground, counter-clockwise, in the simulation's metres. */
-  corners: Point[];
+  corners: readonly Point[];
   /** Square metres. */
   area: number;
 }
@@ -88,6 +89,13 @@ const areaOf = (p: readonly Point[]) => p.reduce((sum, a, i) => {
   const b = p[(i + 1) % p.length];
   return sum + (a.x * b.y - b.x * a.y) / 2;
 }, 0);
+
+/** True when the map calls this road gravel or dirt. Without a word about it, or without the map, it's taken for paved. */
+export async function unpavedAt(curve: RealCurve, real: Road): Promise<boolean> {
+  if (!curve.at) return false;
+  const middle = pointOn(real, (real.curve.start + real.curve.end) / 2), grid = flatGrid(curve.at);
+  return isUnpaved(Array.from({ length: Math.ceil(real.n / 10) }, (_, i) => grid.toLatLon({ x: real.x[i * 10] - middle.x, y: real.y[i * 10] - middle.y })));
+}
 
 /** Everything around a curve, or null when the map can't be had. `real` is the curve's own road, without anything added in front. */
 export async function fetchNeighbourhood(curve: RealCurve, real: Road, signal: AbortSignal): Promise<Neighbourhood | null> {

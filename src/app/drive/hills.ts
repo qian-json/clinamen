@@ -1,19 +1,27 @@
 /**
- * The real hills and mountains behind the road, in the same season and light as the road itself. The road is drawn flat,
- * because that's how the cars are worked out, but the land around it rises where it really does.
+ * The real hills and mountains behind the road, in the same season and light as the road itself. Land close to the road is
+ * the stage's own.
  */
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, type Scene, type ShaderMaterial } from 'three';
 import { metresPerUnit, TILE_UNITS, toUnits, type LatLon } from '../../core/road/geo';
 import { END } from '../../core/world/shade';
-import { loadHeights, SIDE } from '../map/heights';
+import { DEEPEST, loadHeights, SIDE } from '../map/heights';
 import { stageLight } from './light';
 
 /** Height above the sea in metres, at a spot in map units. */
 export type Land = (x: number, y: number) => number;
 
+/** `sharp` is true when it's good enough for the slopes right beside the road. */
+export interface RealLand {
+  height: Land;
+  sharp: boolean;
+}
+
 /** Spokes and rings of the mesh, and where it begins and ends, in metres from the curve. */
 const FINE = { spokes: 840, rings: 104 }, COARSE = { spokes: 480, rings: 70 };
 const [NEAR, FAR] = [420, 15_000];
+/** Where the stage's own land has the real shape, this comes up from under it here, in metres from the road. That one ends at 900. */
+const MEET = { from: 600, over: 250 } as const;
 /** The stage sees 6 km. Land farther than this is drawn closer and smaller, so it looks exactly the same. */
 const TRUE = 2200;
 const REACH = 3200;
@@ -23,8 +31,8 @@ interface Spot { x: number; y: number; z: number }
 export interface Hills {
   /**
    * `middle` is where the curve's middle sits in the simulation's metres, `along` some spots on the whole drawn road.
-   * `pines` is the share of conifers in the woods. */
-  build(land: Land, at: LatLon, pines: number, middle: Spot, along: readonly Spot[]): void;
+   * `pines` is the share of conifers in the woods. `met` is true when the stage's own land has the real shape too, so the two meet. */
+  build(land: Land, at: LatLon, pines: number, middle: Spot, along: readonly Spot[], met: boolean): void;
   clear(): void;
 }
 
@@ -105,7 +113,7 @@ export function createHills(scene: Scene, low: boolean): Hills {
   };
   return {
     clear,
-    build(land, at, pines, middle, along) {
+    build(land, at, pines, middle, along, met) {
       clear();
       const home = toUnits(at), unit = metresPerUnit(at.lat), level = land(home.x, home.y);
       const count = SPOKES * RINGS;
@@ -117,17 +125,17 @@ export function createHills(scene: Scene, low: boolean): Hills {
         const r = radius[j];
         for (let i = 0; i < SPOKES; i++) {
           const [east, north] = [turn[i][0] * r, turn[i][1] * r];
-          // Near the road, all of it, the land goes under the stage's own, which lies level with the road.
+          // Near the road, all of it, the land goes under the stage's own.
           let [away, lies] = [Infinity, 0];
           for (const spot of along) {
             const gap = Math.hypot(middle.x + east - spot.x, middle.y + north - spot.y);
             if (gap < away) [away, lies] = [gap, spot.z];
           }
-          const part = Math.min(1, Math.max(0, (away - NEAR) / 650));
+          const part = Math.min(1, Math.max(0, met ? (away - MEET.from) / MEET.over : (away - NEAR) / 650));
           const eased = part * part * (3 - 2 * part);
           const [x, y] = [home.x + east / unit, home.y - north / unit];
           const k = j * SPOKES + i;
-          rises[k] = middle.z + (land(x, y) - level) * eased + (lies - middle.z - 14) * (1 - eased);
+          rises[k] = met ? middle.z + land(x, y) - level - 1.5 - 14 * (1 - eased) : middle.z + (land(x, y) - level) * eased + (lies - middle.z - 14) * (1 - eased);
           const drawn = r < TRUE ? r : TRUE + (1 - Math.exp((TRUE - r) / 4500)) * REACH;
           position.set([middle.x + (east * drawn) / r, (rises[k] * drawn) / r, -(middle.y + (north * drawn) / r)], k * 3);
           about.set([r, r / drawn], k * 2);
@@ -166,21 +174,39 @@ export function createHills(scene: Scene, low: boolean): Hills {
   };
 }
 
-/** Level of the squares to fetch, about 10 km to a side in the US. */
-const ZOOM = 11;
+/** Levels of the squares to fetch: far ones are about 15 km to a side in the US, and sharp ones a quarter of that. */
+const WIDE = 11;
+/** How much of a sharp square's side it takes to go from one to the other at the edge, so there's no step. */
+const SEAM = 0.15;
 
-/** The land around a curve: four squares of heights. Null when they can't be had. */
-export async function fetchLand(at: LatLon): Promise<Land | null> {
-  const size = TILE_UNITS * 2 ** (14 - ZOOM), home = toUnits(at);
-  const [column, row] = [Math.round(home.x / size) - 1, Math.round(home.y / size) - 1];
-  const squares = await Promise.all([0, 1, 2, 3].map((i) => loadHeights(ZOOM, column + (i & 1), row + (i >> 1)).catch(() => null)));
+/** Four squares of heights around a spot, and how far inside them another spot lies, as a share of a square's side. */
+async function squaresAround(at: LatLon, zoom: number): Promise<{ height: Land; inside: Land } | null> {
+  const size = TILE_UNITS * 2 ** (14 - zoom), home = toUnits(at);
+  const column = Math.round(home.x / size) - 1, row = Math.round(home.y / size) - 1;
+  const squares = await Promise.all([0, 1, 2, 3].map((i) => loadHeights(zoom, column + (i & 1), row + (i >> 1)).catch(() => null)));
   if (squares.some((square) => !square)) return null;
-  return (x, y) => {
-    const [u, v] = [Math.max(0, Math.min(1.9999, x / size - column)) * SIDE, Math.max(0, Math.min(1.9999, y / size - row)) * SIDE];
-    const heights = squares[Math.floor(u / SIDE) + Math.floor(v / SIDE) * 2]!;
-    const [i, j] = [Math.min(SIDE - 2, Math.floor(u % SIDE)), Math.min(SIDE - 2, Math.floor(v % SIDE))];
-    const [fx, fy] = [Math.min(1, (u % SIDE) - i), Math.min(1, (v % SIDE) - j)];
-    const k = j * SIDE + i;
-    return (heights[k] * (1 - fx) + heights[k + 1] * fx) * (1 - fy) + (heights[k + SIDE] * (1 - fx) + heights[k + SIDE + 1] * fx) * fy;
+  return {
+    inside: (x, y) => 1 - Math.max(Math.abs(x / size - column - 1), Math.abs(y / size - row - 1)),
+    height(x, y) {
+      const u = Math.max(0, Math.min(1.9999, x / size - column)) * SIDE, v = Math.max(0, Math.min(1.9999, y / size - row)) * SIDE;
+      const heights = squares[Math.floor(u / SIDE) + Math.floor(v / SIDE) * 2]!;
+      const i = Math.min(SIDE - 2, Math.floor(u % SIDE)), j = Math.min(SIDE - 2, Math.floor(v % SIDE));
+      const fx = Math.min(1, (u % SIDE) - i), fy = Math.min(1, (v % SIDE) - j), k = j * SIDE + i;
+      return (heights[k] * (1 - fx) + heights[k + 1] * fx) * (1 - fy) + (heights[k + SIDE] * (1 - fx) + heights[k + SIDE + 1] * fx) * fy;
+    },
+  };
+}
+
+/** The land around a curve, sharp close by. Null when it can't be had. */
+export async function fetchLand(at: LatLon): Promise<RealLand | null> {
+  const [wide, sharp] = await Promise.all([squaresAround(at, WIDE), squaresAround(at, DEEPEST)]);
+  if (!wide) return null;
+  if (!sharp) return { height: wide.height, sharp: false };
+  return {
+    sharp: true,
+    height(x, y) {
+      const part = Math.max(0, Math.min(1, sharp.inside(x, y) / SEAM));
+      return part === 0 ? wide.height(x, y) : part === 1 ? sharp.height(x, y) : wide.height(x, y) * (1 - part) + sharp.height(x, y) * part;
+    },
   };
 }

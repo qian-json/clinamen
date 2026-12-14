@@ -80,7 +80,8 @@
   .drive-hint { bottom: calc(84px + env(safe-area-inset-bottom)); width: 190px; margin-left: -95px; }
   .drive-end { left: 16px; right: 16px; bottom: calc(52px + env(safe-area-inset-bottom)); max-width: none; justify-items: stretch; gap: 10px; }
   .drive-line { font-size: 27px; text-align: center; }
-  .drive-buttons button { flex: 1; padding-inline: 10px; }
+  .drive-buttons { gap: 8px; }
+  .drive-buttons button { flex: 1 1 auto; padding-inline: 8px; font-size: 19px; white-space: nowrap; }
   .drive-credit { right: auto; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); justify-content: center; font-size: 10px; }
 }
 /* A phone on its side. */

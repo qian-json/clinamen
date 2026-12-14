@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { courseOn, cutFrom, questionOf, settleRoad, unseen, type Course } from '../src/app/drive/course';
 import { calmFor, felt, rateAt } from '../src/app/drive/pace';
+import type { Pull } from '../src/app/drive/control';
+import { lineFor } from '../src/app/drive/endings';
 import { startRide, type Ride } from '../src/app/drive/ride';
+import { townAt } from '../src/app/drive/town';
 import { STARTERS } from '../src/core/cars';
 import { builtInCurve } from '../src/core/road';
 import { hopeless, mphToMps, slowDown, SURFACES, type SurfaceId } from '../src/core/sim';
@@ -15,8 +18,8 @@ function courseFor(id: string, mph: number, surface: SurfaceId): Course {
 }
 
 /** Plays a drive picture by picture. `hands` fills in what the person asks for. Gives the ride and how long the curve took to come. */
-function play(course: Course, hands?: (ride: Ride, pull: { x: number; y: number }, time: number) => void, show = false): { ride: Ride; wait: number } {
-  const ride = startRide(course, show), pull = { x: 0, y: 0 };
+function play(course: Course, hands?: (ride: Ride, pull: Pull, time: number) => void, show = false): { ride: Ride; wait: number } {
+  const ride = startRide(course, show), pull: Pull = { x: 0, y: 0 };
   let wait = 0;
   for (let time = 0; time < 90 && ride.outcome === 'driving'; time += PICTURE) {
     hands?.(ride, pull, time);
@@ -68,6 +71,42 @@ describe('a drive', () => {
     for (const id of roads) for (const { id: surface } of SURFACES) {
       const course = courseFor(id, 45, surface);
       expect(play(course, watching(course)).ride.outcome, `${id} ${surface}`).toBe('made');
+    }
+  });
+
+  /** Somebody with a brake key and nothing else: down soon after the sign, and up again when the plate says what the sign says. */
+  const pressing = (course: Course) => {
+    let down = false, done = false;
+    return (ride: Ride, pull: Pull) => {
+      const { s, u } = ride.state, lowest = Math.min(course.slow.speed, (course.slow.kind === 'slow' && course.slow.bend?.speed) || Infinity);
+      if (!done && s > course.slow.start! + 0.8 * u) down = true;
+      if (down && u <= lowest + 0.2) [down, done] = [false, true];
+      if (down) ride.take();
+      pull.held = down;
+      pull.y += ((down ? 0.95 : 0) - pull.y) * (1 - Math.exp(-PICTURE * 12));
+    };
+  };
+
+  it('brings someone with a brake key to the curve at about the speed on the sign, without a long crawl', () => {
+    for (const id of roads) for (const { id: surface } of SURFACES) {
+      const course = courseFor(id, 55, surface), { ride, wait } = play(course, pressing(course)), name = `${id} ${surface}`;
+      if (course.slow.kind !== 'slow') continue;
+      expect(ride.outcome, name).toBe('made');
+      expect(Math.abs(ride.entry! - course.slow.speed), name).toBeLessThan(mphToMps(3));
+      expect(wait, name).toBeLessThan(surface === 'ice' ? 26 : 16);
+    }
+  }, 60_000);
+
+  it('stops for someone who holds the brake from the start', () => {
+    for (const { id: surface } of SURFACES) {
+      const course = courseFor('loveland-pass', 55, surface);
+      const { ride } = play(course, (now, pull) => {
+        now.take();
+        pull.held = true;
+        pull.y = 0.95;
+      });
+      expect(ride.outcome, surface).toBe('stopped');
+      expect(ride.entry, surface).toBeNull();
     }
   });
 
@@ -151,6 +190,25 @@ describe('a drive', () => {
     expect(ride.outcome).toBe('driving');
     ride.skip(() => {});
     expect(ride.outcome).toBe('made');
+  });
+});
+
+describe('what it says and where it is', () => {
+  it('gives every speed its unit, and only promises comfort where that is all there is', () => {
+    expect(lineFor('made', mphToMps(17), false, null)).toMatch(/^Made it\. 17\smph at the curve\.$|km\/h at the curve\.$/);
+    expect(lineFor('comfort', 20, false, null)).toBe('Made it. Here the sign is for comfort.');
+    expect(lineFor('gotAway', 20, false, 'snow')).toBe('Made it. On snow you’d have crashed.');
+  });
+
+  it('is a town between houses and not beside a lone farm', () => {
+    const house = (x: number, y: number) => ({ corners: [{ x, y }], area: 130 });
+    const street = Array.from({ length: 12 }, (_, i) => [house(i * 25, 20), house(i * 25, -20)]).flat();
+    const town = townAt({ streets: [], woods: 0, woodsAt: () => 0, buildings: [...street, house(900, 20), house(915, 40)] });
+    expect(town(140, 0)).toBe(1);
+    // One empty lot changes nothing.
+    expect(townAt({ streets: [], woods: 0, woodsAt: () => 0, buildings: street.filter((_, i) => i !== 10) })(125, 0)).toBeGreaterThan(0.9);
+    expect(town(900, 0)).toBeLessThan(0.1);
+    expect(town(2000, 0)).toBe(0);
   });
 });
 
