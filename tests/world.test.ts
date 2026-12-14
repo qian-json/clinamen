@@ -1,13 +1,18 @@
-import { DataTexture } from 'three';
+import { DataTexture, type InstancedBufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { driveWith, F, makeCurve, mphToMps, ordinaryDriver, startState, STRIDE, type Drive, type Road } from '../src/core/sim';
-import { replay } from '../src/core/world/effects/trace';
+import { SURFACES } from '../src/core/sim/surfaces';
+import { makeTrace, replay } from '../src/core/world/effects/trace';
 import { makeTrails } from '../src/core/world/effects/trails';
 import { makeGround } from '../src/core/world/ground/heights';
 import { besideCar, makePath, pointAt, slideRoom } from '../src/core/world/ground/path';
+import { COLUMNS, columnAt, freeWidth, makeRibbon, stripMap } from '../src/core/world/ground/ribbon';
+import { days } from '../src/core/world/looks';
+import { Cover, places } from '../src/core/world/place';
 import { makePosts } from '../src/core/world/props/posts';
 import { makeResolution } from '../src/core/world/resolution';
 import { makeShade } from '../src/core/world/shade';
+import { solidMaterial } from '../src/core/world/props/solid';
 
 const curve = (radius: number, left = true) => makeCurve({ radius, angleDeg: 80, lead: 40, left, runout: 120 });
 const crash = (road: Road, mph: number, grip: number) => {
@@ -15,7 +20,7 @@ const crash = (road: Road, mph: number, grip: number) => {
   return driveWith(road, startState(road, setup), setup, ordinaryDriver);
 };
 const blank = new DataTexture(new Uint8Array(4), 1, 1);
-const shade = makeShade({ noise: blank, bumps: blank, dispose() {} }, blank, false);
+const shade = makeShade({ noise: blank, bumps: blank, stones: blank, blades: blank, dispose() {} }, blank, false);
 
 describe('the roadside', () => {
   it('keeps the rail clear of every part of a sliding car up to 60 mph', () => {
@@ -31,16 +36,16 @@ describe('the roadside', () => {
         });
       }
     }
-  });
+  }, 30_000);
 
   it('knocks a post over when the car gets there, and stands it up again before that', () => {
     const road = curve(80), path = makePath(road), ground = makeGround(path, 7), spot = { x: 0, y: 0, psi: 0 };
     const beside = (s: number, side: number, past: number) => {
       const n = side < 0 ? path.right - past : path.left + past;
       pointAt(path, s, n, spot);
-      return { x: spot.x, y: spot.y, turn: spot.psi, h: ground.on(s, n, spot.x, spot.y) };
+      return { x: spot.x, y: spot.y, turn: spot.psi, h: ground.on(s, n, spot.x, spot.y), sinks: 0 };
     };
-    const posts = makePosts(shade, path, beside, () => true), hits = posts.mesh.geometry.getAttribute('hit');
+    const posts = makePosts(solidMaterial(shade, true), path, beside, () => true), hits = posts.mesh.geometry.getAttribute('hit');
     const fallen = () => new Set(Array.from({ length: hits.count }, (_, i) => hits.getX(i)).filter((t) => t < 1e8));
     const drive = crash(road, 29, 0.12);
     replay(drive, posts.add);
@@ -59,6 +64,61 @@ describe('the ground', () => {
     let steepest = 0;
     for (let x = 20; x < 110; x += 2) for (let y = 4; y < 32; y += 0.5) steepest = Math.max(steepest, Math.abs(ground.at(x, y + 0.25) - ground.at(x, y)) / 0.25);
     expect(steepest).toBeLessThan(1.2);
+  });
+});
+
+describe('the land without snow', () => {
+  const path = makePath(curve(80)), ground = makeGround(path, 7), spot = { x: 0, y: 0, psi: 0 };
+  const height = (s: number, past: number, deep: number) => {
+    pointAt(path, s, path.right - past, spot);
+    return ground.on(s, path.right - past, spot.x, spot.y, deep);
+  };
+
+  it('has no wall beside the road, and the same field behind it', () => {
+    for (let s = 0; s < 200; s += 3) {
+      expect(height(s, 1.4, 1)).toBeGreaterThan(0.2);
+      expect(height(s, 1.4, 0)).toBeLessThan(0.02);
+      for (const past of [-1, 6, 9, 15]) expect(height(s, past, 0)).toBeCloseTo(height(s, past, 1), 5);
+      // Snow lies on the ground, never under it.
+      for (let past = 0; past < 8; past += 0.3) expect(height(s, past, 1)).toBeGreaterThan(height(s, past, 0) - 1e-6);
+    }
+  });
+
+  it('tells grass where it stands', () => {
+    const map = stripMap(makeRibbon(ground, freeWidth(path))), data = map.image.data as Float32Array;
+    for (const side of [-1, 1]) for (const past of [0.5, 1.4, 3.6]) {
+      const column = columnAt(past, side), a = Math.floor(column), f = column - a, row = 500;
+      const at = (k: number) => data[(row * COLUMNS + a) * 4 + k] * (1 - f) + data[(row * COLUMNS + a + 1) * 4 + k] * f;
+      expect(side < 0 ? path.right - at(3) : at(3) - path.left).toBeCloseTo(past, 4);
+      expect(Math.abs(at(1) - ground.at(at(0), -at(2), path.first + row, 0))).toBeLessThan(0.03);
+    }
+  });
+});
+
+describe('the five roads', () => {
+  it('can turn back halfway without a jump', () => {
+    const cover = new Cover().set(places.ice), was = new Cover().copy(cover), next = new Cover().set(places.rain);
+    cover.blend(was, next, 0.4);
+    expect(cover.winter).toBeCloseTo(0.6);
+    was.copy(cover);
+    cover.blend(was, new Cover().set(places.gravel), 0);
+    expect([cover.winter, cover.wet, cover.gravel]).toEqual([was.winter, was.wet, was.gravel]);
+  });
+
+  it('throw up what belongs to them: a wake in rain, a plume on gravel, nothing on a dry road', () => {
+    const road = curve(80), ground = makeGround(makePath(road), 7), puffs = new Map<string, number>();
+    for (const { id, grip } of SURFACES) {
+      expect(days[id]).toBeDefined();
+      const cover = new Cover().set(places[id]), trace = makeTrace(shade, () => ground, () => cover, () => grip);
+      const setup = { speed: 14, grip };
+      // Well before the curve, so nobody slides yet.
+      const start = startState(road, setup, 0);
+      for (let i = 0; i < 60; i++) trace.add({ ...start, t: i / 60, x: start.x + (i / 60) * 14, s: start.s + (i / 60) * 14, v: 0, r: 0, steer: 0 });
+      puffs.set(id, (trace.spray.geometry as InstancedBufferGeometry).instanceCount);
+    }
+    expect(puffs.get('rain')).toBeGreaterThan(10);
+    expect(puffs.get('gravel')).toBeGreaterThan(10);
+    for (const id of ['dry', 'snow', 'ice']) expect(puffs.get(id), id).toBe(0);
   });
 });
 

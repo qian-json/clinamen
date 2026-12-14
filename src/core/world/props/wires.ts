@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Mesh } from 'three';
+import { BufferAttribute, BufferGeometry, Mesh, type ShaderMaterial } from 'three';
 import { SCREEN_LINE } from '../line';
 import { END, type Shade } from '../shade';
 
@@ -6,7 +6,7 @@ const PIECES = 20;
 const SAG = 1.15;
 
 /** Wires hanging between neighbouring poles. One draw call for all of them. */
-export function makeWires(shade: Shade, poles: { x: number; y: number; h: number; turn: number; run: number }[]): Mesh | null {
+export function makeWires(material: ShaderMaterial, poles: { x: number; y: number; h: number; turn: number; run: number }[]): Mesh | null {
   const position: number[] = [], before: number[] = [], after: number[] = [], side: number[] = [], index: number[] = [];
   for (let i = 0; i < poles.length - 1; i++) {
     const a = poles[i], b = poles[i + 1];
@@ -38,7 +38,14 @@ export function makeWires(shade: Shade, poles: { x: number; y: number; h: number
   g.setAttribute('side', new BufferAttribute(new Float32Array(side), 1));
   g.setIndex(index);
 
-  const mesh = new Mesh(g, shade.material({
+  const mesh = new Mesh(g, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 20;
+  return mesh;
+}
+
+export function wireMaterial(shade: Shade): ShaderMaterial {
+  return shade.material({
     transparent: true,
     depthWrite: false,
     side: 2,
@@ -71,8 +78,5 @@ export function makeWires(shade: Shade, poles: { x: number; y: number; h: number
         gl_FragColor = finish(throughHaze(c, vPos), a);
         ${END}
       }`,
-  }));
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 20;
-  return mesh;
+  });
 }

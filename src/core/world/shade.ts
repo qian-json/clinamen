@@ -2,6 +2,7 @@ import {
   Color, Matrix4, ShaderMaterial, Vector2, Vector3, Vector4, type IUniform, type ShaderMaterialParameters, type Texture,
 } from 'three';
 import type { Light } from './looks';
+import type { Cover } from './place';
 import type { Noise } from './textures';
 
 /**
@@ -12,7 +13,8 @@ export type Uniforms = Record<string, IUniform>;
 
 export interface Shade {
   uniforms: Uniforms;
-  apply(light: Light): void;
+  /** The light of the moment, and what lies on the ground and grows on the trees. */
+  apply(light: Light, cover: Cover): void;
   /** `lightOnce`: the light rules are for the vertex shader too, for small things that get one colour each. */
   material(p: ShaderMaterialParameters & { own?: Uniforms; lightOnce?: boolean }): ShaderMaterial;
 }
@@ -28,6 +30,20 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
     uRatio: { value: 1 },
     uGrip: { value: 0.12 },
     uTrailShade: { value: 0 },
+    /** How much snow lies, how soaked everything is, and whether the road is gravel. 0 to 1. */
+    uWinter: { value: 1 },
+    uWet: { value: 0 },
+    uGravel: { value: 0 },
+    uGrass: { value: new Color() },
+    uGrassDark: { value: new Color() },
+    uNeedle: { value: new Color() },
+    uNeedleDark: { value: new Color() },
+    uLeaf: { value: new Color() },
+    uLeafDark: { value: new Color() },
+    uDust: { value: new Color() },
+    uPuff: { value: new Vector4(1, 1, 1, 0) },
+    uStones: { value: noise.stones },
+    uBlades: { value: noise.blades },
     uNoise: { value: noise.noise },
     uBumps: { value: noise.bumps },
     uZenith: { value: new Color() },
@@ -43,6 +59,9 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
     uFog: { value: new Vector2() },
     uStars: { value: 0 },
     uClouds: { value: 0 },
+    /** Big clouds: how much of the sky they cover, and how dark they are underneath. */
+    uHeaps: { value: new Vector2() },
+    uGlitter: { value: 0 },
     uDrift: { value: new Vector3() },
     uWindows: { value: 0 },
     uHouse: { value: new Vector3(0, -1000, 0) },
@@ -58,7 +77,7 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
 
   return {
     uniforms,
-    apply(light) {
+    apply(light, cover) {
       const u = uniforms, n = light.n;
       u.uZenith.value.copy(light.zenith);
       u.uSky.value.copy(light.sky);
@@ -73,8 +92,21 @@ export function makeShade(noise: Noise, empty: Texture, low: boolean): Shade {
       u.uFog.value.set(n.fog, n.fogOwn);
       u.uStars.value = n.stars;
       u.uClouds.value = n.clouds;
+      u.uHeaps.value.set(n.heaps, n.heapsDark);
+      u.uGlitter.value = n.glitter;
       u.uWindows.value = n.windows;
       u.uTrailShade.value = n.trailShade;
+      u.uWinter.value = cover.winter;
+      u.uWet.value = cover.wet;
+      u.uGravel.value = cover.gravel;
+      u.uGrass.value.copy(cover.grass);
+      u.uGrassDark.value.copy(cover.grassDark);
+      u.uNeedle.value.copy(cover.needle);
+      u.uNeedleDark.value.copy(cover.needleDark);
+      u.uLeaf.value.copy(cover.leaf);
+      u.uLeafDark.value.copy(cover.leafDark);
+      u.uDust.value.copy(cover.dust);
+      u.uPuff.value.copy(cover.puff);
     },
     material({ own, lightOnce, vertexShader, fragmentShader, ...rest }) {
       return new ShaderMaterial({
@@ -96,7 +128,7 @@ uniform sampler2D uNoise, uBumps, uShadowMap;
 uniform vec3 uZenith, uSky, uHorizon, uGlow, uGlowDir, uKey, uKeyDir, uAmbient, uFogColor, uDrift, uHouse, uLamps;
 uniform vec2 uGlowShape, uFog, uCarDir, uShadowShape;
 uniform vec4 uCar;
-uniform float uStars, uClouds, uWindows, uShadowOn;
+uniform float uStars, uClouds, uWindows, uShadowOn, uWinter, uWet, uGravel;
 uniform mat4 uShadowMatrix;
 
 vec3 skyColor(vec3 d) {

@@ -70,7 +70,7 @@ export function makeSign(shade: Shade, solid: ShaderMaterial, face: SignFace): S
         vec3 c = texture2D(uFace, vUv).rgb;
         c *= c;
         vec3 N = normalize(vNormal), V = normalize(cameraPosition - vPos);
-        float frost = smoothstep(0.6, 0.8, texture2D(uNoise, vUv * vec2(0.35, 0.5) + 0.2).r * 0.7 + texture2D(uNoise, vUv * 2.1).b * 0.3) * 0.4;
+        float frost = smoothstep(0.6, 0.8, texture2D(uNoise, vUv * vec2(0.35, 0.5) + 0.2).r * 0.7 + texture2D(uNoise, vUv * 2.1).b * 0.3) * 0.4 * uWinter;
         vec3 albedo = mix(c, vec3(0.8, 0.85, 0.9), frost);
         vec3 light = skyLight(vec3(N.x, 0.35, N.z)) * 1.1 + uKey * max(dot(N, uKeyDir), 0.0) + carLights(vPos, N);
         // The eye knows this yellow and corrects for blue light, so the picture does too.
@@ -93,13 +93,13 @@ export function makeSign(shade: Shade, solid: ShaderMaterial, face: SignFace): S
     const d = WIDE / Math.SQRT2 - 0.03, bare = { color: '#7d858b', metal: 0.5 };
     s.face([[-0.008, 0, MIDDLE - d], [-0.008, -d, MIDDLE], [-0.008, 0, MIDDLE + d], [-0.008, d, MIDDLE]], bare);
     if (withPlate) s.box(-0.012, 0, MIDDLE - 0.72 - PLATE.h / 2 - 0.05, 0.008, PLATE.w - 0.02, PLATE.h - 0.02, bare);
-    // Snow caught along the two upper edges.
-    const snow = { color: '#e3e9f0' };
+    // Snow caught along the two upper edges. It melts down to a thin rim.
+    const snow = { color: '#e3e9f0', bare: bare.color, metal: 0.5 };
     for (const side of [-1, 1]) {
       const a = [0, 0, MIDDLE + d + 0.005], b = [0, side * d * 0.72, MIDDLE + d * 0.28];
-      const lift = (p: number[], up: number, x: number) => [x, p[1], p[2] + up];
+      const lift = (p: number[], up: number, x: number) => [x, p[1], p[2] + up, up + 0.02];
       const front = [lift(b, 0, 0.018), lift(b, 0.03, 0.018), lift(a, 0.075, 0.018), lift(a, 0, 0.018)];
-      const rear = front.map((p) => [-0.06, p[1], p[2]]);
+      const rear = front.map((p) => [-0.06, p[1], p[2], p[3]]);
       s.face(front, snow).face(rear, snow).face([front[1], rear[1], rear[2], front[2]], snow);
     }
     const mesh = new Mesh(s.build(), solid);

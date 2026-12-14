@@ -2,26 +2,32 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, type ShaderMaterial
 import { END, type Shade } from '../shade';
 import { CAST } from '../shadows';
 
-/** How a surface behaves: snow that settles on top of it, light thrown straight back, its own glow, metal. */
-export interface Finish { color: string; snow?: number; reflector?: number; glow?: number; metal?: number }
+/**
+ * How a surface behaves: snow that settles on top of it, light thrown straight back, its own glow, metal.
+ * `bare` is its colour once the snow has gone, for things that are snow or wear a blanket of it.
+ */
+export interface Finish { color: string; bare?: string; snow?: number; reflector?: number; glow?: number; metal?: number }
 
-interface Frame { x: number; y: number; h: number; turn: number }
+/** `sinks` is how far the ground under it goes down when the snow melts. */
+interface Frame { x: number; y: number; h: number; turn: number; sinks?: number }
 
 /**
  * Builds all the hand-made things beside the road into a single mesh, so the rail, posts, poles and
- * house together cost one draw call. Inside `at(...)`, x is forward, y is left and h is up.
+ * house together cost one draw call. Inside `at(...)`, x is forward, y is left and h is up. A corner may have
+ * a fourth number: how far it comes down when the snow melts, for the top of a layer of snow.
  */
 export class Solid {
   private position: number[] = [];
   private normal: number[] = [];
   private color: number[] = [];
   private finish: number[] = [];
+  private bare: number[] = [];
   private index: number[] = [];
   private frame: Frame = { x: 0, y: 0, h: 0, turn: 0 };
   private paint = new Color();
 
-  at(x: number, y: number, h: number, turn: number): this {
-    this.frame = { x, y, h, turn };
+  at(x: number, y: number, h: number, turn: number, sinks = 0): this {
+    this.frame = { x, y, h, turn, sinks };
     return this;
   }
 
@@ -32,6 +38,8 @@ export class Solid {
     this.normal.push((n[0] * c - n[1] * s) / l, n[2] / l, -(n[0] * s + n[1] * c) / l);
     this.paint.set(f.color);
     this.color.push(this.paint.r, this.paint.g, this.paint.b);
+    if (f.bare) this.paint.set(f.bare);
+    this.bare.push(this.paint.r, this.paint.g, this.paint.b, (this.frame.sinks ?? 0) + (p[3] ?? 0));
     this.finish.push(f.snow ?? 1, f.reflector ?? 0, f.glow ?? 0, f.metal ?? 0);
     return this.position.length / 3 - 1;
   }
@@ -75,13 +83,13 @@ export class Solid {
     return this.face(top, f);
   }
 
-  /** Sweeps an outline (pairs of sideways offset and height) along a line of frames, smoothly shaded. */
+  /** Sweeps an outline (sideways offset, height, and how far that melts down) along a line of frames, smoothly shaded. */
   sweep(line: Frame[], outline: number[][], f: Finish): this {
     const rows = line.map((frame) => {
       this.frame = frame;
       return outline.map((p, i) => {
         const a = outline[Math.max(0, i - 1)], b = outline[Math.min(outline.length - 1, i + 1)];
-        return this.vertex([0, p[0], p[1]], [0, b[1] - a[1], a[0] - b[0]], f);
+        return this.vertex([0, ...p], [0, b[1] - a[1], a[0] - b[0]], f);
       });
     });
     for (let r = 0; r < rows.length - 1; r++) {
@@ -98,6 +106,7 @@ export class Solid {
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3));
     g.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3));
     g.setAttribute('color', new BufferAttribute(new Float32Array(this.color), 3));
+    g.setAttribute('bare', new BufferAttribute(new Float32Array(this.bare), 4));
     g.setAttribute('finish', new BufferAttribute(new Float32Array(this.finish), 4));
     g.setIndex(this.index);
     return g;
@@ -114,7 +123,8 @@ export function solidMaterial(shade: Shade, falls = false): ShaderMaterial {
     defines: falls ? { FALLS: '' } : {},
     vertexShader: /* glsl */ `
       attribute vec3 color;
-      attribute vec4 finish;
+      attribute vec4 bare, finish;
+      uniform float uWinter;
       #ifdef FALLS
       attribute vec3 foot, hit;
       uniform float uNow;
@@ -127,7 +137,7 @@ export function solidMaterial(shade: Shade, falls = false): ShaderMaterial {
         #ifdef FALLS
         float since = uNow - hit.x;
         if (since > 0.0) {
-          // It leans on the front of the car until it lies flat, and is pressed into the snow.
+          // It leans on the front of the car until it lies flat, and is pressed into the ground.
           float speed = length(hit.yz), lean = min(atan(since * speed / 0.3), 1.5), c = cos(lean), s = sin(lean);
           vec3 way = vec3(hit.y, 0.0, hit.z) / speed, r = p.xyz - foot;
           float a = dot(r, way), b = dot(vNormal, way);
@@ -136,8 +146,9 @@ export function solidMaterial(shade: Shade, falls = false): ShaderMaterial {
           vNormal += way * (b * c + vNormal.y * s - b) + vec3(0.0, vNormal.y * c - b * s - vNormal.y, 0.0);
         }
         #endif
+        p.y -= bare.w * (1.0 - uWinter);
         vPos = p.xyz;
-        vColor = color;
+        vColor = mix(bare.rgb, color, uWinter);
         vFinish = finish;
         gl_Position = projectionMatrix * viewMatrix * p;
       }`,
@@ -152,13 +163,19 @@ export function solidMaterial(shade: Shade, falls = false): ShaderMaterial {
         float lie = smoothstep(0.35, 0.6, N.y + (grain - 0.5) * 0.3) * vFinish.x;
         // Rime on the side the wind came from.
         lie = max(lie, smoothstep(0.72, 1.05, grain * 0.45 + 0.8 * dot(N.xz, vec2(0.83, 0.55))) * 0.6 * vFinish.x);
-        vec3 albedo = mix(vColor * (0.75 + 0.5 * grain), vec3(0.84, 0.88, 0.93), lie);
+        lie *= smoothstep(grain * 0.6, grain * 0.6 + 0.4, uWinter);
+        vec3 albedo = mix(vColor * (0.75 + 0.5 * grain) * (1.0 - 0.35 * uWet), vec3(0.84, 0.88, 0.93), lie);
         vec3 direct = uKey * max(vec3(0.0), (dot(N, uKeyDir) + vec3(0.04, 0.05, 0.08)) / 1.06);
         vec3 c = albedo * (skyLight(N) + direct + carLights(vPos, N) + houseLight(vPos, N) * (1.0 - vFinish.z));
         if (vFinish.w > 0.0) {
           vec3 R = reflect(-V, N);
           c = mix(c, skyColor(vec3(R.x, abs(R.y), R.z)) * 0.8, 0.35 * vFinish.w * (1.0 - lie));
           c += uKey * vFinish.w * pow(max(dot(R, uKeyDir), 0.0), 30.0) * 0.6;
+        }
+        if (uWet > 0.0) {
+          // Wet things shine at a flat angle, roofs most of all.
+          vec3 R = reflect(-V, N);
+          c = mix(c, skyColor(vec3(R.x, abs(R.y), R.z)), uWet * (0.04 + 0.5 * pow(1.0 - max(dot(N, V), 0.0), 4.0)) * max(N.y, 0.25));
         }
         if (vFinish.y > 0.0) {
           vec3 toLamp = normalize(uCar.xyz + lampOffset(0.0) - vPos);

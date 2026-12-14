@@ -3,13 +3,13 @@ import { random } from '../random';
 import { END, type Shade } from '../shade';
 
 /**
- * Falling snow. Every flake's place is worked out on the GPU from the clock alone, so it can hang
+ * Falling snow, or on a still clear evening a few ice crystals that hang and flash. Every flake's place is worked out on the GPU from the clock alone, so it can hang
  * still, fall, or rise back up when time is dragged backwards.
  */
 export interface Flakes {
   mesh: Mesh;
-  /** `amount` 0 to 1. `eye` is how fast the camera moves, for streaks. `shutter` 0 when time stands still. */
-  set(amount: number, wind: Vector3, eye: Vector3, shutter: number): void;
+  /** `amount` and `glitter` 0 to 1. `eye` is how fast the camera moves, for streaks. `shutter` 0 when time stands still. */
+  set(amount: number, glitter: number, wind: Vector3, eye: Vector3, shutter: number): void;
 }
 
 export function makeFlakes(shade: Shade, most: number): Flakes {
@@ -23,7 +23,7 @@ export function makeFlakes(shade: Shade, most: number): Flakes {
   g.setAttribute('seed', new InstancedBufferAttribute(seeds, 4));
 
   const own = {
-    uWind: { value: new Vector3() }, uEye: { value: new Vector3() }, uShutter: { value: 0 }, uHeavy: { value: 0 },
+    uWind: { value: new Vector3() }, uEye: { value: new Vector3() }, uShutter: { value: 0 }, uHeavy: { value: 0 }, uFlash: { value: 0 },
   };
   const mesh = new Mesh(g, shade.material({
     own,
@@ -31,7 +31,7 @@ export function makeFlakes(shade: Shade, most: number): Flakes {
     depthWrite: false,
     vertexShader: /* glsl */ `
       attribute vec4 seed;
-      uniform float uTime, uShutter, uHeavy;
+      uniform float uTime, uShutter, uHeavy, uFlash;
       uniform vec3 uBlown, uWind, uEye;
       uniform vec2 uScreen;
       varying vec2 vAt;
@@ -70,6 +70,8 @@ export function makeFlakes(shade: Shade, most: number): Flakes {
         vAlpha *= mix(1.0, drawn * 2.0 / (drawn * 2.0 + long_), 0.75);
         vec2 offset = dir * position.x * (drawn + long_ * 0.5) + vec2(-dir.y, dir.x) * position.y * drawn;
         a.xy += offset / half_ * a.w;
+        // A crystal is only seen when one of its faces sends light your way.
+        vAlpha *= mix(1.0, 2.2 * pow(abs(sin(uTime * (0.7 + seed.y) + seed.x * 60.0 + dot(p - cameraPosition, vec3(1.7)))), 24.0), uFlash);
         if (vAlpha < 0.004) a = vec4(2.0, 2.0, 2.0, 1.0);
         vAt = position.xy;
         vPos = p;
@@ -93,13 +95,14 @@ export function makeFlakes(shade: Shade, most: number): Flakes {
   mesh.renderOrder = 40;
   return {
     mesh,
-    set(amount, wind, eye, shutter) {
-      g.instanceCount = Math.round(most * Math.min(1, amount));
+    set(amount, glitter, wind, eye, shutter) {
+      g.instanceCount = Math.round(most * Math.min(1, Math.max(amount, glitter * 0.3)));
       mesh.visible = g.instanceCount > 0;
       own.uWind.value.copy(wind);
       own.uEye.value.copy(eye);
       own.uShutter.value = shutter;
       own.uHeavy.value = amount;
+      own.uFlash.value = Math.max(0, glitter - amount * 4);
     },
   };
 }

@@ -1,14 +1,18 @@
 import {
-  DataTexture, GLSL3, LinearFilter, LinearMipmapLinearFilter, Mesh, OrthographicCamera, PlaneGeometry, RawShaderMaterial,
-  RepeatWrapping, type Texture, type WebGLRenderer, WebGLRenderTarget,
+  BufferAttribute, Color, DataTexture, DoubleSide, GLSL3, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter, Mesh, OrthographicCamera,
+  PlaneGeometry, RawShaderMaterial, RepeatWrapping, type Texture, type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 
-/** Two repeating textures drawn once on the GPU at start-up, so nothing has to be downloaded. */
+/** Four repeating textures drawn once on the GPU at start-up, so nothing has to be downloaded. */
 export interface Noise {
   /** r: clouds, g: cracks, b: grain, a: white noise */
   noise: Texture;
   /** rg: slopes of soft lumps, ba: slopes of fine grain */
   bumps: Texture;
+  /** Pebbles seen from above. r: height, g: a shade for each stone, ba: slopes */
+  stones: Texture;
+  /** Grass seen from above. r: dark between the blades to light at their tips, g: a shade for each blade, ba: slopes */
+  blades: Texture;
   dispose(): void;
 }
 
@@ -54,15 +58,66 @@ void main() {
   color = vec4(0.5 + a * 7.0, 0.5 + b * 1.6);
 }`;
 
+const STONES = /* glsl */ `${LIB}
+vec2 pebbles(vec2 uv, int period, int seed) {
+  vec2 p = uv * float(period); ivec2 i = ivec2(floor(p)); vec2 f = fract(p);
+  float a = 9.0, b = 9.0; vec2 who = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 h = hash(i + ivec2(x, y), period, seed), d = vec2(x, y) + 0.1 + h * 0.8 - f;
+    // Stretched a little, each its own way.
+    float turn = h.x * 40.0; d = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * d; d.x *= 1.0 + 0.5 * h.y;
+    float l = length(d) * (0.8 + 0.5 * h.y);
+    if (l < a) { b = a; a = l; who = h; } else b = min(b, l);
+  }
+  // Round on top, and lying apart from each other, or it would look like cracked mud.
+  return vec2(smoothstep(0.0, 0.3, b - a) * (1.0 - smoothstep(0.12, 0.62, a)) * (0.6 + 0.4 * who.y), who.x);
+}
+vec2 ground(vec2 uv) {
+  vec2 big = pebbles(uv, 22, 3), small = pebbles(uv, 58, 19);
+  // A big one only here and there, the rest is small stuff.
+  float on = step(0.62, big.y) * smoothstep(0.1, 0.3, big.x);
+  return mix(vec2(small.x * 0.55, small.y), vec2(0.35 + big.x * 0.65, fract(big.y * 7.3)), on);
+}
+void main() {
+  float e = 1.0 / 1024.0; vec2 c = ground(at);
+  vec2 d = vec2(ground(at + vec2(e, 0)).x - ground(at - vec2(e, 0)).x, ground(at + vec2(0, e)).x - ground(at - vec2(0, e)).x);
+  color = vec4(c, 0.5 - d * 1.4);
+}`;
+
+/** One blade per copy, drawn four times so it carries on at the opposite edge. Higher ones cover lower ones. */
+const BLADE_VERTEX = /* glsl */ `
+precision highp float; precision highp int;
+in vec3 position; out vec4 look;
+float dice(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return float((w >> 22u) ^ w) / 4294967295.0; }
+void main() {
+  uint s = uint(gl_InstanceID / 4) * 1973u + 9277u; int part = gl_InstanceID & 3;
+  vec2 root = vec2(dice(s), dice(s)); float turn = dice(s) * 6.2832, tall = dice(s), tone = dice(s), bend = dice(s) - 0.5;
+  // Tufts lean the same way, so there is something to see from farther off.
+  vec2 tuft = floor(root * 11.0); float lean = fract(sin(dot(tuft, vec2(12.99, 78.23))) * 43758.5) * 6.2832;
+  turn = mix(turn, lean, 0.45);
+  float long_ = 0.028 + 0.06 * tall, t = position.y;
+  vec2 dir = vec2(cos(turn), sin(turn)), side = vec2(-dir.y, dir.x);
+  vec2 p = root + dir * long_ * t + side * (bend * 0.05 * t * t + position.x * 0.0021 * (1.0 - t * 0.8));
+  p -= vec2(root.x > 0.5 ? part & 1 : -(part & 1), root.y > 0.5 ? part >> 1 : -(part >> 1));
+  look = vec4((0.12 + 0.88 * t) * (0.62 + 0.38 * tall), tone, 0.5 + 0.5 * (side * position.x * 0.75 + dir * 0.45));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.9 - t * (0.5 + tall) * 1.1, 1.0);
+}`;
+const BLADE_FRAGMENT = 'precision highp float; in vec4 look; out vec4 color; void main() { color = look; }';
+const BLADES = 15000;
+
 export function makeNoise(renderer: WebGLRenderer): Noise {
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new Mesh(new PlaneGeometry(2, 2));
   quad.frustumCulled = false;
-  const bake = (fragmentShader: string) => {
+  const sheet = (depthBuffer: boolean) => {
     const target = new WebGLRenderTarget(1024, 1024, {
-      depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
+      depthBuffer, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter,
       wrapS: RepeatWrapping, wrapT: RepeatWrapping, anisotropy: 2,
     });
+    return target;
+  };
+  const bake = (fragmentShader: string) => {
+    const target = sheet(false);
     const material = new RawShaderMaterial({
       glslVersion: GLSL3, fragmentShader, depthTest: false,
       vertexShader: 'in vec3 position; in vec2 uv; out vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -74,12 +129,31 @@ export function makeNoise(renderer: WebGLRenderer): Noise {
     material.dispose();
     return target;
   };
-  const noise = bake(NOISE), bumps = bake(BUMPS);
+  const noise = bake(NOISE), bumps = bake(BUMPS), stones = bake(STONES), blades = mow(renderer, camera, sheet(true));
   quad.geometry.dispose();
   return {
-    noise: noise.texture, bumps: bumps.texture,
-    dispose() { noise.dispose(); bumps.dispose(); },
+    noise: noise.texture, bumps: bumps.texture, stones: stones.texture, blades: blades.texture,
+    dispose() { for (const one of [noise, bumps, stones, blades]) one.dispose(); },
   };
+}
+
+function mow(renderer: WebGLRenderer, camera: OrthographicCamera, target: WebGLRenderTarget): WebGLRenderTarget {
+  const g = new InstancedBufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -0.8, 0.55, 0, 0.8, 0.55, 0, 0, 1, 0]), 3));
+  g.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4]);
+  g.instanceCount = BLADES * 4;
+  const blades = new Mesh(g, new RawShaderMaterial({ glslVersion: GLSL3, vertexShader: BLADE_VERTEX, fragmentShader: BLADE_FRAGMENT, side: DoubleSide }));
+  blades.frustumCulled = false;
+  const before = renderer.getClearColor(new Color()), alpha = renderer.getClearAlpha();
+  renderer.setClearColor(new Color(0.06, 0.5, 0.5), 1);
+  renderer.setRenderTarget(target);
+  renderer.clear();
+  renderer.render(blades, camera);
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(before, alpha);
+  g.dispose();
+  blades.material.dispose();
+  return target;
 }
 
 /** One white pixel, for slots that have nothing to show yet. */

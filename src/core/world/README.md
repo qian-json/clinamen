@@ -1,17 +1,17 @@
-# The winter world
+# The world
 
-A country road after snowfall: road, snow, trees, sky, weather, light trails and camera. Every version of the product stands on it. It knows nothing about the page around it.
+One country road that can be any of five: a dry summer morning, heavy rain, gravel at golden hour, snow at dusk, or ice in the blue hour. Road, land, trees, sky, weather, light trails and camera. It knows nothing about the page around it.
 
 ```ts
 import '@fontsource-variable/overpass/wght.css'; // the road-sign typeface
 import { createCar } from '../../core/car';
-import { createStage, looks, shots } from '../../core/world';
+import { createStage, days, looks, shots } from '../../core/world';
 
-const stage = createStage(canvas, looks.blueHour);
+const stage = createStage(canvas, days.rain);
+stage.setSurface('rain', 0);      // 'dry' | 'rain' | 'gravel' | 'snow' | 'ice'. Second argument: seconds to get there, 1.5 unless you say
 stage.setRoad(road);              // any Road: a made curve or a real one, up to about 2 km
-stage.setGrip(0.12);              // ice. 0.3 is packed snow, 0.8 a dry road. Second argument: seconds to slide there
 const car = createCar({ contactShadow: false, changed: () => stage.redraw() }); // the stage draws its own shade
-stage.addCar(car.object);         // the model places itself on flat ground, the stage fits it to the snow
+stage.addCar(car.object);         // the model places itself on flat ground, the stage fits it to the ground
 
 stage.setDrive(drive);            // tyre tracks and spray for the whole drive
 car.setPose(state);
@@ -23,16 +23,28 @@ stage.view.go(shots.crane(), { seconds: 2 });      // glide to another shot
 stage.setLook(looks.night, 3);                     // crossfade
 ```
 
-The canvas takes its size from CSS. The stage draws at full speed only while something is going on. Snow that just drifts by gets half the pictures, and after 20 seconds without a touch it comes to rest and drawing stops. Change that with `{ restAfter: seconds }`. `clearDay` has no moving snow, so it stops at once. A hidden tab draws nothing. If you change something in `stage.scene` yourself, call `stage.redraw()`. To play a drive, use `stage.onFrame((dt) => { ...; return playing; })`.
+The canvas takes its size from CSS. The stage draws at full speed only while something is going on. Snow or rain that just falls gets half the pictures, and after 20 seconds without a touch it comes to rest and drawing stops. Change that with `{ restAfter: seconds }`. On a dry or gravel road nothing moves by itself, so it stops at once. A hidden tab draws nothing. If you change something in `stage.scene` yourself, call `stage.redraw()`. To play a drive, use `stage.onFrame((dt) => { ...; return playing; })`.
+
+## The five roads
+
+`setSurface(id, seconds)` changes what lies on the road, what grows beside it, the sky, the light and the weather together. Call it again halfway and it goes on from there. Use 0 seconds before the first picture.
+
+- **Another sky:** call `setLook(look, seconds)` after `setSurface`. It only changes light and weather. The usual ones are in `days`, so `{ ...days.gravel, fog: 0.0005 }` works.
+- **Grip:** `setGrip` is the older call. It picks what a *winter* road looks like, from ice to half cleared, and does nothing on the other three. With `setSurface` you don't need it. Better tyres don't change the road, so don't pass their grip on.
+- **Side streets and buildings:** `stage.keepClear((x, y) => boolean)` takes the trees, bushes and grass out of the places where it's true. Call it after `setRoad` or `loadRoad`.
+- **Heights:** the ploughed bank turns into a verge with a shallow ditch, so the first 5 m beside the road go down by up to 0.8 m without snow. `heightAt` always tells how it is now. The road itself and the land from about 6 m out never move. Signs, posts and the car follow by themselves.
+- **A drive that's on show** gets new tracks and spray when the road changes, if it came from `setDrive`. Moments added one by one keep theirs.
+- **Your own things:** build them with `Solid` and `solidMaterial`, and the snow on top of them goes away by itself. A part that *is* snow, or sits under a blanket of it, can say what's left: `{ color: '#dfe6ee', bare: '#4f565c' }`. A fourth number on a corner is how far it sinks when the snow melts. In your own shader from `shade.material`, `uWinter` is 1 with snow and 0 without, and `uWet` is 1 in rain.
+- **Colours** that the map and the table share are in `palette.ts`. Grass, needles and gravel here come straight from it.
 
 ## Good to know
 
-- **A frozen moment:** `stage.freeze(true)` hangs the flakes and spray in the air. `setTime` still moves them, so dragging back makes the snow rise.
+- **A frozen moment:** `stage.freeze(true)` hangs the flakes and spray in the air. `setTime` still moves them, so dragging back makes the snow or the rain rise.
 - **Someone driving live:** call `stage.addMoment(state)` each step instead of `setDrive`. `stage.cutAfter(t)` forgets what came later, for a second try from an earlier moment.
 - **Futures:** up to 200 drives. Saved ones are warm white and unbroken. Lost ones are red and break into pieces after they leave the lane. `highlight: index` makes one stand out. `stage.futureAt(x, y)` says which one is under the pointer.
 - **Signs:** `stage.addSign({ s: 24, face: { arrow: 'left', plate: '25 MPH' } })`. Use `words: 'BRAKE\nHERE'` in place of the arrow. The result has `set(face)`, `moveTo(s)` and `dispose()`.
 - **HTML labels:** place them in `stage.onDrawn(() => { stage.toPage(x, y, height, out); ... })`. It runs after the camera has moved. In `onFrame` they'd trail one picture behind.
-- **Changing roads:** `setRoad` holds up the page for about 0.1 s on a single curve and 0.5 s on 2 km of hills. `await stage.loadRoad(road)` does it in pieces and keeps the old road up until the new one is ready. Set the drive and the car after it.
+- **Changing roads:** `setRoad` holds up the page for about 0.2 s on a single curve and 0.6 s on 2 km of hills. `await stage.loadRoad(road)` does it in pieces and keeps the old road up until the new one is ready. Set the drive and the car after it.
 - **Looks** are plain data. Make your own: `{ ...looks.blueHour, fog: 0.004, snowfall: 0.4 }`. Angles count from the road's direction just before the curve.
 - **Scenery:** `stage.setRoad(road, { trees: 0.5, house: false, rail: false, poles: false, seed: 3 })`. Same road and seed, same trees.
 - **What a car can hit:** marker posts fold over when the car reaches them, and stand up again when time goes back. The rail, the poles and the trees stand farther out the tighter the bend is, 10 m past the road on an 80 m curve, so a car doing up to 60 mph stops short of them. Faster than that, turn the rail off. Signs from `addSign` don't fold, so keep them out of the way.
@@ -46,15 +58,21 @@ The canvas takes its size from CSS. The stage draws at full speed only while som
 | | |
 |---|---|
 | `stage.ts` | puts everything together and runs the loop |
-| `looks.ts`, `shade.ts` | the looks as data, and the one set of light rules every surface shares |
+| `looks.ts`, `place.ts`, `palette.ts` | the skies as data, what each road and its land are made of, and the colours everyone shares |
+| `shade.ts` | the one set of light rules every surface shares |
 | `ground/` | road line and its bends, one height formula for everything, the land around roads that climb, road strip, terrain, and their material |
-| `plants/` | trees, their pictures for far away, and where they stand |
+| `plants/` | trees and bushes, their pictures for far away, where they stand, and the blades of grass |
 | `props/`, `sign.ts` | posts that fold, rail, poles, wires, house, signs |
-| `effects/` | flakes, beams, tracks and spray, light trails |
-| `mirror.ts`, `shadows.ts`, `surroundings.ts` | what the ice shows, what blocks the sun, what the car's paint reflects |
+| `effects/` | flakes, rain, beams, tracks and spray, light trails |
+| `mirror.ts`, `shadows.ts`, `surroundings.ts` | what ice and wet asphalt show, what blocks the sun, what the car's paint reflects |
 | `resolution.ts`, `detail.ts` | how many pixels and how much detail this machine can manage |
 | `camera.ts`, `carriage.ts` | shots and gliding between them, and sitting the car on uneven ground |
 
-Two things worth knowing before changing it. The road strip and the wide terrain overlap and wear the same material, which depends only on world position, so you can't see where one ends. And anything that lies on the ground must get its height from `ground/heights.ts`.
+Four things worth knowing before changing it.
 
-Spray is the one effect that can cost real time, because its puffs cover each other. Before adding more of them, time a 36 mph crash from the chase shot, about 2 s after the car leaves the lane. The tests are in `tests/world.test.ts`.
+- The road strip and the wide terrain overlap and wear the same material, which depends only on world position, so you can't see where one ends.
+- That material exists five times: one for each kind of ground with everything else left out, and one that can mix them, used only while the road is changing. All are built before the first picture, because building one later holds up the page.
+- Anything that lies on the ground must get its height from `ground/heights.ts`.
+- Grass and splashes have no places of their own. They look up where they stand in a small picture of the strip (`stripMap`), so they cost the processor nothing and a new road needs no new ones.
+
+Rain is the slowest of the five: the road is drawn twice for its reflections, the lamps are on, and spray covers spray. Time that one, sliding, from the chase shot, before adding anything. The tests are in `tests/world.test.ts`.

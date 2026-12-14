@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute, BufferGeometry, DataTexture, FloatType, NearestFilter, RGBAFormat } from 'three';
 import { smoothstep } from '../random';
 import type { Ground } from './heights';
 import { locate, type Path, type Spot } from './path';
@@ -41,14 +41,56 @@ export function freeWidth(path: Path): { left: Float32Array; right: Float32Array
   return widths;
 }
 
+/** Points across the road between its edges. */
+const INNER = 4;
+export const COLUMNS = ROWS.length * 2 + INNER;
+
+/** Which column of the strip lies this many metres past the edge, between two columns as a fraction. */
+export function columnAt(past: number, side: number): number {
+  let i = 0;
+  while (i < ROWS.length - 2 && ROWS[i + 1] < past) i++;
+  const row = i + Math.min(1, (past - ROWS[i]) / (ROWS[i + 1] - ROWS[i]));
+  return side < 0 ? ROWS.length - 1 - row : ROWS.length + INNER + row;
+}
+
+/**
+ * The strip without its snow as a picture: x, height and z of every point, and metres left of the lane's middle.
+ * Grass and splashes look up where they stand in it, so thousands of them cost the processor nothing.
+ */
+export function stripMap(strip: BufferGeometry): DataTexture {
+  const position = strip.getAttribute('position').array, bare = strip.getAttribute('bare').array, road = strip.getAttribute('road').array;
+  const count = road.length / 2, data = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    data[i * 4] = position[i * 3];
+    data[i * 4 + 1] = bare[i * 4] ? bare[i * 4 + 1] : position[i * 3 + 1];
+    data[i * 4 + 2] = position[i * 3 + 2];
+    data[i * 4 + 3] = road[i * 2 + 1];
+  }
+  const map = new DataTexture(data, COLUMNS, count / COLUMNS, RGBAFormat, FloatType);
+  map.minFilter = map.magFilter = NearestFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+/**
+ * What a corner needs to know about the ground under the snow: 1 where it's any lower, its height, and which way it
+ * faces (x and z). All zeros means it's the same.
+ */
+export function bareAt(out: Float32Array | number[], at: number, deep: number, bare: number, nx: number, nz: number) {
+  out[at] = deep - bare > 0.001 ? 1 : 0;
+  out[at + 1] = out[at] && bare;
+  out[at + 2] = out[at] && nx;
+  out[at + 3] = out[at] && nz;
+}
+
 /** The road, its banks and the first metres of field as one smooth strip. */
 export function makeRibbon(ground: Ground, width: { left: Float32Array; right: Float32Array }): BufferGeometry {
   const { path } = ground;
-  const inner = 4;
-  const columns = ROWS.length * 2 + inner;
+  const inner = INNER, columns = COLUMNS;
   const total = path.count * columns;
   const position = new Float32Array(total * 3);
   const normal = new Float32Array(total * 3);
+  const bare = new Float32Array(total * 4);
   const road = new Float32Array(total * 2);
   const span = path.left - path.right;
 
@@ -63,22 +105,29 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
 
   for (let i = 0; i < path.count; i++) {
     const c = Math.cos(path.psi[i]), q = Math.sin(path.psi[i]), s = path.first + i;
-    const height = (along: number, n: number) => {
+    const height = (along: number, n: number, deep: number) => {
       const x = path.x[i] + c * along - q * n, y = path.y[i] + q * along + c * n;
-      return ground.on(s + along, n, x, y);
+      return ground.on(s + along, n, x, y, deep);
+    };
+    /** Height, and the x and z of the way it faces. */
+    const lie = (n: number, deep: number) => {
+      const e = 0.12;
+      const along = (height(e, n, deep) - height(-e, n, deep)) / (2 * e);
+      const across = (height(0, n + e, deep) - height(0, n - e, deep)) / (2 * e);
+      const nx = -along * c + across * q, ny = -along * q - across * c, l = Math.hypot(nx, ny, 1);
+      return { h: height(0, n, deep), nx: nx / l, up: 1 / l, nz: -ny / l };
     };
     for (let k = 0; k < columns; k++) {
-      const n = offset(k, i), v = i * columns + k;
-      const h = height(0, n);
+      const n = offset(k, i), v = i * columns + k, past = n < 0 ? path.right - n : n - path.left;
+      const snowy = lie(n, 1);
       // The last row tucks under the terrain so the two never leave a gap.
       const tuck = k === 0 || k === columns - 1 ? 0.5 : 0;
-      position.set([path.x[i] - q * n, h - tuck, -(path.y[i] + c * n)], v * 3);
-      const e = 0.12;
-      const along = (height(e, n) - height(-e, n)) / (2 * e);
-      const across = (height(0, n + e) - height(0, n - e)) / (2 * e);
-      const nx = -along * c + across * q, ny = -along * q - across * c;
-      const l = Math.hypot(nx, ny, 1);
-      normal.set([nx / l, 1 / l, -ny / l], v * 3);
+      position.set([path.x[i] - q * n, snowy.h - tuck, -(path.y[i] + c * n)], v * 3);
+      normal.set([snowy.nx, snowy.up, snowy.nz], v * 3);
+      if (past > 0 && past < 6) {
+        const under = lie(n, 0);
+        bareAt(bare, v * 4, snowy.h, under.h - tuck, under.nx, under.nz);
+      }
       road.set([s, n], v * 2);
     }
   }
@@ -95,6 +144,7 @@ export function makeRibbon(ground: Ground, width: { left: Float32Array; right: F
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(position, 3));
   g.setAttribute('normal', new BufferAttribute(normal, 3));
+  g.setAttribute('bare', new BufferAttribute(bare, 4));
   g.setAttribute('road', new BufferAttribute(road, 2));
   g.setIndex(new BufferAttribute(index, 1));
   return g;

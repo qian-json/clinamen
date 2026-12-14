@@ -13,8 +13,11 @@ export interface Shadows {
   /** Give a mesh a plain material to be drawn with from the sun's side. */
   cast(mesh: Mesh, material: Material): void;
   forget(mesh: Mesh): void;
-  /** Redraw if the spot of interest moved or the light turned. `reach` is how many metres around it matter. */
-  update(renderer: WebGLRenderer, focus: Vector3, reach: number, sun: Vector3, soft: number): void;
+  /**
+   * Redraw if the spot of interest moved or the light turned. `reach` is how many metres around it matter.
+   * `turning` while the light is on its way somewhere: then only every few pictures, because this is a lot of work.
+   */
+  update(renderer: WebGLRenderer, focus: Vector3, reach: number, sun: Vector3, soft: number, turning: boolean): void;
   /** Redraw next time no matter what. */
   stale(): void;
   dispose(): void;
@@ -23,6 +26,8 @@ export interface Shadows {
 /** Meshes on this layer are the ones the sun's camera sees. */
 const SUN_LAYER = 1;
 export const TALLEST = 24;
+/** Pictures between two shadows while the light turns. */
+const EVERY = 7;
 
 /** What casters write: covered, and how high above the ground. */
 export const CAST = /* glsl */ `gl_FragColor = vec4(1.0, clamp(height / ${TALLEST.toFixed(1)}, 0.0, 1.0), 0.0, 1.0);`;
@@ -58,7 +63,7 @@ export function makeShadows(shade: Shade, world: Scene, size: number): Shadows {
   flat.add(quad);
 
   const lastFocus = new Vector3(Infinity), lastSun = new Vector3(), centre = new Vector3(), black = new Color(0), before = new Color();
-  let lastSoft = -1, lastReach = 0;
+  let lastSoft = -1, lastReach = 0, since = 0;
 
   return {
     cast(mesh, material) {
@@ -70,11 +75,13 @@ export function makeShadows(shade: Shade, world: Scene, size: number): Shadows {
       casters.delete(mesh);
     },
     stale() { lastSoft = -1; },
-    update(renderer, focus, wanted, sun, soft) {
+    update(renderer, focus, wanted, sun, soft, turning) {
       // In steps, so a rising camera doesn't redraw it every frame.
       const reach = 120 * 2 ** Math.max(0, Math.round(Math.log2(wanted / 120) * 2) / 2);
       const turned = lastSun.distanceToSquared(sun) > 1e-5 || Math.abs(soft - lastSoft) > 0.02;
+      if (turning && lastSoft >= 0 && ++since < EVERY) return;
       if (!turned && reach === lastReach && lastFocus.distanceToSquared(focus) < (reach * 0.2) ** 2) return;
+      since = 0;
       lastReach = reach;
       lastFocus.copy(focus);
       lastSun.copy(sun);

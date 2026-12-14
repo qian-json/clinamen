@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D, type ShaderMaterial,
+  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D,
 } from 'three';
 import { surface as surfaceOf, type SurfaceId } from '../sim/surfaces';
 import type { Drive, Road } from '../sim/types';
@@ -8,18 +8,20 @@ import { makeCarriage } from './carriage';
 import { guessDetail, type Detail } from './detail';
 import { makeBeams } from './effects/beams';
 import { makeFlakes } from './effects/flakes';
+import { makeRain } from './effects/rain';
 import { makeTrace, replay, type Moving } from './effects/trace';
 import { makeTrails, type FuturesOptions } from './effects/trails';
 import { makeGround, type Ground } from './ground/heights';
 import { groundMaterial } from './ground/material';
 import { headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
-import { freeWidth, makeRibbon } from './ground/ribbon';
+import { freeWidth, makeRibbon, stripMap } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
+import { Cover, places } from './place';
 import { makeForest } from './plants/forest';
-import { makeRoadside, type Roadside, type RoadsideOptions } from './props/roadside';
-import { solidMaterial, solidShadow } from './props/solid';
+import { makeGrass } from './plants/grass';
+import { makeRoadside, makeWardrobe, type Roadside, type RoadsideOptions } from './props/roadside';
 import { mix, smoothstep } from './random';
 import { makeResolution, pictureTimer } from './resolution';
 import { makeShade } from './shade';
@@ -32,11 +34,11 @@ import { blank, makeNoise } from './textures';
 export interface StageOptions {
   /** 'auto' guesses from the graphics chip. */
   detail?: Detail | 'auto';
-  /** Highest pixels per CSS pixel. */
+  /** Highest pixels per CSS pixel. 1.6 unless you say: with smoothed edges, more costs a lot and hardly shows. */
   sharpest?: number;
-  /** For people who asked for less motion: snow hangs still and nothing moves by itself. */
+  /** For people who asked for less motion: snow and rain hang still and nothing moves by itself. */
   calm?: boolean;
-  /** Seconds without anyone touching anything before the falling snow comes to rest, to save battery. 20 unless you say. */
+  /** Seconds without anyone touching anything before falling snow or rain comes to rest, to save battery. 20 unless you say. */
   restAfter?: number;
 }
 
@@ -76,11 +78,16 @@ export interface Stage {
    * one is ready. False if another road was asked for in the meantime.
    */
   loadRoad(road: Road, scenery?: Partial<Scenery>): Promise<boolean>;
-  /** Slides the surface between ice, snow and dry road. */
+  /** What a winter road looks like, as grip: ice, packed snow, half cleared or dry. No effect on the look of the other three roads. */
   setGrip(grip: number, seconds?: number): void;
   setLook(look: Look, seconds?: number): void;
-  /** Turns the whole place into one of the five roads: what lies on it, what grows beside it, the sky and the weather. */
+  /**
+   * Turns the whole place into one of the five roads: what lies on it, what grows beside it, the sky and the weather.
+   * 0 seconds is at once. Calling it again halfway goes on from there. For another sky, call `setLook` after it.
+   */
   setSurface(surface: SurfaceId, seconds?: number): void;
+  /** Nothing may grow where this is true, for a side street or a building. Forgotten with the next road. */
+  keepClear(covers: (x: number, y: number) => boolean): void;
 
   /** Put the car model on the stage. It places itself on flat ground; the stage fits it to the hills and snow. */
   addCar(object: Object3D): void;
@@ -130,7 +137,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const detail = !options.detail || options.detail === 'auto' ? guessDetail(renderer) : options.detail;
   const low = detail === 'low';
   const calm = options.calm ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const resolution = makeResolution(Math.min(devicePixelRatio || 1, options.sharpest ?? (low ? 1.25 : 2)), low ? 0.6 : 0.8, pictureTimer(renderer.getContext() as WebGL2RenderingContext));
+  const resolution = makeResolution(Math.min(devicePixelRatio || 1, options.sharpest ?? (low ? 1.25 : 1.6)), low ? 0.6 : 0.8, pictureTimer(renderer.getContext() as WebGL2RenderingContext));
 
   const noise = makeNoise(renderer);
   const empty = blank();
@@ -144,31 +151,39 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const surroundings = makeSurroundings(renderer, shade);
   const carriage = makeCarriage();
   const sun = new DirectionalLight();
-  const solid = solidMaterial(shade), solidCast = solidShadow(shade);
+  const wear = makeWardrobe(shade);
+  // One set for every road, so the next road doesn't have to build its shaders again.
+  const earth = groundMaterial(shade, mirror?.texture ?? empty), surface = earth.all;
 
   let ground: Ground | null = null;
   let roadside: Roadside | null = null;
-  let surface: ShaderMaterial | null = null;
+  let strip: DataTexture | null = null;
   const land: Mesh[] = [];
   let building: Generator | null = null;
   const signs = new Map<PlacedSign, SignSpot>();
 
-  const trace = makeTrace(shade, () => ground, () => u.uGrip.value);
+  const trace = makeTrace(shade, () => ground, () => becoming, () => gripTo);
   const trails = makeTrails(shade);
   const flakes = makeFlakes(shade, low ? 3200 : 14000);
-  const beams = makeBeams(shade, low ? 4 : 7);
+  const rain = makeRain(shade, low ? 1400 : 5200);
+  const grass = makeGrass(shade, low ? 7000 : 22000);
+  const beams = makeBeams(shade, low ? 4 : 5);
 
   const view = makeView(42, () => (ground ? { ground: (x, z) => ground!.at(x, -z), clear: (p) => forest.clear(p) } : null), () => wake());
   const { camera } = view;
 
-  scene.add(sky, forest.object, carriage.object, sun, sun.target, trace.tracks, trace.spray, trails.mesh, flakes.mesh, beams.mesh);
+  scene.add(sky, forest.object, forest.reflected, carriage.object, sun, sun.target, trace.tracks, trace.spray, trails.mesh, flakes.mesh, rain.object, grass.mesh, beams.mesh);
   const inMirror = (o: Object3D) => o.traverse((c) => c.layers.enable(MIRROR_LAYER));
-  [sky, forest.object, sun].forEach(inMirror);
+  [sky, sun].forEach(inMirror);
+  forest.reflected.traverse((o) => o.layers.set(MIRROR_LAYER));
 
   // ---- things that change over time ----
   const from = new Light().set(look, 0), to = new Light().set(look, 0), light = new Light().set(look, 0);
   let wanted = look, blend = 1, blendTime = 1, heading = 0, sinceGlow = 0;
   let gripFrom = 0.12, gripTo = 0.12, gripBlend = 1, gripTime = 1;
+  // What lies on the ground, on its way from one road to another.
+  const was = new Cover().set(places.ice), becoming = new Cover().set(places.ice), cover = new Cover().set(places.ice);
+  let turnBlend = 1, turnTime = 1, played: Drive | null = null;
   let shown = 0, frozen = false, lastClock = 0;
   // Time that passes by itself, and how fast: 1 is normal, 0 is a world holding its breath.
   let air = 0, breeze = calm ? 0 : 1, untouched = 0;
@@ -177,10 +192,10 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const listeners = new Set<(dt: number) => boolean | void>(), watchers = new Set<() => void>();
   const ray = new Raycaster(), pointer = new Vector2(), hit = new Vector3(), focus = new Vector3();
   const onRoad = new Vector3(), rise = { x: 0, z: 0 };
-  let width = 0, height = 0, glowStale = true;
+  let width = 0, height = 0, glowStale = true, cold = true;
 
   function applyLight() {
-    shade.apply(light);
+    shade.apply(light, cover);
     const { n } = light;
     renderer.toneMappingExposure = n.exposure;
     sun.color.copy(light.key);
@@ -196,7 +211,18 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     u.uLamps.value.set(lamps.head * light.n.headlights, lamps.tail * (0.25 + 0.75 * light.n.headlights), lamps.brake * (0.4 + 0.6 * light.n.headlights));
   }
 
-  /** Moves everything on by `dt`. 2 while something is going on, 1 when only snow is in the air, 0 when all is still. */
+  /** Puts on a mix of the last road and the next: 0 to 1. */
+  function wearCover(t: number) {
+    cover.blend(was, becoming, t);
+    applyLight();
+    if (!ground) return;
+    // Wheels, signs and the camera come down with the snow.
+    const before = ground.deep;
+    ground.deep = cover.winter;
+    if (before !== ground.deep) signs.forEach((spot, sign) => stand(sign, spot));
+  }
+
+  /** Moves everything on by `dt`. 2 while something is going on, 1 when only snow or rain is in the air, 0 when all is still. */
   function advance(dt: number): 0 | 1 | 2 {
     let alive = false;
     for (const run of listeners) if (run(dt)) alive = true;
@@ -206,11 +232,16 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       u.uGrip.value = mix(gripFrom, gripTo, smoothstep(0, 1, gripBlend));
       alive = true;
     }
+    if (turnBlend < 1) {
+      turnBlend = Math.min(1, turnBlend + dt / turnTime);
+      wearCover(smoothstep(0, 1, turnBlend));
+      alive = true;
+    }
     if (blend < 1) {
       blend = Math.min(1, blend + dt / blendTime);
       light.blend(from, to, smoothstep(0, 1, blend));
       applyLight();
-      if (++sinceGlow > 8 || blend === 1) glowStale = true;
+      if (++sinceGlow > 20 || blend === 1) glowStale = true;
       alive = true;
     }
     if (trails.update(dt)) alive = true;
@@ -222,7 +253,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       if (eyeSpeed.lengthSq() > 60 * 60) eyeSpeed.set(0, 0, 0);
     }
     eyeWas.copy(camera.position);
-    const { snowfall, drift } = light.n;
+    const { snowfall, drift, rain: wet, glitter } = light.n;
     untouched = alive ? 0 : untouched + dt;
     const held = frozen || calm, goal = held || untouched > (options.restAfter ?? 20) ? 0 : 1;
     breeze += Math.max(-dt / (held ? 0.3 : 2.5), Math.min(dt / 0.6, goal - breeze));
@@ -233,11 +264,13 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     u.uTime.value = clock;
     // Added up bit by bit, so a change of wind only counts from now on. It runs backwards with the clock.
     u.uBlown.value.addScaledVector(wind, passed);
-    flakes.set(snowfall, wind, eyeSpeed, (calm ? 0 : 1 / 80) * Math.max(rate, Math.min(1, eyeSpeed.lengthSq())));
-    beams.set(light.n.fog * 3.2 + snowfall * 0.012 + 0.008, camera);
-    forest.update(camera.position);
+    flakes.set(snowfall, glitter, wind, eyeSpeed, (calm ? 0 : 1 / 80) * Math.max(rate, Math.min(1, eyeSpeed.lengthSq())));
+    rain.set(wet, wind, eyeSpeed, rowOf(camera.position));
+    beams.set(light.n.fog * 3.2 + snowfall * 0.012 + wet * 0.012 + 0.008, camera);
+    grass.update(camera, cover.winter);
+    forest.update(camera.position, cover.winter);
     if (alive) return 2;
-    return (breeze > 0 || goal > 0) && (snowfall > 0.005 || drift > 0.01) ? 1 : 0;
+    return (breeze > 0 || goal > 0) && (snowfall > 0.005 || drift > 0.01 || wet > 0.005 || glitter > 0.01) ? 1 : 0;
   }
 
   function resize() {
@@ -252,8 +285,37 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     camera.updateProjectionMatrix();
   }
 
+  /**
+   * Draws everything that's still hidden into one pixel. The browser only builds a shader when it's first
+   * needed, and that would hold up the first change to another road.
+   */
+  function warm() {
+    const hidden = [rain.object, grass.mesh, flakes.mesh, beams.mesh, trace.spray].map((part) => [part, part.visible] as const);
+    const counts = [...rain.object.children, flakes.mesh, trace.spray].map((part) => {
+      const g = (part as Mesh).geometry as InstancedBufferGeometry;
+      return [g, g.instanceCount] as const;
+    });
+    for (const [part] of hidden) part.visible = true;
+    for (const [g] of counts) g.instanceCount = 1;
+    renderer.setScissor(0, 0, 1, 1);
+    renderer.setScissorTest(true);
+    for (const material of earth.each) {
+      for (const mesh of land) mesh.material = material;
+      renderer.render(scene, camera);
+    }
+    for (const mesh of land) mesh.material = surface;
+    renderer.setScissorTest(false);
+    mirror?.render(renderer, scene, camera, onRoad, rise, surface.uniforms.uMirrorMatrix.value);
+    for (const [part, visible] of hidden) part.visible = visible;
+    for (const [g, count] of counts) g.instanceCount = count;
+  }
+
   function draw() {
     if (!width || !height) return;
+    if (cold && ground) {
+      cold = false;
+      warm();
+    }
     renderer.info.reset();
     if (glowStale) {
       scene.environment = surroundings.render();
@@ -267,18 +329,22 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       const away = Math.min(hit.y < -0.02 ? high / -hit.y : Infinity, 60 + high);
       focus.copy(camera.position).addScaledVector(hit, away);
       focus.y = view.subject.at.y;
-      shadows.update(renderer, focus, 110 + high * 1.3, light.keyDir, light.n.keySoft);
+      shadows.update(renderer, focus, 110 + high * 1.3, light.keyDir, light.n.keySoft, blend < 1);
     }
-    if (mirror && surface && ground) {
-      const icy = 1 - smoothstep(0.22, 0.36, u.uGrip.value);
-      surface.uniforms.uMirrorOn.value = icy;
-      if (icy > 0) {
+    if (mirror && ground) {
+      const icy = (1 - smoothstep(0.17, 0.27, u.uGrip.value)) * smoothstep(0, 0.3, cover.winter);
+      const shiny = Math.max(icy, smoothstep(0, 0.3, cover.wet));
+      surface.uniforms.uMirrorOn.value = shiny;
+      if (shiny > 0) {
         // A model may still be loading its parts, so this is asked every time.
         inMirror(carriage.object);
         mirror.render(renderer, scene, camera, onRoad, rise, surface.uniforms.uMirrorMatrix.value);
       }
     }
+    // Only for this moment: code outside that copies the ground's material should get the one that can do everything.
+    for (const mesh of land) mesh.material = earth.now(cover);
     renderer.render(scene, camera);
+    for (const mesh of land) mesh.material = surface;
     resolution.drawn();
     watchers.forEach((run) => run());
   }
@@ -300,7 +366,8 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     // Snow drifting by itself looks the same at half the pictures, for half the battery.
     if (going === 1 && gap < 30) return ask();
     last = now;
-    if (going === 2) resolution.measure(gap);
+    // A change of road is more work than usual, but it's over before fewer pixels would help.
+    if (going === 2 && turnBlend === 1) resolution.measure(gap);
     const cut = view.cutting;
     going = advance(going ? Math.min(gap / 1000, 0.05) : 1 / 60);
     if (resolution.settle(cut || going < 2)) resize();
@@ -344,13 +411,18 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     roadside?.posts?.add(state);
   };
 
-  function seat(sign: PlacedSign, { s, side = 'right', out = 2 }: SignSpot) {
+  const rowOf = ({ x, z }: Vector3) => (ground ? ground.locate(x, -z).s - ground.path.first : 0);
+
+  function stand(sign: PlacedSign, { s, side = 'right', out = 2 }: SignSpot) {
     if (!ground) return;
     const { path } = ground, sign_ = side === 'left' ? 1 : -1;
     const n = side === 'left' ? path.left + out : path.right - out;
     const p = pointAt(path, s, n, { x: 0, y: 0, psi: 0 });
     sign.object.position.set(p.x, ground.on(s, n, p.x, p.y), -p.y);
     sign.object.rotation.y = p.psi + Math.PI + 0.1 * sign_;
+  }
+  function seat(sign: PlacedSign, spot: SignSpot) {
+    stand(sign, spot);
     shadows.stale();
     wake();
   }
@@ -364,7 +436,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   function* build(road: Road, { trees = 1, seed = 7, ...rest }: Partial<Scenery>) {
     const path = makePath(road), next = makeGround(path, seed), room = freeWidth(path);
     yield;
-    const strip = makeRibbon(next, room);
+    const near = makeRibbon(next, room), map = stripMap(near);
     yield;
     const fields = makeTerrain(next, room, low ? 0.3 : 0.2);
     yield;
@@ -372,7 +444,6 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       scene.remove(mesh);
       mesh.geometry.dispose();
     }
-    surface?.dispose();
     if (roadside) {
       scene.remove(roadside.object);
       roadside.dispose();
@@ -381,10 +452,14 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     trails.mesh.visible = false;
 
     ground = next;
-    surface = groundMaterial(shade, path, mirror?.texture ?? empty);
-    land.push(new Mesh(strip, surface), new Mesh(fields, surface));
+    ground.deep = cover.winter;
+    surface.uniforms.uEdges.value = [path.right, path.left, path.lane];
+    land.push(new Mesh(near, surface), new Mesh(fields, surface));
+    strip = map;
+    grass.plant(ground, strip);
+    rain.land(strip);
     for (const mesh of land) mesh.frustumCulled = false;
-    roadside = makeRoadside(ground, shade, shadows, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
+    roadside = makeRoadside(ground, shade, wear, shadows, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
     inMirror(roadside.object);
     forest.plant(ground, seed, { trees, clearings: roadside.clearings });
     scene.add(...land, roadside.object);
@@ -425,9 +500,29 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       wake();
     },
 
-    setSurface(id, seconds = 2) {
-      stage.setGrip(surfaceOf(id).grip, seconds);
+    setSurface(id, seconds = 1.5) {
+      was.copy(cover);
+      becoming.set(places[id]);
+      turnTime = seconds;
+      turnBlend = seconds > 0 ? 0 : 1;
+      if (!seconds) wearCover(1);
+      if (becoming.winter) {
+        // From bare ground the new road is there at once, under snow that is only starting to lie.
+        stage.setGrip(surfaceOf(id).grip, was.winter > 0.02 ? seconds : 0);
+      }
       stage.setLook(days[id], seconds);
+      // What the car threw up and left behind belongs to the road it was on.
+      if (played) stage.setDrive(played);
+    },
+    keepClear(covers) {
+      if (!ground || !strip) return;
+      const spots = strip.image.data as Float32Array;
+      // Nowhere near the road, as far as the grass can tell.
+      for (let i = 0; i < spots.length; i += 4) if (covers(spots[i], -spots[i + 2])) spots[i + 3] = 1e4;
+      strip.needsUpdate = true;
+      forest.keepClear(covers);
+      shadows.stale();
+      wake();
     },
     setLook(next, seconds = 2) {
       wanted = next;
@@ -462,16 +557,19 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     },
 
     setDrive(drive) {
+      played = drive;
       trace.clear();
       roadside?.posts?.cutAfter(-Infinity);
       if (drive) replay(drive, leaveMarks);
       wake();
     },
     addMoment(state) {
+      played = null;
       leaveMarks(state);
       stage.setTime(state.t);
     },
     cutAfter(t) {
+      played = null;
       trace.cutAfter(t);
       roadside?.posts?.cutAfter(t);
       wake();
@@ -499,7 +597,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     },
 
     addSign(spot) {
-      const made = makeSign(shade, solid, spot.face);
+      const made = makeSign(shade, wear.solid, spot.face);
       const place = { ...spot };
       const sign: PlacedSign = {
         object: made.object,
@@ -520,7 +618,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
         },
       };
       inMirror(made.object);
-      made.object.traverse((o) => o instanceof Mesh && shadows.cast(o, solidCast));
+      made.object.traverse((o) => o instanceof Mesh && shadows.cast(o, wear.shadow));
       signs.set(sign, place);
       scene.add(made.object);
       seat(sign, place);
@@ -577,9 +675,11 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       surroundings.dispose();
       noise.dispose();
       empty.dispose();
-      const spent = new Set<{ dispose(): void }>([solid, solidCast]);
-      for (const root of [sky, trace.tracks, trace.spray, trails.mesh, flakes.mesh, beams.mesh, ...land]) {
-        spent.add(root.geometry).add(root.material as ShaderMaterial);
+      strip?.dispose();
+      const spent = new Set<{ dispose(): void }>([...Object.values(wear), ...earth.each]);
+      for (const root of [sky, trace.tracks, trace.spray, trails.mesh, flakes.mesh, grass.mesh, beams.mesh, ...rain.object.children, ...land]) {
+        const { geometry, material } = root as Mesh;
+        spent.add(geometry).add(material as Material);
       }
       spent.forEach((s) => s.dispose());
       // Leave the canvas the way it was found, so another stage can start on it.

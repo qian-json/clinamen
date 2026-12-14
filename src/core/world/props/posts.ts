@@ -1,9 +1,8 @@
-import { BufferAttribute, DynamicDrawUsage, Mesh } from 'three';
+import { BufferAttribute, DynamicDrawUsage, Mesh, type ShaderMaterial } from 'three';
 import type { Moving } from '../effects/trace';
 import { slideRoom, type Path } from '../ground/path';
-import type { Shade } from '../shade';
 import type { Beside, Free } from './roadside';
-import { Solid, solidMaterial, type Finish } from './solid';
+import { Solid, type Finish } from './solid';
 
 /**
  * Slim marker posts with a reflector. A car that slides into one lays it flat. Each remembers when, so
@@ -22,14 +21,14 @@ const DARK: Finish = { color: '#2f2b29' };
 const LONG = 2.35, WIDE = 0.97;
 const NEVER = 1e9;
 
-export function makePosts(shade: Shade, path: Path, beside: Beside, free: Free): Posts {
+export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, free: Free): Posts {
   const solid = new Solid();
   const spots: { x: number; y: number; h: number; t: number }[] = [];
   for (let s = -180; s < path.length + 180;) {
     for (const side of [-1, 1]) {
       const p = beside(s, side, 2.5);
       if (!free(s, p.x, p.y, 7)) continue;
-      solid.at(p.x, p.y, p.h, p.turn + Math.sin(s * 1.7 + side) * 0.03);
+      solid.at(p.x, p.y, p.h, p.turn + Math.sin(s * 1.7 + side) * 0.03, p.sinks);
       solid.box(0, 0, 0.42, 0.035, 0.1, 1.04, DARK);
       solid.box(0, 0, 0.97, 0.05, 0.12, 0.07, { color: '#e9eef2' });
       solid.box(-0.02, 0, 0.8, 0.02, 0.085, 0.16, { color: side < 0 ? '#fff4dc' : '#ffb545', reflector: 1, snow: 0 });
@@ -52,7 +51,7 @@ export function makePosts(shade: Shade, path: Path, beside: Beside, free: Free):
   });
   geometry.setAttribute('foot', foot);
   geometry.setAttribute('hit', hit);
-  const mesh = new Mesh(geometry, solidMaterial(shade, true));
+  const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
 
   return {

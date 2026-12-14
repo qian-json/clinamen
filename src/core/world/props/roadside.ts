@@ -1,5 +1,5 @@
-import { Group, Mesh, Vector3 } from 'three';
-import type { Ground } from '../ground/heights';
+import { Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
+import { melts, type Ground } from '../ground/heights';
 import { pointAt, slideRoom, type Path } from '../ground/path';
 import { random } from '../random';
 import type { Shade } from '../shade';
@@ -7,7 +7,17 @@ import type { Shadows } from '../shadows';
 import { addHouse } from './house';
 import { makePosts, type Posts } from './posts';
 import { Solid, solidMaterial, solidShadow, type Finish } from './solid';
-import { makeWires } from './wires';
+import { makeWires, wireMaterial } from './wires';
+
+/** What everything beside the road wears. Made once, so another road doesn't have to build its shaders again. */
+export interface Wardrobe {
+  solid: ShaderMaterial;
+  shadow: ShaderMaterial;
+  posts: ShaderMaterial;
+  wires: ShaderMaterial;
+}
+export const makeWardrobe = (shade: Shade): Wardrobe =>
+  ({ solid: solidMaterial(shade), shadow: solidShadow(shade), posts: solidMaterial(shade, true), wires: wireMaterial(shade) });
 
 export interface RoadsideOptions {
   posts: boolean;
@@ -31,7 +41,7 @@ const TIMBER: Finish = { color: '#4a3d33' };
 /** Metres past the edge of the road. Farther out where cars slide off. */
 const POLE_PAST = 10.5;
 
-export function makeRoadside(ground: Ground, shade: Shade, shadows: Shadows, seed: number, want: RoadsideOptions): Roadside {
+export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shadows: Shadows, seed: number, want: RoadsideOptions): Roadside {
   const solid = new Solid();
   const { path } = ground;
   const object = new Group();
@@ -42,7 +52,7 @@ export function makeRoadside(ground: Ground, shade: Shade, shadows: Shadows, see
   const beside = (s: number, side: number, past: number) => {
     const n = side < 0 ? path.right - past : path.left + past;
     pointAt(path, s, n, spot);
-    return { x: spot.x, y: spot.y, turn: spot.psi, h: ground.on(s, n, spot.x, spot.y) };
+    return { x: spot.x, y: spot.y, turn: spot.psi, h: ground.on(s, n, spot.x, spot.y, 1), sinks: melts(ground, s, n, spot.x, spot.y) };
   };
   /** False where another stretch of road runs through this spot. */
   const free = (s: number, x: number, y: number, room: number) => {
@@ -50,13 +60,13 @@ export function makeRoadside(ground: Ground, shade: Shade, shadows: Shadows, see
     return near.dist > room || Math.abs(near.s - s) < 30;
   };
 
-  const posts = want.posts ? makePosts(shade, path, beside, free) : null;
+  const posts = want.posts ? makePosts(wear.posts, path, beside, free) : null;
   if (posts) object.add(posts.mesh);
   if (want.rail) addRails(solid, path, beside, free);
   if (want.poles) {
     const tops = addPoles(solid, path, beside, free, -outside, seed);
     for (const p of tops) clearings.push({ x: p.x, y: p.y, r: 6 });
-    const wires = makeWires(shade, tops);
+    const wires = makeWires(wear.wires, tops);
     if (wires) object.add(wires);
   }
   shade.uniforms.uHouse.value.set(0, -1000, 0);
@@ -74,12 +84,11 @@ export function makeRoadside(ground: Ground, shade: Shade, shadows: Shadows, see
   }
 
   const geometry = solid.build();
-  const mesh = new Mesh(geometry, solidMaterial(shade));
-  const shadow = solidShadow(shade);
+  const mesh = new Mesh(geometry, wear.solid);
   mesh.frustumCulled = false;
   if (geometry.index!.count) {
     object.add(mesh);
-    shadows.cast(mesh, shadow);
+    shadows.cast(mesh, wear.shadow);
   }
   return {
     object,
@@ -87,25 +96,20 @@ export function makeRoadside(ground: Ground, shade: Shade, shadows: Shadows, see
     clearings,
     dispose() {
       shadows.forget(mesh);
-      shadow.dispose();
-      object.traverse((o) => {
-        if (!(o instanceof Mesh)) return;
-        o.geometry.dispose();
-        o.material.dispose();
-      });
+      object.traverse((o) => o instanceof Mesh && o.geometry.dispose());
     },
   };
 }
 
-export type Beside = (s: number, side: number, past: number) => { x: number; y: number; h: number; turn: number };
+export type Beside = (s: number, side: number, past: number) => { x: number; y: number; h: number; turn: number; sinks: number };
 export type Free = (s: number, x: number, y: number, room: number) => boolean;
 
-/** Steel beam on posts around the outside of every real bend, its ends sunk in the snow. */
+/** Steel beam on posts around the outside of every real bend, its ends sunk in the ground. */
 function addRails(solid: Solid, path: Path, beside: Beside, free: Free) {
   const beam = [[0.02, 0.4], [-0.035, 0.435], [-0.045, 0.48], [0.03, 0.535], [0.03, 0.575], [-0.045, 0.63], [-0.035, 0.675], [0.02, 0.71]];
   for (const { side, reach, ...bend } of path.bends) {
     const from = bend.from - 14, to = bend.to + 12;
-    const line: { x: number; y: number; h: number; turn: number }[] = [];
+    const line: ReturnType<Beside>[] = [];
     for (let s = from; s <= to; s += 1) {
       const p = beside(s, side, reach);
       if (!free(s, p.x, p.y, reach + 3.5)) break;
@@ -114,10 +118,11 @@ function addRails(solid: Solid, path: Path, beside: Beside, free: Free) {
     }
     if (line.length < 24) continue;
     solid.sweep(line, beam.map(([n, h]) => [n * -side, h]), STEEL);
-    solid.sweep(line, [[-0.05, 0.7], [-0.045, 0.755], [0, 0.785], [0.045, 0.75], [0.05, 0.7]], { color: '#dfe6ee' });
+    // Snow along the top, which melts down into the beam.
+    solid.sweep(line, [[-0.05, 0.7, 0.02], [-0.045, 0.755, 0.07], [0, 0.785, 0.09], [0.045, 0.75, 0.07], [0.05, 0.7, 0.02]], { color: '#dfe6ee', bare: STEEL.color });
     for (let k = 1; k < line.length; k += 2) {
       const p = line[k];
-      solid.at(p.x, p.y, p.h, p.turn);
+      solid.at(p.x, p.y, p.h, p.turn, p.sinks);
       solid.box(0, side * 0.1, 0.2, 0.1, 0.12, 1, GALVANISED);
     }
   }

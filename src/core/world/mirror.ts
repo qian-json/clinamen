@@ -3,12 +3,12 @@ import {
   type WebGLRenderer,
 } from 'three';
 
-/** Things on this layer show up in the ice. */
+/** Things on this layer show up in the road. */
 export const MIRROR_LAYER = 2;
 
 /**
- * What glare ice reflects: the trees, the sky and the car, drawn once more from below the road at
- * a fraction of the size. Smaller copies of the picture stand in for rougher ice.
+ * What glare ice and wet asphalt reflect: the trees, the sky and the car, drawn once more from below the road at
+ * a fraction of the size. Smaller copies of the picture stand in for rougher ice, and for wet stone.
  */
 export interface Mirror {
   texture: Texture;
@@ -29,7 +29,7 @@ export function makeMirror(): Mirror {
     render(renderer, scene, camera, at, rise, matrix) {
       up.set(-rise.x, 1, -rise.z).normalize();
       const full = renderer.domElement;
-      const w = Math.min(1024, Math.round(full.width * 0.42)), h = Math.round((w * full.height) / full.width);
+      const w = Math.min(1024, Math.round(full.width * 0.36)), h = Math.round((w * full.height) / full.width);
       if (size.x !== w || size.y !== h) {
         target.setSize(w, h);
         size.x = w;

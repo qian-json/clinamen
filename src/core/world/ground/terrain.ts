@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { pastEdge, type Ground } from './heights';
-import { sink, widthAt } from './ribbon';
+import { bareAt, sink, widthAt } from './ribbon';
 
 const SMALLEST = 4;
 /** Cells on steep slopes go on splitting down to this. */
@@ -10,7 +10,7 @@ const MARGIN = 900;
 interface Cell { x: number; y: number; size: number; kids: Cell[] | null }
 
 /**
- * Snow fields around the road. Square cells, small near the road and large far away. Neighbours
+ * The fields around the road. Square cells, small near the road and large far away. Neighbours
  * differ by one step at most, and each cell is a fan that meets every neighbour's corner, so there
  * are no cracks.
  */
@@ -25,7 +25,7 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
   const steep = ({ x, y, size }: Cell) => {
     const { s, dist } = ground.locate(x + size / 2, y + size / 2);
     if (dist > 60) return false;
-    const h = [ground.at(x, y, s), ground.at(x + size, y, s), ground.at(x, y + size, s), ground.at(x + size, y + size, s)];
+    const h = [ground.at(x, y, s, 1), ground.at(x + size, y, s, 1), ground.at(x, y + size, s, 1), ground.at(x + size, y + size, s, 1)];
     return Math.max(...h) - Math.min(...h) > size * 0.55;
   };
   const size = SMALLEST * 2 ** Math.ceil(Math.log2(span / SMALLEST));
@@ -81,20 +81,27 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
   }
 
   const seen = new Map<number, number>();
-  const position: number[] = [], normal: number[] = [], road: number[] = [], index: number[] = [];
+  const position: number[] = [], normal: number[] = [], bare: number[] = [], road: number[] = [], index: number[] = [];
   const vertex = (x: number, y: number): number => {
     const key = Math.round((x - root.x) * 2) * 100003 + Math.round((y - root.y) * 2);
     const known = seen.get(key);
     if (known !== undefined) return known;
     const { s, n, dist } = ground.locate(x, y);
     const past = Math.max(pastEdge(path, n), dist - path.left);
-    const h = ground.at(x, y, s);
     const e = past > 100 ? 4 : 1;
-    const nx = (h - ground.at(x + e, y, s)) / e, ny = (h - ground.at(x, y + e, s)) / e;
-    const l = Math.hypot(nx, ny, 1);
-    const id = position.length / 3;
-    position.push(x, h - sink(past, widthAt(path, width, s, n)), -y);
-    normal.push(nx / l, 1 / l, -ny / l);
+    const lie = (deep: number) => {
+      const h = ground.at(x, y, s, deep);
+      const nx = (h - ground.at(x + e, y, s, deep)) / e, ny = (h - ground.at(x, y + e, s, deep)) / e, l = Math.hypot(nx, ny, 1);
+      return { h, nx: nx / l, up: 1 / l, nz: -ny / l };
+    };
+    const id = position.length / 3, snowy = lie(1), down = sink(past, widthAt(path, width, s, n));
+    position.push(x, snowy.h - down, -y);
+    normal.push(snowy.nx, snowy.up, snowy.nz);
+    bare.push(0, 0, 0, 0);
+    if (past > -1 && past < 7) {
+      const under = lie(0);
+      bareAt(bare, id * 4, snowy.h, under.h - down, under.nx, under.nz);
+    }
     // Past the strip only "how far from the road" matters, and it must not flip sides between corners.
     road.push(s, path.left + Math.max(past, 2));
     seen.set(key, id);
@@ -118,6 +125,7 @@ export function makeTerrain(ground: Ground, width: { left: Float32Array; right: 
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
   g.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
+  g.setAttribute('bare', new BufferAttribute(new Float32Array(bare), 4));
   g.setAttribute('road', new BufferAttribute(new Float32Array(road), 2));
   g.setIndex(new BufferAttribute(new Uint32Array(index), 1));
   return g;

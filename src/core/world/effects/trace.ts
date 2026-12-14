@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, CircleGeometry, DynamicDrawUsage, Inst
 import { F, STRIDE, type CarState, type Drive } from '../../sim/types';
 import { pastEdge, type Ground } from '../ground/heights';
 import { besideCar } from '../ground/path';
+import type { Cover } from '../place';
 import { noise2, smoothstep } from '../random';
 import { END, type Shade } from '../shade';
 
@@ -9,7 +10,7 @@ import { END, type Shade } from '../shade';
 export type Moving = Pick<CarState, 't' | 'x' | 'y' | 'psi' | 'u' | 'v' | 'r' | 'steer' | 's' | 'n'>;
 
 /**
- * What a moving car leaves behind: tyre tracks, and snow thrown up by sliding wheels. Everything
+ * What a moving car leaves behind: tyre tracks, and whatever its wheels throw up, from powder to spray and dust. Everything
  * carries the time it was made, so showing any moment, earlier or later, is one number.
  */
 export interface Trace {
@@ -36,18 +37,30 @@ export function replay(drive: Drive, each: (state: Moving) => void) {
 const SAMPLES = 2048;
 const PUFFS = 2048;
 const SPACING = 0.22;
-const LIFE = 1.9;
 /** Puffs per second from a wheel that throws as much as it can. Their area on screen is what spray costs. */
 const RATE = 42;
 /** Wheels: forward and sideways from the centre of mass. */
 const WHEELS = [[1.2, 0.79], [1.2, -0.79], [-1.5, 0.79], [-1.5, -0.79]];
 
-export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () => number): Trace {
+/** How much a wheel throws up from the road, 0 to 1, for a sideways speed and a speed over the ground. */
+function thrown({ winter, wet, gravel }: Cover, grip: number, slide: number, speed: number, front: boolean): number {
+  const snow = smoothstep(0.7, 5, slide) * (1 - smoothstep(0.5, 0.7, grip));
+  // Rain always leaves a wake. Gravel trails dust behind the back wheels. A dry road only smokes when tyres are dragged over it.
+  const spray = 0.6 * smoothstep(5, 22, speed) + 0.4 * smoothstep(1, 6, slide);
+  const dust = (front ? 0.1 : 0.62) * smoothstep(2, 12, speed) + 0.3 * smoothstep(1, 6, slide);
+  const smoke = 0.5 * smoothstep(2.5, 8, slide);
+  const bare = 1 - winter;
+  return winter * snow + bare * (gravel * dust + (1 - gravel) * (wet * spray + (1 - wet) * smoke));
+}
+
+export function makeTrace(shade: Shade, ground: () => Ground | null, cover: () => Cover, grip: () => number): Trace {
   // ---- tracks: two edges for each of four wheels, per sample ----
   const strip = new BufferGeometry();
   const position = new BufferAttribute(new Float32Array(SAMPLES * 8 * 3), 3).setUsage(DynamicDrawUsage);
   /** time, distance, sliding, metres past the paved edge */
   const mark = new BufferAttribute(new Float32Array(SAMPLES * 8 * 4).fill(1e9), 4).setUsage(DynamicDrawUsage);
+  /** how far the mark goes down when the snow it lies on melts */
+  const sinks = new BufferAttribute(new Float32Array(SAMPLES * 8), 1).setUsage(DynamicDrawUsage);
   const side = new Float32Array(SAMPLES * 8);
   const index = new Uint32Array((SAMPLES - 1) * 4 * 6);
   for (let i = 0; i < SAMPLES; i++) for (let w = 0; w < 4; w++) {
@@ -58,6 +71,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () =>
   }
   strip.setAttribute('position', position);
   strip.setAttribute('mark', mark);
+  strip.setAttribute('sinks', sinks);
   strip.setAttribute('side', new BufferAttribute(side, 1));
   strip.setIndex(new BufferAttribute(index, 1));
   const tracks = new Mesh(strip, trackMaterial(shade));
@@ -72,7 +86,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () =>
   puffs.setAttribute('position', disc.getAttribute('position'));
   /** where and when it left the tyre */
   const birth = new InstancedBufferAttribute(new Float32Array(PUFFS * 4).fill(1e9), 4).setUsage(DynamicDrawUsage);
-  /** its speed, and how much snow it carries */
+  /** its speed, and how much it carries. 2 more for earth from beside the road */
   const throw_ = new InstancedBufferAttribute(new Float32Array(PUFFS * 4), 4).setUsage(DynamicDrawUsage);
   puffs.setAttribute('birth', birth);
   puffs.setAttribute('speed', throw_);
@@ -99,7 +113,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () =>
       lastY = m.y;
     }
     lastT = m.t;
-    const snowy = 1 - smoothstep(0.5, 0.7, grip());
+    const made = cover(), deep = made.winter;
     const i = cursor % SAMPLES;
     for (let w = 0; w < 4; w++) {
       const [ahead, aside] = WHEELS[w];
@@ -116,25 +130,27 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () =>
         for (const e of [-1, 1]) {
           const v = i * 8 + w * 2 + (e > 0 ? 1 : 0);
           const ex = x - dy * half * e, ey = y + dx * half * e;
-          position.setXYZ(v, ex, g.on(s, n, ex, ey) + 0.014 + 0.02 * smoothstep(0, 0.6, past), -ey);
+          const top = g.on(s, n, ex, ey, 1);
+          position.setXYZ(v, ex, top + 0.014 + 0.02 * smoothstep(0, 0.6, past), -ey);
+          sinks.setX(v, past > 0 ? top - g.on(s, n, ex, ey, 0) : 0);
           mark.setXYZW(v, m.t, distance, Math.min(1, slide / 4), past);
         }
       }
-      // Sliding rubber throws snow; deep snow at the side throws far more.
-      const plough = smoothstep(0.1, 1, past) * Math.min(1, speed / 5);
-      const amount = Math.max(smoothstep(0.7, 5, slide) * snowy, plough);
+      // Deep snow at the side throws far more than the road does. Grass gives up some earth.
+      const beside = smoothstep(0.1, 1, past) * Math.min(1, speed / 5), plough = beside * deep;
+      const amount = Math.max(thrown(made, grip(), slide, speed, front) * (1 - beside), plough, 0.55 * beside * (1 - deep) * smoothstep(0.3, 4, slide + speed * 0.1));
       let born = amount * dt * RATE;
       for (born += chance() * 0.98; born >= 1; born--) {
         const p = puffCursor++ % PUFFS;
         const out = Math.sign(fy || 1), r1 = chance(), r2 = chance(), r3 = chance(), back = r1 * dt * speed;
-        birth.setXYZW(p, x - dx * back + (r2 - 0.5) * 0.3, g.on(s, n, x, y) + 0.05, -(y - dy * back + (r3 - 0.5) * 0.3), m.t - r1 * dt);
+        birth.setXYZW(p, x - dx * back + (r2 - 0.5) * 0.3, g.on(s, n, x, y, deep) + 0.05, -(y - dy * back + (r3 - 0.5) * 0.3), m.t - r1 * dt);
         const carry = 0.3 + r2 * 0.4, fling = (0.6 + r3 * 1.8) * (0.4 + slide * 0.14 + plough * 1.4);
         throw_.setXYZW(
           p,
           dx * speed * carry + -q * out * fling * 0.5 + (r1 - 0.5) * 1.2,
           (0.5 + r1 * 1.5) * (0.5 + amount * 1.1 + plough * 1.5),
           -(dy * speed * carry + c * out * fling * 0.5 + (r2 - 0.5) * 1.2),
-          (0.35 + 0.65 * r3) * (0.4 + 0.6 * amount),
+          (0.35 + 0.65 * r3) * (0.4 + 0.6 * amount) + (beside > 0.5 && deep < 0.5 ? 2 : 0),
         );
       }
     }
@@ -148,7 +164,7 @@ export function makeTrace(shade: Shade, ground: () => Ground | null, grip: () =>
   }
 
   function flush() {
-    position.needsUpdate = mark.needsUpdate = birth.needsUpdate = throw_.needsUpdate = true;
+    position.needsUpdate = mark.needsUpdate = sinks.needsUpdate = birth.needsUpdate = throw_.needsUpdate = true;
     puffs.instanceCount = Math.min(PUFFS, puffCursor);
   }
 
@@ -188,19 +204,20 @@ function trackMaterial(shade: Shade) {
     side: 2,
     vertexShader: /* glsl */ `
       attribute vec4 mark;
-      attribute float side;
+      attribute float side, sinks;
+      uniform float uWinter;
       varying vec3 vPos;
       varying vec4 vMark;
       varying float vSide;
       void main() {
-        vPos = position;
+        vPos = position - vec3(0.0, sinks * (1.0 - uWinter), 0.0);
         vMark = mark;
         vSide = side;
         mat4 m = projectionMatrix * viewMatrix;
-        gl_Position = m * vec4(position, 1.0);
-        // Same place on screen, a little nearer in depth, so lumps in the snow don't swallow it.
-        vec3 toEye = cameraPosition - position;
-        vec4 q = m * vec4(position + toEye * min(0.3, (0.06 + 0.16 * smoothstep(0.0, 0.6, mark.w)) / length(toEye)), 1.0);
+        gl_Position = m * vec4(vPos, 1.0);
+        // Same place on screen, a little nearer in depth, so lumps in the ground don't swallow it.
+        vec3 toEye = cameraPosition - vPos;
+        vec4 q = m * vec4(vPos + toEye * min(0.3, (0.06 + 0.16 * smoothstep(0.0, 0.6, mark.w)) / length(toEye)), 1.0);
         gl_Position.z = q.z / max(q.w, 0.01) * gl_Position.w;
       }`,
     fragmentShader: /* glsl */ `
@@ -208,9 +225,10 @@ function trackMaterial(shade: Shade) {
       varying vec4 vMark;
       varying float vSide;
       uniform float uNow, uGrip;
+      uniform vec3 uDust;
       void main() {
         if (vMark.x > uNow) discard;
-        // Not under the car itself, where the wheels have sunk below the snow the mark lies on.
+        // Not under the car itself, where the wheels have sunk below what the mark lies on.
         vec2 q = abs(inCar(vPos));
         if (vMark.w > 0.0 && uCar.w > 0.0 && q.x < 1.85 && q.y < 0.93) discard;
         vec2 w = vPos.xz;
@@ -236,6 +254,24 @@ function trackMaterial(shade: Shade) {
         float a = mix((0.62 + 0.2 * slide) * left, (0.06 + 0.42 * slide) * smoothstep(0.36, 0.66, drawn * 0.75 + grit * 0.15 + coarse * 0.15 + slide * 0.04), ice);
         a = mix(a, 0.6 * smoothstep(0.15, 0.7, slide) * (0.6 + 0.6 * grit), dry);
         a = mix(a, 0.85, deep);
+        if (uWinter < 1.0) {
+          // Rubber on a dry road, once the tyre slides.
+          vec3 mark = vec3(0.014);
+          float seen = 0.56 * smoothstep(0.15, 0.7, slide) * (0.25 + 0.95 * smoothstep(0.34, 0.6, drawn * 0.65 + grit * 0.35));
+          // A wet one is swept nearly dry for a moment, so it stops shining there.
+          float swept = exp(-(uNow - vMark.x) * 0.75);
+          mark = mix(mark, vec3(0.15, 0.16, 0.17), uWet);
+          seen = mix(seen, (0.4 + 0.35 * slide) * swept * (0.55 + 0.45 * smoothstep(0.35, 0.6, drawn)), uWet);
+          // Gravel is pressed pale, and dug up dark and damp where the tyre slides.
+          vec3 dug = mix(uDust * 0.8, uDust * vec3(0.3, 0.27, 0.25), smoothstep(0.1, 0.5, slide)) * (0.7 + 0.6 * grit);
+          mark = mix(mark, dug, uGravel);
+          seen = mix(seen, (0.28 + 0.55 * slide) * (0.6 + 0.6 * smoothstep(0.35, 0.65, coarse)), uGravel);
+          // Beside the road: flattened grass, and bare earth where it was torn out.
+          mark = mix(mark, mix(vec3(0.07, 0.075, 0.03), vec3(0.075, 0.058, 0.04), smoothstep(0.05, 0.45, slide)) * (0.7 + 0.6 * grit), deep);
+          seen = mix(seen, 0.6 + 0.35 * slide, deep);
+          c = mix(mark, c, uWinter);
+          a = mix(seen, a, uWinter);
+        }
         vec3 up = vec3(0.0, 1.0, 0.0);
         vec2 car = carShadow(vPos);
         vec3 light = skyLight(up) * car.x * mix(1.0, 0.72, deep) + uKey * max(uKeyDir.y, 0.0) * treeShadow(vPos) * car.y * 0.9 + carLights(vPos, up) + houseLight(vPos, up);
@@ -253,20 +289,27 @@ function sprayMaterial(shade: Shade) {
     vertexShader: /* glsl */ `
       attribute vec4 birth, speed;
       uniform float uNow;
+      uniform vec4 uPuff;
+      uniform vec3 uDust;
       varying vec2 vAt, vSeed;
       varying vec4 vColor;
-      varying float vClear;
+      varying float vClear, vHaze;
       void main() {
         vSeed = fract(birth.xz * 3.7 + birth.w);
-        float age = uNow - birth.w, life = age / (${LIFE.toFixed(1)} * (0.6 + 0.4 * vSeed.y));
+        // Earth flies like heavy snow does. Everything else goes by what the road is made of.
+        float earth = step(1.5, speed.w), carried = speed.w - earth * 2.0;
+        vec4 how = mix(uPuff, vec4(1.3, 0.9, 0.8, 0.2), earth);
+        float age = uNow - birth.w, life = age / (how.x * (0.6 + 0.4 * vSeed.y));
         if (life < 0.0 || life > 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         // Thrown hard, stopped by the air, then drifting down.
         float left = exp(-age * 2.4);
         vec3 p = birth.xyz + speed.xyz * (1.0 - left) / 2.4;
-        p.y = max(birth.y, p.y - 0.42 * age * age);
+        p.y = max(birth.y, p.y - 0.42 * age * age * (1.0 - 0.94 * how.w));
+        // Light stuff hangs in the air, rises a little and goes with the wind.
+        p += vec3(uDrift.x, 0.35, uDrift.y) * how.w * age * 0.5;
         vec4 v = viewMatrix * vec4(p, 1.0);
         // Never more than a small part of the picture, however close it comes.
-        float size = min((0.16 + 0.75 * sqrt(life)) * (0.7 + 0.6 * vSeed.x), -v.z * 0.17 / projectionMatrix[1][1]);
+        float size = min(mix(0.16, how.y, sqrt(life)) * (0.7 + 0.6 * vSeed.x), -v.z * 0.17 / projectionMatrix[1][1]);
         // Drawn out along its way while it is fast.
         vec2 going = (viewMatrix * vec4(speed.xyz * left, 0.0)).xy;
         float fast = length(going);
@@ -280,20 +323,25 @@ function sprayMaterial(shade: Shade) {
         vClear = (p.y - birth.y + 0.4 * tall + dot(corner, upright) + 0.02) / (0.7 * tall + 0.02);
         vAt = position.xy;
         vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 c = vec3(0.9, 0.93, 0.97) * (skyLight(up) + uKey * 0.5 + WARM * headlights(p) * 1.2 + carLights(p, up) * 0.35);
-        vColor = vec4(throughHaze(c, p), speed.w * smoothstep(0.0, 0.05, life) * pow(1.0 - life, 1.4) * smoothstep(0.3, 1.5, -v.z));
+        // Dust in the air is full of light, most of all against the sun.
+        float through = how.w * (0.35 + 1.1 * pow(max(dot(normalize(p - cameraPosition), uKeyDir), 0.0), 3.0));
+        vec3 c = mix(uDust, vec3(0.13, 0.095, 0.06), earth) * (skyLight(up) + uKey * (0.5 + through * (1.0 - earth)) + WARM * headlights(p) * 1.2 + carLights(p, up) * 0.35);
+        // Thinner right in front of the lens, where a cloud of it would hide the road.
+        float close = smoothstep(0.3, mix(1.5, 5.0, how.w), -v.z);
+        vHaze = how.w;
+        vColor = vec4(throughHaze(c, p), carried * how.z * smoothstep(0.0, 0.05, life) * pow(1.0 - life, 1.4) * close);
         gl_Position = projectionMatrix * v;
       }`,
     fragmentShader: /* glsl */ `
       varying vec2 vAt, vSeed;
       varying vec4 vColor;
-      varying float vClear;
+      varying float vClear, vHaze;
       void main() {
         float r = dot(vAt, vAt);
         // One look at the noise: its clouds make the ragged body, its grain the crumbs.
         vec4 t = texture2D(uNoise, vAt * 0.4 + vSeed);
         float body = smoothstep(1.0, -0.2, r + (t.r - 0.5) * 2.6), crumbs = smoothstep(0.5, 0.72, t.b);
-        float a = vColor.a * max(0.0, 1.0 - r) * smoothstep(0.0, 1.0, vClear) * (body * 0.85 + crumbs * 0.5);
+        float a = vColor.a * max(0.0, 1.0 - r) * smoothstep(0.0, 1.0, vClear) * mix(body * 0.85 + crumbs * 0.5, 0.25 + body * 0.75, vHaze);
         if (a < 0.004) discard;
         gl_FragColor = finish(vColor.rgb, min(a, 0.9));
         ${END}

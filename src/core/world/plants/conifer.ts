@@ -21,8 +21,10 @@ export const CONIFERS: ConiferShape[] = [
   { seed: 21, spread: 0.26, skirt: 0.03, taper: 0.78, droop: 0.42, wild: 0.3 },
 ];
 
-/** What a vertex belongs to, read by the tree shader. */
+/** What a vertex belongs to, read by the tree shader. A leaf card adds half its width, as a share of the tree's height. */
 const BOUGH = 0, WOOD = 1, HEART = 2;
+/** Thin branches, which leaves hide. */
+export const TWIG = 1.3, LEAF = 3;
 
 /** Collects triangles with the extras the tree shader wants: how enclosed a point is, and what it is. */
 export class Builder {
@@ -42,7 +44,7 @@ export class Builder {
   }
 
   /** A tapering round limb. */
-  limb(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ra: number, rb: number, sides: number, open = 0.9) {
+  limb(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ra: number, rb: number, sides: number, open = 0.9, kind = WOOD) {
     const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz);
     const flat = Math.abs(dy / l) > 0.95;
     // Any two directions at right angles to the limb.
@@ -56,8 +58,8 @@ export class Builder {
     for (let k = 0; k <= sides; k++) {
       const a = (k / sides) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
       const nx = ux * c + vx * s, ny = uy * c + vy * s, nz = uz * c + vz * s;
-      this.vertex(ax + nx * ra, ay + ny * ra, az + nz * ra, nx, ny, nz, k / sides, 0, open, WOOD);
-      this.vertex(bx + nx * rb, by + ny * rb, bz + nz * rb, nx, ny, nz, k / sides, l, open, WOOD);
+      this.vertex(ax + nx * ra, ay + ny * ra, az + nz * ra, nx, ny, nz, k / sides, 0, open, kind);
+      this.vertex(bx + nx * rb, by + ny * rb, bz + nz * rb, nx, ny, nz, k / sides, l, open, kind);
     }
     for (let k = 0; k < sides; k++) {
       const i = base + k * 2;
