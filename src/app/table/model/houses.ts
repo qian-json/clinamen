@@ -92,7 +92,7 @@ export function makeHouses(parent: Group, season: Season): Houses {
         const { n, out } = beside(cut, box.x, box.y);
         const roll = dice(Math.round(box.x * 7 + box.y * 13))();
         const tall = area < 60 ? 2.6 : area < FLAT ? 4 + roll * 1.2 : 6 + roll * 4;
-        const front = block.shape === 'wide' && out.y < -0.5;
+        const front = block.shape !== 'tall' && out.y < -0.5;
         return { ...box, n, out, front, tall: front ? Math.min(tall, 3) : tall, flat: area > FLAT, crowded: Infinity, wait: 0, area, up: 0, wanted: false };
       });
       // The ones by the road matter most, and big ones more than sheds.

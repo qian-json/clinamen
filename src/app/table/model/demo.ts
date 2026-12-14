@@ -10,10 +10,10 @@ const LONG = 5.2;
 const AWAY = 0.25;
 
 export interface Drive {
-  /** Metres before the curve where it starts to slow, and the speeds before and after, m/s. */
+  /** Metres before the curve where it starts to slow. */
   back: number;
-  speed: number;
-  slow: number;
+  /** The speed to be doing so many metres from the start of the curve, m/s. Negative is before it. */
+  pace(s: number): number;
 }
 
 export interface Demo {
@@ -29,9 +29,6 @@ export function makeDemo(car: Car, parent: Group): Demo {
   car.object.visible = false;
   let drive: Drive | null = null;
   let [s, time, size, leaving, pace] = [0, 0, 0, false, 0];
-
-  const speedAt = ({ back, speed, slow }: Drive, at: number): number =>
-    at < -back ? speed : at >= 0 || !back ? slow : Math.sqrt(speed ** 2 - (speed ** 2 - slow ** 2) * (1 + at / back));
 
   return {
     get running() {
@@ -53,7 +50,7 @@ export function makeDemo(car: Car, parent: Group): Demo {
         let [to, real] = [0, 0];
         for (let at = from; at < 1500; at += 2) {
           if (at > 0 && room(spotAt(cut, at)) < 1) break;
-          real += 2 / speedAt(drive, at);
+          real += 2 / Math.max(1, drive.pace(at));
           to = at;
         }
         s = from;
@@ -61,7 +58,7 @@ export function makeDemo(car: Car, parent: Group): Demo {
         if (to <= from) drive = null;
         return false;
       }
-      const speed = speedAt(drive, s);
+      const speed = Math.max(1, drive.pace(s));
       const steps = seconds * pace;
       s += speed * steps;
       time += steps;
@@ -73,7 +70,7 @@ export function makeDemo(car: Car, parent: Group): Demo {
         car.object.visible = false;
         return true;
       }
-      const braking = s > -drive.back && s < 0 && drive.slow < drive.speed;
+      const braking = s < 0 && drive.pace(s + 2) < speed - 0.02;
       car.object.visible = size > 0.01;
       car.object.scale.setScalar(Math.max(0.01, size) * Math.max(1, 1.35 * view.lane));
       const bend = cut.road.kappa[Math.min(cut.road.n - 1, Math.round((cut.road.curve.start + s) / cut.road.ds))];

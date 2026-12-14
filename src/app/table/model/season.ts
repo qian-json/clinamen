@@ -59,7 +59,7 @@ export function makeSeason(): Season {
     },
     fit({ shape, width, depth }, left) {
       const side = left ? 1 : -1;
-      uWay.value.set(shape === 'wide' ? side * 0.9 : side * -0.44, shape === 'wide' ? 0.44 : 0.9);
+      uWay.value.set(shape === 'tall' ? side * -0.44 : side * 0.9, shape === 'tall' ? 0.9 : 0.44);
       reach = (Math.abs(uWay.value.x) * width + uWay.value.y * depth) / 2;
       place();
     },

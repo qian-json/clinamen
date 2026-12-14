@@ -6,13 +6,11 @@ import {
 import { SURFACES } from '../../../core/sim';
 import { INK, LACQUER } from '../paint';
 import { drawPicture } from './pictures';
+import { DECK, RIM, TABLE } from './stand';
 import { THICK } from './surface';
 import type { Block, Shape } from './view';
 import { BOARD, makeWood } from './wood';
 
-/** Board showing around the block, and the deeper strip in front for the controls. */
-const RIM = 3;
-const DECK = { wide: 18, tall: 38 } as const;
 const TOP = -THICK;
 /** The knob turns from 7 o'clock to 5 o'clock. Clockwise from the top, radians. */
 const SWING = 2.4;
@@ -27,10 +25,14 @@ export interface Scale {
   unit: string;
 }
 
-/** Where things are on the deck, measured from its middle and its back edge. */
-const PLACES: Record<Shape, { knob: [number, number]; dial: [number, number]; apart: number; car: [number, number]; picture: number; type: number }> = {
-  wide: { knob: [-48, 9.4], dial: [-2.5, 7.2], apart: 12.6, car: [46, 9], picture: 4.2, type: 2.5 },
-  tall: { knob: [-17.5, 26], dial: [0, 7], apart: 11.8, car: [13.5, 26.5], picture: 4.5, type: 2.9 },
+/**
+ * Where things are on the deck, measured from its middle and its back edge. `grown` is how much bigger than usual the
+ * knob is, and `long` how long an ordinary car is. A phone on its side gets big ones, because fingers don't shrink.
+ */
+const PLACES: Record<Shape, { knob: [number, number]; grown: number; dial: [number, number]; apart: number; car: [number, number]; long: number; picture: number; type: number }> = {
+  wide: { knob: [-48, 9.4], grown: 1, dial: [-2.5, 7.2], apart: 12.6, car: [46, 9], long: 17, picture: 4.2, type: 2.5 },
+  tall: { knob: [-17.5, 26], grown: 1, dial: [0, 7], apart: 11.8, car: [13.5, 26.5], long: 18, picture: 4.5, type: 2.9 },
+  short: { knob: [-46, 14.5], grown: 1.45, dial: [-0.5, 9.5], apart: 13.6, car: [48, 18], long: 22.5, picture: 5.1, type: 4 },
 };
 
 export interface Board {
@@ -47,8 +49,8 @@ export interface Board {
   readonly knob: Vector3;
   readonly car: Vector3;
   stop(index: number): Vector3;
-  /** How big the ring on the dial is, from its middle to its rim. */
-  readonly ring: number;
+  /** How big they are: from the middle of the knob and of the ring on the dial to their rims, and the length of an ordinary car. */
+  readonly sizes: { knob: number; ring: number; apart: number; car: number };
   readonly width: number;
   readonly depth: number;
   /** Middle of the board, front to back, and where the table is. */
@@ -105,9 +107,10 @@ export function makeBoard(anisotropy: number): Board {
 
   const board: Board = {
     object, knob, car, stop,
-    table: TOP - BOARD,
-    get ring() {
-      return RING * ring.scale.x;
+    table: TABLE,
+    get sizes() {
+      const { grown, picture: r, apart, long } = PLACES[shape ?? 'wide'];
+      return { knob: KNOB * grown, ring: (RING * r) / PICTURE, apart, car: long };
     },
     get width() {
       return size.width;
@@ -133,8 +136,9 @@ export function makeBoard(anisotropy: number): Board {
       knob.set(places.knob[0], TOP, edge + places.knob[1]);
       car.set(places.car[0], TOP, edge + places.car[1]);
       cap.position.copy(knob);
-      top.position.set(knob.x, TOP + KNOB_TOP + 0.03, knob.z);
-      ring.scale.setScalar(places.picture / 4.2);
+      top.position.set(knob.x, TOP + KNOB_TOP * places.grown + 0.03, knob.z);
+      for (const mesh of [cap, top]) mesh.scale.setScalar(places.grown);
+      ring.scale.setScalar(places.picture / PICTURE);
       ring.position.copy(stop(at));
       reprint();
     },
@@ -196,10 +200,10 @@ function plank(width: number, depth: number): ExtrudeGeometry {
   return geometry.translate(0, 0, 0.15).rotateX(-Math.PI / 2) as ExtrudeGeometry;
 }
 
-const KNOB_TOP = 2;
+const [KNOB, KNOB_TOP] = [4.1, 2];
 /** A turned knob with a flat top, and shallow flutes all the way round for fingers. */
 function knobShape(): LatheGeometry {
-  const side = [[0, KNOB_TOP], [3.3, KNOB_TOP], [3.6, 1.88], [3.74, 1.6], [3.86, 0.5], [4.1, 0.2], [4.1, 0]].map(([x, y]) => new Vector2(x, y));
+  const side = [[0, KNOB_TOP], [3.3, KNOB_TOP], [3.6, 1.88], [3.74, 1.6], [3.86, 0.5], [KNOB, 0.2], [KNOB, 0]].map(([x, y]) => new Vector2(x, y));
   const shape = new LatheGeometry(side.reverse(), 200);
   const at = shape.getAttribute('position');
   for (let i = 0; i < at.count; i++) {
@@ -212,7 +216,8 @@ function knobShape(): LatheGeometry {
   return shape;
 }
 
-const RING = 5.5;
+/** The ring's rim, and the picture it was made for. */
+const [RING, PICTURE] = [5.5, 4.2];
 /** The ring that frames the road you picked. It fits around a picture. */
 function ringShape(): LatheGeometry {
   const points: Vector2[] = [];
@@ -229,7 +234,7 @@ function ringShape(): LatheGeometry {
 /** Numbers, pictures and words printed on the wood. */
 function drawDeck(canvas: HTMLCanvasElement, shape: Shape, width: number, scale: Scale, turnFor: (v: number) => number): void {
   const deck = DECK[shape];
-  const fine = shape === 'wide' ? 26 : 30;
+  const fine = shape === 'tall' ? 30 : 26;
   canvas.width = Math.round(width * fine);
   canvas.height = Math.round(deck * fine);
   const pen = canvas.getContext('2d')!;
@@ -241,29 +246,30 @@ function drawDeck(canvas: HTMLCanvasElement, shape: Shape, width: number, scale:
   pen.textBaseline = 'middle';
   pen.lineCap = 'round';
 
-  const { knob: [kx, ky], dial: [dx, dy], apart, picture: r, type: words } = PLACES[shape];
+  const { knob: [kx, ky], grown, dial: [dx, dy], apart, picture: r, type: words } = PLACES[shape];
   for (let v = scale.least; v <= scale.most; v += scale.tick) {
     const big = v % scale.named === 0;
     const turn = turnFor(v);
-    const spot = (far: number): [number, number] => [kx + Math.sin(turn) * far, ky - Math.cos(turn) * far];
-    pen.lineWidth = big ? 0.3 : 0.16;
+    const spot = (far: number): [number, number] => [kx + Math.sin(turn) * far * grown, ky - Math.cos(turn) * far * grown];
+    pen.lineWidth = (big ? 0.3 : 0.16) * grown;
     pen.beginPath();
     pen.moveTo(...spot(4.75));
     pen.lineTo(...spot(big ? 5.5 : 5.2));
     pen.stroke();
     if (!big) continue;
-    pen.font = type(1.75, 700);
+    pen.font = type(1.75 * grown, 700);
     const [x, y] = spot(7.05);
     pen.fillText(`${v}`, x, y + 0.12);
   }
-  pen.font = type(1.9, 700);
-  pen.fillText(scale.unit, kx, ky + 6.5);
+  pen.font = type(1.9 * grown, 700);
+  pen.fillText(scale.unit, kx, ky + 6.5 * grown);
 
   SURFACES.forEach(({ id, name }, i) => {
     const x = dx + (i - 2) * apart;
     drawPicture(pen, id, x, dy, r);
     pen.fillStyle = INK;
     pen.font = type(words, 700);
-    pen.fillText(name.toLowerCase(), x, dy + r + 3.4);
+    // Clear of the ring, which stands up a little and hides what's right behind its rim.
+    pen.fillText(name.toLowerCase(), x, dy + (RING * r) / PICTURE + 0.55 + words * 0.62);
   });
 }

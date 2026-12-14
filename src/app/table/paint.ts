@@ -1,6 +1,6 @@
 /** The few materials this screen is made of. The same colours are in style.css. */
 import { Color, type IUniform } from 'three';
-import { palette, type Palette } from '../../core/world/palette';
+import { palette, paletteAt, type Palette } from '../../core/world/palette';
 import { SURFACES, type SurfaceId } from '../../core/sim';
 
 export const INK = '#14212b';
@@ -14,3 +14,7 @@ export const order = (id: SurfaceId): number => SURFACES.findIndex((one) => one.
 
 /** One palette colour for all five roads, in the order of the dial, for a shader to pick from. */
 export const five = (key: keyof Palette): IUniform<Color[]> => ({ value: SURFACES.map(({ id }) => new Color(palette[id][key])) });
+
+/** The same colours where the land is this dry, 0 to 1. */
+export const dry = ({ value }: IUniform<Color[]>, key: keyof Palette, share: number): void =>
+  SURFACES.forEach(({ id }, i) => value[i].set(paletteAt(id, share)[key]));

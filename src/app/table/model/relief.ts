@@ -9,8 +9,15 @@ export const GENTLE = 0.35;
 const LOOK = 420;
 const [FLAT, STEEP] = [6, 90];
 
-/** From nearly nothing in Katy, Texas, to more than 1 on a mountain pass. Null when the heights can't be had. */
-export async function hillsAt(at: LatLon): Promise<number | null> {
+export interface Relief {
+  /** From nearly nothing in Katy, Texas, to more than 1 on a mountain pass. */
+  hills: number;
+  /** Metres above the sea. */
+  altitude: number;
+}
+
+/** Null when the heights can't be had. */
+export async function reliefAt(at: LatLon): Promise<Relief | null> {
   const home = toUnits(at);
   const size = TILE_UNITS * 2 ** (14 - DEEPEST);
   const [column, row] = [Math.floor(home.x / size), Math.floor(home.y / size)];
@@ -27,5 +34,5 @@ export async function hillsAt(at: LatLon): Promise<number | null> {
   // The very lowest and highest are bridges, quarries and mistakes.
   const rise = near[Math.floor(near.length * 0.95)] - near[Math.floor(near.length * 0.05)];
   const part = Math.min(1, Math.max(0, (rise - FLAT) / (STEEP - FLAT)));
-  return 0.05 + 1.2 * Math.sqrt(part);
+  return { hills: 0.05 + 1.2 * Math.sqrt(part), altitude: near[near.length >> 1] };
 }

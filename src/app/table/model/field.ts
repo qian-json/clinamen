@@ -96,13 +96,18 @@ export function makeField(renderer: WebGLRenderer): Field {
   /** The points of the road that were used, in order. */
   let rows: number[] = [];
 
-  /** The road is drawn until it leaves the block. Where it would come back, it's another curve's story. */
-  function ending({ zoom, x, y }: View): void {
+  /** The road is drawn from where it comes onto the block to where it leaves. Where it would come back, it's another curve's story. */
+  function trim({ zoom, x, y }: View): void {
     if (!own || !frame) return;
     const { road: r } = own;
     const [w, d] = [frame.width / 2 + 14, frame.depth / 2 + 14];
-    const last = rows.findIndex((i) => i * r.ds > r.curve.start && (Math.abs(r.x[i] * zoom + x) > w || Math.abs(r.y[i] * zoom + y) > d));
-    roadMesh.geometry.setDrawRange(0, (last < 0 ? Infinity : last * (ACROSS.length - 1) * 6));
+    const off = (i: number) => Math.abs(r.x[i] * zoom + x) > w || Math.abs(r.y[i] * zoom + y) > d;
+    const middle = rows.findIndex((i) => i * r.ds >= r.curve.start);
+    let [first, last] = [middle, middle];
+    while (first > 0 && !off(rows[first])) first--;
+    while (last < rows.length - 1 && !off(rows[last])) last++;
+    const row = (ACROSS.length - 1) * 6;
+    roadMesh.geometry.setDrawRange(first * row, (last - first) * row);
   }
 
   function draw(gl: WebGLRenderer, mesh: Object3D, into: WebGLRenderTarget, empty: number): void {
@@ -173,7 +178,7 @@ export function makeField(renderer: WebGLRenderer): Field {
       if (value.x === zoom && value.z === x && value.w === y && !stale) return;
       value.set(zoom, lane, x, y);
       uniforms.uGrain.value.set(grain.near, grain.far, grain.part);
-      ending(view);
+      trim(view);
       stale = true;
     },
     update(gl) {

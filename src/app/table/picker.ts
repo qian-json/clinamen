@@ -1,4 +1,4 @@
-/** Choosing your car and tyres: five shapes, a search box for the real one, and three kinds of tyre. */
+/** Choosing your tyres and your car: three kinds of tyre, a search box, and five shapes. It stays open beside the board, so every tap shows on the sign. */
 import { CAR_CREDIT, findCars, STARTERS, type BodyShape, type OwnCar } from '../../core/cars';
 import type { TyreId } from '../../core/sim';
 import { el, icon } from '../ui/dom';
@@ -39,11 +39,12 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
   const search = el('input', { type: 'search', placeholder: '2019 Civic', 'aria-label': 'Find your car by year and name', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
   const found = el('ul', { class: 'table-found', 'aria-label': 'Cars found' });
   const credit = el('a', { class: 'table-cars', href: CAR_CREDIT.licence, target: '_blank', rel: 'noopener' }, CAR_CREDIT.text);
-  const close = el('button', { type: 'button', class: 'table-close', 'aria-label': 'Done' }, icon('close'));
-  const element = el('dialog', { class: 'table-picker', 'aria-label': 'Your car', tabindex: '-1', autofocus: '' },
-    el('div', 'table-search', icon('search'), search, close), found,
-    el('div', { class: 'table-shapes', role: 'radiogroup', 'aria-label': 'Shape' }, ...shapes.map(({ label }) => label)),
-    el('div', { class: 'table-tyres', role: 'radiogroup', 'aria-label': 'Tires' }, el('span', 'table-tyres-name', 'Tires'), ...tyres.map(({ label }) => label)), credit);
+  const close = el('button', { type: 'button', class: 'table-close', 'aria-label': 'Close' }, icon('close'));
+  const choices = el('div', { class: 'table-shapes', role: 'radiogroup', 'aria-label': 'Shape' }, ...shapes.map(({ label }) => label));
+  const element = el('dialog', { class: 'table-picker', 'aria-label': 'Tires and car', tabindex: '-1' },
+    el('div', { class: 'table-tyres', role: 'radiogroup', 'aria-label': 'Tires' }, ...tyres.map(({ label }) => label), close),
+    el('p', 'table-note', 'Tires move the sign. The car hardly does.'),
+    el('div', 'table-search', icon('search'), search), found, choices, credit);
 
   function mark({ name, shape }: OwnCar): void {
     for (const { input } of shapes) input.checked = input.value === shape;
@@ -58,11 +59,14 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
     const mine = ++asked;
     const cars = text.length < 2 ? [] : await findCars(text).catch(() => null);
     if (mine !== asked) return;
+    // The cars that were found take the place of the five shapes, so the panel hardly grows.
+    choices.hidden = !!cars?.length;
     if (!cars?.length) return found.replaceChildren(...(text.length < 2 ? [] : [el('li', '', cars ? 'Not found. Pick a shape.' : 'Search isn’t working. Pick a shape.')]));
-    found.replaceChildren(...cars.slice(0, 6).map((car) => {
+    found.replaceChildren(...cars.slice(0, 5).map((car) => {
       const take = el('button', { type: 'button' }, car.name);
       take.addEventListener('click', () => {
         found.replaceChildren();
+        choices.hidden = false;
         mark(car);
         onCar(car);
       });
@@ -85,8 +89,6 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
   });
   for (const { id, input } of tyres) input.addEventListener('change', () => onTyres(id));
   close.addEventListener('click', () => element.close());
-  // A tap beside the sheet lands on the dialog itself.
-  element.addEventListener('click', (event) => event.target === element && element.close());
 
   return {
     element,
@@ -94,7 +96,8 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
       mark(car);
       for (const { input } of tyres) input.checked = input.value === id;
       found.replaceChildren();
-      element.showModal();
+      choices.hidden = false;
+      element.show();
       // Not the search box: on a phone that would bring the keyboard up over everything.
       element.focus();
     },

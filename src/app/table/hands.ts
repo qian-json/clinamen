@@ -11,8 +11,6 @@ type Grip = 'speed' | 'road' | 'car';
 
 export interface Hands {
   readonly element: HTMLElement;
-  /** Where the car is in the window. */
-  car(): { x: number; y: number };
   /** The numbers on the knob changed, or something else set a value. */
   show(speed: number, id: SurfaceId, car: string): void;
   setScale(scale: Scale): void;
@@ -48,10 +46,11 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
     const deck = model.under(px, py, knobHigh());
     if (!deck) return null;
     const near = (spot: { x: number; z: number }, x: number, y: number) => Math.abs(deck.x - spot.x) < x && Math.abs(deck.y + spot.z) < y;
-    if (Math.hypot(deck.x - board.knob.x, deck.y + board.knob.z) < (finger ? 7.5 : 5.5)) return 'speed';
-    if (near(board.car, 9.5, 6)) return 'car';
+    const { sizes } = board;
+    if (Math.hypot(deck.x - board.knob.x, deck.y + board.knob.z) < sizes.knob * (finger ? 1.8 : 1.35)) return 'speed';
+    if (near(board.car, sizes.car * 0.56, sizes.car * 0.35)) return 'car';
     const [first, last] = [board.stop(0), board.stop(SURFACES.length - 1)];
-    if (deck.x > first.x - 6.5 && deck.x < last.x + 6.5 && -deck.y > first.z - 6 && -deck.y < first.z + 9) return 'road';
+    if (deck.x > first.x - sizes.apart / 2 && deck.x < last.x + sizes.apart / 2 && Math.abs(-deck.y - first.z - sizes.ring * 0.25) < sizes.ring * 1.35) return 'road';
     return null;
   }
 
@@ -124,7 +123,6 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
   });
   car.addEventListener('click', options.onCar);
 
-  const middle = () => model.toPage(board.car.x, -board.car.z, board.car.y + 2);
   /** Keep the real controls on top of the things they stand for. */
   model.onDrawn(() => {
     const put = (patch: HTMLElement, spots: [number, number][], high: number, room: number) => {
@@ -136,18 +134,17 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
       patch.style.height = `${(Math.max(...ys) + room - y).toFixed(1)}px`;
     };
     if (model.rising) return;
-    const { knob } = board;
-    put(patches.speed, [[knob.x - 4.4, knob.z], [knob.x + 4.4, knob.z], [knob.x, knob.z - 4.4], [knob.x, knob.z + 4.4]], knob.y + 1.5, 4);
+    const { knob, car: own, sizes } = board;
+    const round = ({ x, z }: { x: number; z: number }, r: number, deep = r): [number, number][] => [[x - r, z], [x + r, z], [x, z - deep], [x, z + deep]];
+    put(patches.speed, round(knob, sizes.knob), knob.y + 1.5, 5);
     // Around the stop that's chosen, not the whole dial.
     const ring = board.stop(stop);
-    const r = board.ring;
-    put(patches.road, [[ring.x - r, ring.z], [ring.x + r, ring.z], [ring.x, ring.z - r], [ring.x, ring.z + r]], ring.y + 0.6, 3);
-    put(patches.car, [[board.car.x - 8, board.car.z], [board.car.x + 8, board.car.z], [board.car.x, board.car.z - 4], [board.car.x, board.car.z + 4]], board.car.y + 1.5, 4);
+    put(patches.road, round(ring, sizes.ring), ring.y + 0.6, 3);
+    put(patches.car, round(own, sizes.car * 0.5, sizes.car * 0.27), own.y + 1.5, 4);
   });
 
   return {
     element,
-    car: middle,
     show(next, id, name) {
       if (holding !== 'speed') {
         value = next;

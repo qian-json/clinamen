@@ -3,6 +3,7 @@ import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Vector
 import { createCar, type Car } from '../../../core/car';
 import type { OwnCar } from '../../../core/cars';
 import type { Road, SurfaceId } from '../../../core/sim';
+import type { Climate } from '../../../core/world/climate';
 import { makeResolution, pictureTimer } from '../../../core/world/resolution';
 import { CAR } from '../paint';
 import { tidy, type Around } from './around';
@@ -19,6 +20,7 @@ import { makePoles } from './poles';
 import { GENTLE } from './relief';
 import { makeSeason } from './season';
 import { makeDryMark, makeSign } from './sign';
+import { angleFor } from './stand';
 import { makeStudio } from './studio';
 import { makeSurface } from './surface';
 import { makeTrees } from './trees';
@@ -30,20 +32,25 @@ const MOST_PIXELS = 3_200_000;
 const [RISE, SINK] = [1.25, 0.65];
 /** Seconds the land takes to follow a new answer, roughly. */
 const FOLLOW = 0.16;
-/** How long an ordinary car is on the board, in units, and how yours is parked. A pickup comes out longer and a small car shorter. */
-const PARKED = { wide: 17, tall: 18, turn: 0.42 } as const;
+/** How your car is parked on the board. A pickup comes out longer than usual and a small car shorter. */
+const PARKED = 0.42;
 /** The sign is drawn bigger on a phone. */
-const SIGN = { wide: 1.2, tall: 1.4 } as const;
+const SIGN: Record<Shape, number> = { wide: 1.2, tall: 1.4, short: 1.45 };
 /** Units from the road to a sign, so its face never lies over the lane, and between the two signs, so neither hides the other. */
-const OFF = { wide: 3.1, tall: 6.2 } as const;
-const APART = { wide: 12, tall: 21 } as const;
+const OFF: Record<Shape, number> = { wide: 3.1, tall: 6.2, short: 3.4 };
+const APART: Record<Shape, number> = { wide: 12, tall: 21, short: 15 };
 /** How long after sinking the big pictures go, and the time between two of them, in ms. */
 const LET_GO = { after: 2600, apart: 120 } as const;
-const DEG = Math.PI / 180;
+/** Seconds the board takes to move over when the words beside it need more room. */
+const ASIDE = 0.4;
 
 export interface Answer {
   /** Metres before the curve where the sign goes, or null for no sign. */
   back: number | null;
+  /** Metres before the curve from where it's too late, or 0 when it never is. */
+  late: number;
+  /** Which way the first bend goes that the sign is about. */
+  left: boolean;
   /** The same on a dry road, or null when that wouldn't say anything. */
   dry: number | null;
   /** What the sign says. */
@@ -57,9 +64,11 @@ export interface Model {
   readonly paper: Color;
   readonly rising: boolean;
   setRoad(road: Road, shape: Shape, leftHand: boolean, around: Around | null): void;
-  setAround(around: Around): void;
-  /** How hilly it really is there, as a share of the toy's full hills. */
+  /** How hilly it really is there, as a share of the toy's full hills. Comes before what stands on them. */
   setHills(hills: number): void;
+  setAround(around: Around): void;
+  /** What grows there, and the line down the middle. Comes before the road or what stands around it. */
+  setClimate(climate: Climate, middle: 'yellow' | 'white'): void;
   setSurface(id: SurfaceId, jump: boolean): void;
   setAnswer(answer: Answer, jump: boolean): void;
   setScale(scale: Scale): void;
@@ -70,7 +79,7 @@ export interface Model {
   /** Drive the answer once. Anything that changes stops it. */
   demo(drive: Drive): void;
   /** Where the board may be in the window, and the words it stays clear of. */
-  setFree(free: Free, words?: Words): void;
+  setFree(free: Free, words?: Words, glide?: boolean): void;
   /** Out of the map at a spot in the window, or just up. Resolves when it's there. */
   rise(from?: { x: number; y: number }): Promise<void>;
   sink(): Promise<void>;
@@ -124,18 +133,21 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   const risers: ((part: number) => void)[] = [];
   let block: Block = BLOCKS.wide;
   let cut: (Cut & Turned) | null = null;
-  let view: View = viewFor(block, { ahead: 50, aside: 50, left: true }, 0);
+  let view: View = viewFor(block, { boxes: new Float32Array([0, 50, 0, 50, 0, 50, 0, 50]), left: true }, 0);
   let around: Around | null = null;
-  let answer: Answer = { back: null, dry: null, speed: '', unit: '' };
-  /** Where the sign and the dry mark are now, on their way to the answer, and how fast they're going. */
-  const at = { back: 0, dry: 0 };
-  const going = { back: 0, dry: 0 };
+  let climate: Climate = { pines: 0.5, dry: 0, trees: 1 };
+  let answer: Answer = { back: null, late: 0, left: true, dry: null, speed: '', unit: '' };
+  /** Where the sign, the start of the red and the dry mark are now, on their way to the answer, and how fast they're going. */
+  const at = { back: 0, late: 0, dry: 0 };
+  const going = { back: 0, late: 0, dry: 0 };
   /** The hills as they are, as the heights say they should be, and how much of that the town leaves. */
   const hills = { now: 0, real: GENTLE, left: 1 };
   let home: Frame | null = null;
   let frame: Frame | null = null;
   let [free, words]: [Free, Words | undefined] = [[0.02, 0.1, 0.98, 0.98], undefined];
   let risen = 0;
+  /** The board on its way to another place in the window. */
+  let aside: { from: Frame; part: number } | null = null;
   let trip: { to: 0 | 1; from: Frame; done(): void } | null = null;
   let [width, height] = [1, 1];
   let [stale, moved, asleep, gone] = [true, true, true, false];
@@ -154,10 +166,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     stale = true;
   }
 
-  /** The view with the whole board in the free part of the window. */
-  function settle(): void {
+  /** The view with the whole board in the free part of the window. With `glide` the board moves over there. */
+  function settle(glide = false): void {
     if (!cut) return;
-    const wide = block.shape === 'wide';
     const [bw, front, back] = [board.width / 2, -board.middle - board.depth / 2, -board.middle + board.depth / 2];
     const spots: [number, number, number][] = [];
     // All along the edges, or one could cut across the words between two corners.
@@ -167,12 +178,11 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     }
     const [w, d] = [block.width / 2, block.depth / 2];
     for (const x of [-w, -w / 2, 0, w / 2, w]) spots.push([x, d - 4, 9]);
-    const angle = {
-      x: 0, y: wide ? -10 : -16, height: 0, turn: wide ? 31 * DEG * (cut.left ? 1 : -1) : 0, tilt: (wide ? 35 : 47) * DEG, view: wide ? 19 : 22,
-      sharp: wide ? 27 : 34,
-    };
-    home = fit(angle, spots, free, width / height, words);
-    if (!trip && risen === 1) frame = home;
+    home = fit(angleFor(block.shape, cut.left), spots, free, width / height, words);
+    if (!trip && risen === 1) {
+      aside = glide && frame && !still.matches ? { from: frame, part: 0 } : null;
+      if (!aside) frame = home;
+    }
     stale = true;
   }
 
@@ -194,13 +204,13 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       const [x, y] = [spot.x * view.zoom + view.x - n * Math.sin(spot.psi), spot.y * view.zoom + view.y + n * Math.cos(spot.psi)];
       one.stand(x, y, groundHeight(view, spot.x, spot.y, 2, season.snowy(x, y) > 0.5) - 0.1, spot.psi, home?.turn ?? 0);
     }
-    surface.setLane(at.back, sign.up * Math.min(1, at.back / 6));
+    surface.setLane(at.back, Math.min(at.late, at.back), sign.up * Math.min(1, at.back / 6));
   }
 
   /** Let the sign walk toward the answer. Quick off the mark and soft at the end. */
   function follow(seconds: number, jump: boolean): boolean {
     let busy = false;
-    for (const [key, goal] of [['back', answer.back ?? 0], ['dry', answer.dry ?? at.dry]] as const) {
+    for (const [key, goal] of [['back', answer.back ?? 0], ['late', answer.late], ['dry', answer.dry ?? at.dry]] as const) {
       if (at[key] === goal) continue;
       busy = true;
       if (jump || (Math.abs(at[key] - goal) < 0.02 && Math.abs(going[key]) < 0.5)) [at[key], going[key]] = [goal, 0];
@@ -254,6 +264,12 @@ export function createModel(canvas: HTMLCanvasElement): Model {
         trip = null;
         done();
       }
+    }
+    if (aside && home) {
+      aside.part = Math.min(1, aside.part + seconds / ASIDE);
+      frame = aside.part === 1 ? home : blend(aside.from, home, 1 - (1 - aside.part) ** 3);
+      if (aside.part === 1) aside = null;
+      busy = true;
     }
     const jump = still.matches;
     if (season.step(jump ? 9 : seconds)) {
@@ -330,6 +346,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   }
 
   function travel(to: 0 | 1, from: Frame): Promise<void> {
+    aside = null;
     trip?.done();
     demo.stop();
     return new Promise((done) => {
@@ -341,13 +358,13 @@ export function createModel(canvas: HTMLCanvasElement): Model {
 
   function settleAround(): void {
     if (!cut) return;
-    const { streets, buildings, woods, town } = tidy(cut, around);
+    const { streets, buildings, woods, town } = tidy(cut, around, hills.real);
     // People build where it's flat, and level what isn't.
     hills.left = 1 - 0.7 * town;
     field.setStreets(streets);
     parts.houses.build(block, cut, buildings, streets);
     const onStreet = (x: number, y: number) => streets.some(({ line }) => line.some((p) => Math.hypot(p.x - x, p.y - y) < p.half + 8));
-    parts.trees.plant(block, cut, woods, (x, y) => parts.houses.covers(x, y) || onStreet(x, y));
+    parts.trees.plant(block, cut, woods, climate, (x, y) => parts.houses.covers(x, y) || onStreet(x, y));
     moved = true;
   }
 
@@ -383,6 +400,12 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       settleAround();
       model.wake();
     },
+    setClimate(next, middle) {
+      climate = next;
+      surface.setMiddle(middle);
+      surface.setDry(next.dry);
+      model.wake();
+    },
     setHills(share) {
       hills.real = share;
       model.wake();
@@ -396,7 +419,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     },
     setAnswer(next, jump) {
       answer = next;
-      if (cut && next.back !== null) sign.say(next.speed, next.unit, cut.left);
+      if (cut && next.back !== null) sign.say(next.speed, next.unit, next.left);
       if (jump) follow(0, true);
       // It wasn't standing anywhere, so it doesn't have to walk from there.
       if (!dryMark.up && next.dry !== null) at.dry = next.dry;
@@ -428,9 +451,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       demo.run(drive);
       model.wake();
     },
-    setFree(next, clear) {
+    setFree(next, clear, glide) {
       [free, words] = [next, clear];
-      settle();
+      settle(glide);
       model.wake();
     },
     rise(from) {
@@ -501,8 +524,8 @@ export function createModel(canvas: HTMLCanvasElement): Model {
 
   function park(): void {
     const { car: spot } = board;
-    parked.object.scale.setScalar(PARKED[block.shape] / 4.6);
-    parked.setPose({ x: spot.x, y: -spot.z, psi: PARKED.turn, height: spot.y });
+    parked.object.scale.setScalar(board.sizes.car / 4.6);
+    parked.setPose({ x: spot.x, y: -spot.z, psi: PARKED, height: spot.y });
     parked.setLights({ day: 1, tail: 0.4 });
     moved = true;
   }

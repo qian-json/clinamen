@@ -2,17 +2,20 @@
 import '@fontsource-variable/overpass/wght.css';
 import './style.css';
 import type { OwnCar } from '../../core/cars';
-import { CURVE_CREDIT, toRoad, type RealCurve } from '../../core/road';
-import { createSim, extendBack, gripOn, kmhToMps, mphToMps, mpsToKmh, mpsToMph, roughSlowDown, type Road, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
-import { approachTo } from '../drive/approach';
+import { toRoad, type RealCurve } from '../../core/road';
+import { createSim, kmhToMps, mphToMps, mpsToKmh, mpsToMph, paceFor, roughSlowDown, type Road, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
+import { questionOf, settleRoad, wholeRoad } from '../drive/course';
 import { fetchNeighbourhood } from '../drive/neighbourhood';
+import { climateAt, type Climate } from '../../core/world/climate';
+import { createCredits } from '../ui/credits';
 import { button, el, icon } from '../ui/dom';
 import { speedNumber, speedUnit, units } from '../units';
 import { createHands } from './hands';
 import type { Scale } from './model/board';
+import type { Around } from './model/around';
 import { createModel } from './model/model';
-import { hillsAt } from './model/relief';
-import type { Shape } from './model/view';
+import { reliefAt } from './model/relief';
+import { shapeFor, type Shape } from './model/view';
 import { createPicker } from './picker';
 import { lineFor } from './words';
 
@@ -51,10 +54,14 @@ const SCALES: Record<'us' | 'metric', Scale> = {
 };
 /** Quiet after the last change before the real answer is worked out, and before the little car drives it. In ms. */
 const [SETTLED, IDLE] = [140, 1100];
-/** Straight road added in front, in metres. On bare ice with worn tyres the sign can be more than half a mile back. */
-const FARTHER = 1500;
+/** Too late only this close to the curve, in metres, is as good as never. */
+const NEARLY = 2;
 /** Longest to wait for the typeface and the car's shape before showing without them, in ms. */
 const PATIENCE = 1500;
+
+/** What grows on a road nobody can place, and what stands around one when the map can't be had. */
+const ANYWHERE: Climate = { pines: 0.5, dry: 0, trees: 1 };
+const NOTHING: Around = { streets: [], buildings: [], woods: 0.35 };
 
 const within = (time: number, what: Promise<unknown>) => Promise.race([what, new Promise((done) => setTimeout(done, time))]);
 
@@ -66,8 +73,7 @@ export function createTable(options: TableOptions): Table {
   const place = el('span');
   const line = el('p', { class: 'table-line', role: 'status' });
   const drive = button('Drive it', 'table-drive', () => options.onDrive(choice()));
-  const credit = el('a', { class: 'table-credit', href: CURVE_CREDIT.url, target: '_blank', rel: 'noopener' }, CURVE_CREDIT.text);
-  const say = el('div', 'table-say', line, drive);
+  const credit = createCredits('table-credit');
   const model = createModel(canvas);
   const hands = createHands(model, canvas, {
     onSpeed(value) {
@@ -79,7 +85,11 @@ export function createTable(options: TableOptions): Table {
       model.setSurface(id, false);
       changed();
     },
-    onCar: () => picker.open(state.car, state.tyres),
+    onCar() {
+      if (picker.element.open) return picker.close();
+      picker.open(state.car, state.tyres);
+      choosing(true);
+    },
   });
   const sim = createSim();
   const picker = createPicker((car) => {
@@ -90,9 +100,22 @@ export function createTable(options: TableOptions): Table {
     state.tyres = tyres;
     changed();
   });
+  const say = el('div', 'table-say', line, picker.element, drive);
   const element = el('section', { class: 'table', 'aria-label': 'Where to slow down' },
-    paper, canvas, el('header', 'table-top', back, el('h2', '', name, place)), hands.element, say, credit, picker.element);
+    paper, canvas, el('header', 'table-top', back, el('h2', '', name, place)), hands.element, say, credit);
   element.hidden = true;
+
+  /** The panel takes the button's place under the answer, and the board moves over to make room. */
+  function choosing(on: boolean): void {
+    element.classList.toggle('choosing', on);
+    layOut(true);
+  }
+  picker.element.addEventListener('close', () => choosing(false));
+  element.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !picker.element.open) return;
+    event.preventDefault();
+    picker.close();
+  });
 
   let state: TableVisit;
   let road: Road | null = null;
@@ -103,15 +126,22 @@ export function createTable(options: TableOptions): Table {
   let looking: AbortController | null = null;
 
   const choice = (): TableChoice => ({ speed: state.speed, surface: state.surface, car: state.car, tyres: state.tyres });
-  const setupFor = (surface: SurfaceId) => ({ speed: state.speed, grip: gripOn(surface, state.tyres), car: state.car.spec, surface });
+  const setupFor = (surface: SurfaceId) => questionOf(state.curve, state, surface).setup;
 
-  /** Put an answer on the board and in the line. */
-  function tell(answer: SlowDown, dry: SlowDown, jump: boolean): void {
+  /** Put an answer on the board and in the line. `full` when it's the considered one. */
+  function tell(answer: SlowDown, dry: SlowDown, full: boolean, jump: boolean): void {
     if (!road) return;
     const { start: curve } = road.curve;
     const backOf = ({ start }: SlowDown) => (start === null ? null : Math.max(0, curve - start));
     const sign = backOf(answer);
-    model.setAnswer({ back: sign, dry: state.surface === 'dry' ? null : backOf(dry), speed: speedNumber(Math.max(0, answer.speed - 0.2)), unit: speedUnit() }, jump);
+    // On a winding road the sign can be about a bend that comes first.
+    const first = answer.kind === 'slow' ? answer.bend : undefined;
+    // On ice the quick answer can be well off about where it's too late, so the red waits for the considered one.
+    const late = answer.tooLate === null || (state.surface === 'ice' && !full) ? 0 : curve - answer.tooLate;
+    model.setAnswer({
+      back: sign, late: late < NEARLY ? 0 : late, dry: state.surface === 'dry' ? null : backOf(dry),
+      speed: speedNumber(first?.speed ?? answer.speed), unit: speedUnit(), left: first?.left ?? state.curve.left,
+    }, jump);
     const text = lineFor(answer, sign ?? 0, state.speed);
     if (line.textContent !== text) line.textContent = text;
   }
@@ -122,15 +152,17 @@ export function createTable(options: TableOptions): Table {
     clearTimeout(idle);
     const asked = road;
     const rough = [roughSlowDown(road, setupFor(state.surface)), roughSlowDown(road, setupFor('dry'))] as const;
-    tell(...rough, jump);
+    tell(...rough, false, jump);
     settle = window.setTimeout(async () => {
       const best = await sim.slowDown(asked, setupFor(state.surface));
       const dry = best && (await sim.slowDown(asked, setupFor('dry')));
       if (!best || !dry || asked !== road) return;
-      tell(best, dry, false);
+      tell(best, dry, true, false);
       idle = window.setTimeout(() => {
-        if (!shown || picker.element.open) return;
-        model.demo({ back: best.start === null ? 0 : asked.curve.start - best.start, speed: state.speed, slow: Math.min(state.speed, best.speed) });
+        // Nobody could drive this one, so the little car doesn't either.
+        if (!shown || best.kind === 'unsure') return;
+        const pace = paceFor(asked, setupFor(state.surface), best);
+        model.demo({ back: best.start === null ? 0 : asked.curve.start - best.start, pace: (s) => pace(asked.curve.start + s) });
       }, IDLE);
     }, SETTLED);
   }
@@ -144,23 +176,23 @@ export function createTable(options: TableOptions): Table {
     options.onChange(choice());
   }
 
-  /** Give the board all the room the words leave. */
-  function layOut(): void {
+  /** Give the board all the room the words leave. With `glide` it moves there. */
+  function layOut(glide = false): void {
     const { clientWidth: w, clientHeight: h } = element;
-    if (!w || !h) return;
-    const next: Shape = h > w ? 'tall' : 'wide';
+    if (!w || !h || !state) return;
+    const next = shapeFor(w, h);
     if (next !== shape && road) {
       shape = next;
       put();
     }
     const top = back.offsetTop + back.offsetHeight;
-    if (shape === 'tall') return model.setFree([0.005, (top + 4) / h, 0.995, (say.offsetTop - 8) / h]);
+    if (shape === 'tall') return model.setFree([0.005, (top + 4) / h, 0.995, (say.offsetTop - 8) / h], undefined, glide);
     // The words take the corner the board leaves free: a right bend leaves the left one, and a left bend the right one.
     const side = state.curve.left ? 'right' : 'left';
     const inner = side === 'left' ? say.offsetLeft + say.offsetWidth + 16 : say.offsetLeft - 16;
-    model.setFree([0.012, Math.min(0.14, (top + 2) / h), 0.988, 0.985], { side, inner: inner / w, top: (say.offsetTop - 12) / h });
+    model.setFree([0.012, Math.min(0.14, (top + 2) / h), 0.988, 0.985], { side, inner: inner / w, top: (say.offsetTop - 12) / h }, glide);
   }
-  let around: Parameters<typeof model.setRoad>[3] = null;
+  let around: Around | null = null;
   const put = () => void (road && model.setRoad(road, shape, !!state.curve.leftHand, around));
 
   function measure(): void {
@@ -175,6 +207,9 @@ export function createTable(options: TableOptions): Table {
     model.resize();
   });
   sizes.observe(element);
+  // The panel grows while cars are being found.
+  const panel = new ResizeObserver(() => picker.element.open && layOut(true));
+  panel.observe(picker.element);
   units.listeners.add(measure);
   measure();
   model.onRise((part) => {
@@ -201,26 +236,32 @@ export function createTable(options: TableOptions): Table {
       element.classList.toggle('out', !shown);
       element.classList.toggle('bends-left', next.curve.left);
       const { clientWidth: w, clientHeight: h } = element;
-      shape = h > w ? 'tall' : 'wide';
+      shape = shapeFor(w, h);
       const real = toRoad(next.curve);
-      road = extendBack(approachTo(real), FARTHER);
+      road = null;
+      const { at } = next.curve;
+      // Two yellow lines are an American thing.
+      const middle = !next.curve.leftHand && (!at || at.lon < -30) ? 'yellow' : 'white';
+      model.setClimate(at ? climateAt(at.lat, at.lon) : ANYWHERE, middle);
       around = null;
       // The board has words and numbers printed on it, so the typeface has to be here first.
-      await within(PATIENCE, document.fonts.load('700 20px "Overpass Variable"'));
+      await Promise.all([within(PATIENCE, document.fonts.load('700 20px "Overpass Variable"')), settleRoad(next.curve)]);
       if (mine !== visit) return;
+      road = wholeRoad(next.curve);
       put();
       measure();
       model.setSurface(next.surface, true);
       layOut();
       // The real neighbours take a moment, and may never come. They pop up when they do.
-      const drawn = road;
-      void fetchNeighbourhood(next.curve, real, drawn, signal).then((found) => {
-        if (!found || signal.aborted || road !== drawn) return;
-        around = { streets: found.streets, buildings: found.buildings, woods: found.woods };
+      const high = at ? reliefAt(at).then((relief) => {
+        if (!relief || mine !== visit) return;
+        model.setHills(relief.hills);
+        model.setClimate(climateAt(at.lat, at.lon, relief.altitude), middle);
+      }) : Promise.resolve();
+      void Promise.all([fetchNeighbourhood(next.curve, real, real, signal), within(PATIENCE, high)]).then(([found]) => {
+        if (signal.aborted) return;
+        around = found ? { streets: found.streets, buildings: found.buildings, woods: found.woods } : NOTHING;
         model.setAround(around);
-      });
-      if (next.curve.at) void hillsAt(next.curve.at).then((hills) => {
-        if (hills !== null && road === drawn) model.setHills(hills);
       });
       if (car?.name !== next.car.name) await within(PATIENCE, model.setCar(next.car));
       if (mine !== visit) return;
@@ -248,6 +289,7 @@ export function createTable(options: TableOptions): Table {
       clearTimeout(idle);
       looking?.abort();
       sizes.disconnect();
+      panel.disconnect();
       units.listeners.delete(measure);
       sim.dispose();
       model.dispose();

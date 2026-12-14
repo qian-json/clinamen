@@ -1,6 +1,6 @@
 /** What the ground looks like on each of the five roads, and what its cut sides show. */
-import { Color, MeshStandardMaterial, Vector2, type IUniform } from 'three';
-import { five, YELLOW } from '../paint';
+import { Color, MeshStandardMaterial, Vector3, type IUniform } from 'three';
+import { dry as dried, five, YELLOW } from '../paint';
 import { FIELD_GLSL } from './field';
 import { LAND_GLSL } from './land';
 import { NOISE_GLSL, noiseUniform } from './noise';
@@ -12,8 +12,12 @@ export const THICK = 5.2;
 export interface Surface {
   top: MeshStandardMaterial;
   side: MeshStandardMaterial;
-  /** The softly coloured lane: how many metres before the curve it starts, and how strong it is, 0 to 1. */
-  setLane(back: number, strength: number): void;
+  /** The coloured lane: how many metres before the curve it starts, how many before it turns from yellow to red, and how strong it is, 0 to 1. */
+  setLane(back: number, late: number, strength: number): void;
+  /** Two yellow lines down the middle, as in America, or one broken white one. */
+  setMiddle(colour: 'yellow' | 'white'): void;
+  /** How dry the land is there, 0 to 1. */
+  setDry(share: number): void;
 }
 
 const SHARED = `${FIELD_GLSL}\n${LAND_GLSL}\n${SEASON_GLSL}
@@ -23,10 +27,12 @@ float landAt(vec2 p) {
 
 /** `paper` is the colour of the sky behind the board, for water to show. */
 export function makeSurface(shared: Record<string, IUniform>, paper: Color): Surface {
-  const uLane = { value: new Vector2(0, 0) };
+  const uLane = { value: new Vector3(0, 0, 0) };
+  const uWhite = { value: 0 };
+  const ground = { ground: five('ground'), groundDark: five('groundDark') };
   const own: Record<string, IUniform> = {
-    ...shared, uNoise: noiseUniform, uLane, uPaper: { value: paper }, uYellow: { value: new Color(YELLOW) },
-    uGround: five('ground'), uGroundDark: five('groundDark'), uRoad: five('road'), uRoadWorn: five('roadWorn'),
+    ...shared, uNoise: noiseUniform, uLane, uWhite, uPaper: { value: paper }, uYellow: { value: new Color(YELLOW) },
+    uGround: ground.ground, uGroundDark: ground.groundDark, uRoad: five('road'), uRoadWorn: five('roadWorn'),
   };
   const make = (name: string, change: (shader: { vertexShader: string; fragmentShader: string }) => void) => {
     const material = new MeshStandardMaterial({ roughness: 1, metalness: 0 });
@@ -80,13 +86,16 @@ export function makeSurface(shared: Record<string, IUniform>, paper: Color): Sur
 
   return {
     top, side,
-    setLane: (back, strength) => void uLane.value.set(back, strength),
+    setLane: (back, late, strength) => void uLane.value.set(back, late, strength),
+    setMiddle: (colour) => void (uWhite.value = colour === 'white' ? 1 : 0),
+    setDry: (share) => (['ground', 'groundDark'] as const).forEach((key) => dried(ground[key], key, share)),
   };
 }
 
 /** What the top looks like at one spot. */
 const TOP = /* glsl */ `${NOISE_GLSL}
-uniform vec2 uLane;
+uniform vec3 uLane;
+uniform float uWhite;
 uniform vec3 uYellow, uGround[5], uGroundDark[5], uRoad[5], uRoadWorn[5];
 struct Look { vec3 colour, normal; float rough, snow, gloss, wet; };
 /** Everything about a spot that all five roads need. */
@@ -225,8 +234,9 @@ Look lookAt(vec2 p) {
   // Only the main road has lines. Where a side street joins, its edge line has a gap.
   float n = h.n * uOther;
   float middle = n - 1.8;
-  float yellow = max(line(middle - 0.17, 0.15), line(middle + 0.17, 0.15));
-  float white = max(line(n + 1.6, 0.16), line(n - 5.2, 0.16)) * smoothstep(-0.2, 0.4, h.street);
+  float yellow = max(line(middle - 0.17, 0.15), line(middle + 0.17, 0.15)) * (1.0 - uWhite);
+  float broken = line(middle, 0.16) * over(-0.1, sin(road.y * 0.7)) * uWhite;
+  float white = max(broken, max(line(n + 1.6, 0.16), line(n - 5.2, 0.16)) * smoothstep(-0.2, 0.4, h.street));
   float worn = (0.75 + 0.25 * h.rough) * g.paint * step(main, 0.0);
   vec3 tar = mix(g.road, vec3(0.80, 0.52, 0.05), yellow * worn * 0.92);
   tar = mix(tar, vec3(0.86, 0.89, 0.91), white * worn * 0.92);
@@ -234,9 +244,13 @@ Look lookAt(vec2 p) {
   // Side streets see less traffic, so more of the season lies on them.
   tar = mix(tar, mix(g.road, g.land, 0.5 - 0.1 * snowy), step(0.0, main) * step(h.street, 0.6));
 
-  // The stretch to slow down on. It comes up gently at the sign and ends crisply where the curve starts.
-  float lane = over(-1.45, -abs(h.n)) * smoothstep(-uLane.x - 1.5, -uLane.x + 3.0 + uLane.x * 0.05, road.y) * over(0.0, -road.y) * uLane.y;
-  tar = mix(tar, uYellow * (0.82 + 0.16 * h.rough), lane * 0.82);
+  // The stretch to slow down on comes up gently at the sign and ends crisply where the curve starts. It's yellow while
+  // there's still time. Where it's too late it's dark red with pale bars across it, so nobody needs to tell red from green.
+  float lane = over(-1.45, -abs(h.n)) * smoothstep(-uLane.x - 1.5, -uLane.x + min(3.0 + uLane.x * 0.05, 0.4 * (uLane.x - uLane.y)), road.y) * over(0.0, -road.y) * uLane.z;
+  float late = over(-uLane.y, road.y) * step(0.5, uLane.y);
+  float bars = over(0.42, sin((road.y * uView.x + h.n * uOther * uView.y) * 2.35));
+  vec3 red = mix(vec3(0.46, 0.012, 0.010), vec3(0.93, 0.86, 0.80), bars);
+  tar = mix(tar, mix(uYellow, red, late) * (0.84 + 0.16 * h.rough), lane * mix(0.82, 0.96, late));
 
   // A little roughness in the ground, so the light has something to catch.
   slope += onLand_ * g.bump * (grains(h.near * 5.0).rg - 0.5) * 0.17;

@@ -39,8 +39,7 @@
 .table-drive { min-height: 56px; padding: 4px 30px 0; border: 0; border-radius: 10px; color: #fff !important; background: var(--ink); font-size: 20px !important; font-weight: 750 !important; pointer-events: auto; transition: background 0.15s, transform 0.15s; }
 .table-drive:hover { background: #2a3f50; }
 .table-drive:active { transform: translateY(1px); }
-.table-credit { position: absolute; left: var(--edge); bottom: 10px; color: inherit; font-size: 12px; text-decoration: none; }
-.table-credit:hover { text-decoration: underline; }
+.table-credit { position: absolute; left: var(--edge); bottom: 10px; flex-wrap: nowrap; font-size: 12px; }
 
 /* Real controls over the knob, the dial and the car. The canvas takes the touches, these take the keyboard. */
 .table-hands { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; }
@@ -50,24 +49,28 @@
 .table-hand > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .table-hand:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
 
-.table-picker { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto auto calc(var(--edge) - 8px) calc(var(--edge) - 8px); padding: 16px; border: 0; border-radius: 20px; overflow: auto; outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 2px 3px rgb(20 33 43 / 0.2), 0 24px 60px rgb(20 33 43 / 0.35); }
-.table-picker::backdrop { background: none; }
+.table-picker { position: static; width: 100%; margin: 0; padding: 12px; border: 0; border-radius: 18px; outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 1px 2px rgb(20 33 43 / 0.2), 0 14px 36px rgb(20 33 43 / 0.26); pointer-events: auto; }
+.table-picker:not([open]) { display: none; }
+.choosing .table-drive { display: none; }
+.choosing .table-line { min-height: 2.12em; }
+.table-note { padding: 7px 6px 9px; font-size: 15px; line-height: 1.25; }
 .table-search { position: relative; display: flex; gap: 8px; align-items: center; }
 .table-search > .icon { position: absolute; left: 14px; opacity: 0.7; pointer-events: none; }
-.table-search input { flex: 1; min-width: 0; height: 50px; padding: 4px 12px 0 46px; border: 2px solid #b9c6d1; border-radius: 12px; background: #fff; font-size: 18px; -webkit-appearance: none; appearance: none; }
+.table-search input { flex: 1; min-width: 0; height: 46px; padding: 4px 12px 0 46px; border: 2px solid #b9c6d1; border-radius: 12px; background: #fff; font-size: 18px; -webkit-appearance: none; appearance: none; }
 .table-search input:focus { border-color: var(--ink); outline: none; }
 .table-search input::-webkit-search-cancel-button { display: none; }
 .table-search input::placeholder { color: #5b6d7c; }
-.table-close { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: none; }
+.table-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; }
 .table-close:hover { background: #e3ebf1; }
-.table-found { padding: 0; list-style: none; }
+.table-found { max-height: 138px; padding: 0; overflow-y: auto; list-style: none; }
 .table-found li { padding-top: 4px; }
 .table-found li:not(:has(button)) { padding: 12px 14px 2px; }
-.table-found button { width: 100%; min-height: 46px; padding: 4px 14px 0; border: 0; border-radius: 10px; background: #e3ebf1; text-align: left; font-weight: 650; }
+.table-found button { width: 100%; min-height: 44px; padding: 4px 14px 0; border: 0; border-radius: 10px; background: #e3ebf1; text-align: left; font-weight: 650; }
 .table-found button:hover { background: #d3dfe8; }
-.table-shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 12px; }
-.table-choice { position: relative; display: grid; justify-items: center; align-content: center; min-height: 48px; padding: 8px 4px 5px; border-radius: 12px; font-size: 15px; font-weight: 650; text-align: center; line-height: 1.1; cursor: pointer; }
-.table-choice:hover { background: #e3ebf1; }
+.table-shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; margin-top: 8px; }
+.table-shapes[hidden] { display: none; }
+.table-choice { position: relative; display: grid; justify-items: center; align-content: center; min-height: 46px; padding: 7px 3px 4px; border-radius: 12px; font-size: 14px; font-weight: 650; text-align: center; line-height: 1.1; cursor: pointer; }
+.table-choice:not(:has(:checked)):hover { background: #e3ebf1; }
 .table-choice input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .table-choice:has(:checked) { color: #fff; background: var(--ink); }
 .table-choice:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -79,16 +82,17 @@
 .table-choice:has(:checked) .glass { fill: #f6fafd; }
 .table-choice:has(:checked) circle { stroke: var(--ink); fill: #000; }
 .table-choice:has(:checked) .hub { fill: #fff; }
-.table-tyres { display: grid; grid-template-columns: auto repeat(3, 1fr); align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1.5px solid #d3dde5; }
-.table-cars { display: block; margin: 12px 8px 0; color: #43566a; font-size: 12px; line-height: 1.3; }
+.table-tyres { display: grid; grid-template-columns: repeat(3, 1fr) 44px; align-items: center; gap: 4px; }
+.table-tyres .table-choice { font-size: 16px; }
+.table-tyres .table-choice:not(:has(:checked)) { background: #e3ebf1; }
+.table-cars { display: block; margin: 8px 6px 0; color: #43566a; font-size: 11px; line-height: 1.25; }
 .table-cars[hidden] { display: none; }
-.table-tyres-name { padding: 3px 14px 0 8px; font-weight: 800; }
 
-/* A left bend leaves the other corner free. The car sheet lies over the words, so the car stays in sight. */
+/* A left bend leaves the other corner free. */
 @media (orientation: landscape) {
   .bends-left .table-say { left: auto; right: var(--edge); }
-  .bends-left .table-credit { left: auto; right: var(--edge); width: min(400px, 29vw); }
-  .bends-left .table-picker { margin: auto calc(var(--edge) - 8px) calc(var(--edge) - 8px) auto; }
+  .bends-left .table-credit { left: auto; right: var(--edge); }
+  .choosing .table-say { width: min(400px, 34vw); gap: 14px; }
 }
 
 @media (orientation: portrait) {
@@ -98,19 +102,29 @@
   .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .table-top h2 { font-size: 16px; }
   .table-top span { font-size: 14px; }
-  .table-credit { left: 0; right: 0; bottom: max(8px, env(safe-area-inset-bottom)); text-align: center; font-size: 11px; }
-  .table-picker { margin: auto auto 8px; padding: 10px; }
-  .table-search input { height: 46px; }
-  .table-shapes, .table-tyres { margin-top: 6px; }
-  .table-tyres { padding-top: 6px; }
-  .table-choice { padding: 5px 2px 3px; align-content: start; font-size: 13px; }
-  .table-tyres .table-choice { align-content: center; }
-  .table-tyres-name { padding-right: 8px; }
+  .table-credit { left: 0; right: 0; bottom: max(8px, env(safe-area-inset-bottom)); justify-content: center; font-size: 11px; }
+  .choosing .table-say { left: 8px; right: 8px; gap: 8px; }
+  .table-picker { padding: 9px; border-radius: 16px; }
+  .table-note { padding: 5px 4px 7px; font-size: 14px; text-align: center; }
+  .table-shapes { margin-top: 4px; }
+  .table-choice { padding: 4px 2px 2px; font-size: 12px; }
+  .table-tyres .table-choice { font-size: 15px; }
+  .table-side svg { margin-bottom: 1px; }
 }
 /* A phone on its side. */
 @media (max-height: 520px) and (orientation: landscape) {
   .table-say { bottom: 30px; gap: 10px; }
   .table-line { font-size: 21px; }
   .table-drive { min-height: 44px; padding: 3px 20px 0; font-size: 17px !important; }
+  .choosing .table-say { width: 290px; gap: 5px; bottom: 24px; }
+  .table-picker { padding: 7px; border-radius: 14px; }
+  .table-note { padding: 3px 4px 5px; font-size: 13px; }
+  .table-search input { height: 44px; }
+  .table-shapes { margin-top: 2px; }
+  .table-choice { min-height: 44px; padding: 2px 1px 1px; font-size: 11px; }
+  .table-tyres { grid-template-columns: repeat(3, 1fr) 40px; }
+  .table-tyres .table-choice { font-size: 14px; }
+  .table-side svg { width: 44px; margin-bottom: 0; }
+  .table-credit { font-size: 10px; bottom: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .table-drive, .table-top, .table-say, .table-credit { transition: none; } }

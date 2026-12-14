@@ -54,7 +54,8 @@ interface Piece {
   width: number;
 }
 
-export function tidy(cut: Cut & Turned, around: Around | null): Tidy {
+/** `hills` is how hilly it is there, as in relief.ts. */
+export function tidy(cut: Cut & Turned, around: Around | null, hills: number): Tidy {
   if (!around) return { streets: [], buildings: [], woods: 0.35, town: 0 };
   const turned = (list: readonly Point[]) => list.map(({ x, y }) => toBoard(cut, x, y));
   const own = around.streets.flatMap(({ line, width }) => offRoad(cut, turned(line)).map((piece) => ({ line: piece, width })));
@@ -74,7 +75,7 @@ export function tidy(cut: Cut & Turned, around: Around | null): Tidy {
   const central = streets.reduce((sum, { line }) => sum + lengths(line.filter(({ x, y }) => Math.hypot(x, y) < NEAR)).reduce((longest, v) => Math.max(longest, v), 0), 0);
   const town = Math.min(1, Math.max(central / TOWN, real.length / 60));
   const close = real.filter(({ corners: [p] }) => Math.hypot(p.x, p.y) < NEAR * 0.5).length;
-  return { streets, buildings: close > FEW || !streets.length ? real : [...real, ...madeUp(cut, streets, real, town)], woods: around.woods, town };
+  return { streets, buildings: close > FEW || town < VILLAGE || hills > STEEP ? real : [...real, ...madeUp(cut, streets, real)], woods: around.woods, town };
 }
 
 function lengths(line: readonly Point[]): number[] {
@@ -146,19 +147,20 @@ function merge(all: Piece[]): Piece[] {
 /** With no more real buildings than this nearby, a town gets a few toy houses nobody claims are real. */
 const FEW = 4;
 const HOUSES = 40;
-/** It takes this much town for houses along the road itself too, on the far side, where they hide nothing. */
-const VILLAGE = 0.08;
+/** It takes this much town, on land no hillier than this. What looks like streets on a mountain is mostly ski runs and tracks. */
+const [VILLAGE, STEEP] = [0.22, 0.55];
 /** Metres between two places for a house along a street, and from the kerb to its middle. */
 const LOT = 27;
 const YARD = 13;
 
 /** Scenery for a town whose buildings nobody has drawn on the map yet: small houses along its streets, with gaps. */
-function madeUp(cut: Cut, streets: readonly SideStreet[], real: readonly Footprint[], town: number): Footprint[] {
+function madeUp(cut: Cut, streets: readonly SideStreet[], real: readonly Footprint[]): Footprint[] {
   const roll = dice(23);
   const spots: Point[] = real.map(({ corners }) => corners[0]);
   const houses: Footprint[] = [];
+  // The road itself gets some too, on its far side, where they hide nothing.
   const main = { line: Array.from({ length: 62 }, (_, i) => ({ ...spotAt(cut, i * 6 - 210), half: 5 })), far: cut.left ? 1 : -1 };
-  const lines: { line: SideStreet['line']; far?: number }[] = [...(town > VILLAGE ? [main] : []), ...streets];
+  const lines: { line: SideStreet['line']; far?: number }[] = [main, ...streets];
   for (const { line, far } of lines) {
     const along = lengths(line);
     for (let s = LOT * (0.6 + roll() * 0.5), i = 0; s < along.at(-1)! && houses.length < HOUSES; s += LOT * (0.85 + roll() * 0.4)) {

@@ -7,7 +7,8 @@ import {
   BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, MeshDepthMaterial, MeshStandardMaterial, Object3D, type Group, type IUniform,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BIRCH, five } from '../paint';
+import type { Climate } from '../../../core/world/climate';
+import { BIRCH, dry, five } from '../paint';
 import { beside, type Cut } from './cut';
 import { grow, sizeAt, type Growing } from './grow';
 import { groundHeight } from './land';
@@ -45,8 +46,8 @@ const LEAVES_FALL = /* glsl */ `
   if (bare > 0.5) transformed = mix(vec3(0.0, bare > 1.5 ? 0.3 : 0.6, 0.0), transformed, bare > 1.5 ? winter : 1.0 - winter);`;
 
 export interface Trees {
-  /** `taken` says where something else stands, `woods` how much of the land here is woods, 0 to 1. */
-  plant(block: Block, cut: Cut, woods: number, taken: (x: number, y: number) => boolean): void;
+  /** `woods` is how much of the land here is woods, 0 to 1. `taken` says where something else stands. */
+  plant(block: Block, cut: Cut, woods: number, climate: Climate, taken: (x: number, y: number) => boolean): void;
   /** Stand them where the land has them now. */
   place(view: View, season: Season): void;
   /** True while some are growing or going. */
@@ -56,7 +57,8 @@ export interface Trees {
 
 export function makeTrees(parent: Group, season: Season): Trees {
   const needles = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.9 });
-  const own: Record<string, IUniform> = { ...season.uniforms, uTrees: five('trees'), uTreesDark: five('treesDark') };
+  const colours = { trees: five('trees'), treesDark: five('treesDark') };
+  const own: Record<string, IUniform> = { ...season.uniforms, uTrees: colours.trees, uTreesDark: colours.treesDark };
   needles.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
     shader.vertexShader = shader.vertexShader
@@ -101,7 +103,8 @@ export function makeTrees(parent: Group, season: Season): Trees {
   const spot = new Object3D();
 
   return {
-    plant(next, cut, woods, taken) {
+    plant(next, cut, woods, climate, taken) {
+      for (const key of ['trees', 'treesDark'] as const) dry(colours[key], key, climate.dry);
       [block, other, trees] = [next, cut.other, []];
       const roll = dice(11);
       const closest = viewFor(block, cut, 0);
@@ -110,7 +113,7 @@ export function makeTrees(parent: Group, season: Season): Trees {
         while (viewFor(block, cut, back).zoom > zoom * 1.001 && back < 2400) back += 4;
         const view = { ...viewFor(block, cut, back), zoom };
         let made = 0;
-        for (let tries = 0; tries < 1500 && made < EACH * (0.62 + 0.38 * Math.min(1, woods * 2)); tries++) {
+        for (let tries = 0; tries < 1500 && made < EACH * Math.min(1, climate.trees * (0.62 + 0.38 * Math.min(1, woods * 2))); tries++) {
           const [bx, by] = [(roll() - 0.5) * block.width, (roll() - 0.5) * block.depth];
           const [size, lean] = [4.6 + 5.4 * roll() ** 1.5, roll()];
           // They grow in little groups, with open land between. Where the map has woods, the groups run together.
@@ -119,11 +122,12 @@ export function makeTrees(parent: Group, season: Season): Trees {
           const [x, y] = [(bx - view.x) / zoom, (by - view.y) / zoom];
           const { n, out } = beside(cut, x, y);
           const past = pastEdge(view, n, other);
-          // Clear of the road, and lower toward the front so they never hide it.
-          if (past < 3.5 + size * 0.5 || (by < view.y && size > 6.2) || taken(x, y)) continue;
+          // Clear of the road, and low and well back in front of it, so they never hide it.
+          const front = block.shape !== 'tall' && out.y < -0.4;
+          if (past < (front ? size * 1.3 : 3.5 + size * 0.5) || (front && size > 6.2) || taken(x, y)) continue;
           const close = (t: Tree) => Math.hypot(t.x - x, t.y - y) * zoom < (t.size * (t.zoom === zoom ? 1 : 0.8) + size) * 0.25;
           if (trees.some(close)) continue;
-          trees.push({ x, y, n, out, size, zoom, late: 0.85 + 0.3 * roll(), up: 0, wanted: false, leafy: Math.sin(bx * 0.06 - 1) * Math.cos(by * 0.08 + level) + roll() * 0.7 > 0.48 });
+          trees.push({ x, y, n, out, size, zoom, late: 0.85 + 0.3 * roll(), up: 0, wanted: false, leafy: 0.5 + 0.3 * Math.sin(bx * 0.06 - 1) * Math.cos(by * 0.08 + level) + 0.4 * (roll() - 0.5) >= climate.pines });
           made++;
         }
       }
