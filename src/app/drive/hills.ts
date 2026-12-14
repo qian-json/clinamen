@@ -185,14 +185,18 @@ async function squaresAround(at: LatLon, zoom: number): Promise<{ height: Land; 
   const column = Math.round(home.x / size) - 1, row = Math.round(home.y / size) - 1;
   const squares = await Promise.all([0, 1, 2, 3].map((i) => loadHeights(zoom, column + (i & 1), row + (i >> 1)).catch(() => null)));
   if (squares.some((square) => !square)) return null;
+  // The sample after a square's last one is the next square's first. Without that there's a step between them.
+  const sample = (i: number, j: number): number => {
+    const a = Math.min(2 * SIDE - 1, i), b = Math.min(2 * SIDE - 1, j);
+    return squares[(a >= SIDE ? 1 : 0) + (b >= SIDE ? 2 : 0)]![(b % SIDE) * SIDE + (a % SIDE)];
+  };
   return {
     inside: (x, y) => 1 - Math.max(Math.abs(x / size - column - 1), Math.abs(y / size - row - 1)),
     height(x, y) {
-      const u = Math.max(0, Math.min(1.9999, x / size - column)) * SIDE, v = Math.max(0, Math.min(1.9999, y / size - row)) * SIDE;
-      const heights = squares[Math.floor(u / SIDE) + Math.floor(v / SIDE) * 2]!;
-      const i = Math.min(SIDE - 2, Math.floor(u % SIDE)), j = Math.min(SIDE - 2, Math.floor(v % SIDE));
-      const fx = Math.min(1, (u % SIDE) - i), fy = Math.min(1, (v % SIDE) - j), k = j * SIDE + i;
-      return (heights[k] * (1 - fx) + heights[k + 1] * fx) * (1 - fy) + (heights[k + SIDE] * (1 - fx) + heights[k + SIDE + 1] * fx) * fy;
+      // A height belongs to the middle of its pixel, as it does for the road.
+      const u = Math.max(0, Math.min(2 * SIDE - 1, (x / size - column) * SIDE - 0.5)), v = Math.max(0, Math.min(2 * SIDE - 1, (y / size - row) * SIDE - 0.5));
+      const i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
+      return (sample(i, j) * (1 - fx) + sample(i + 1, j) * fx) * (1 - fy) + (sample(i, j + 1) * (1 - fx) + sample(i + 1, j + 1) * fx) * fy;
     },
   };
 }
