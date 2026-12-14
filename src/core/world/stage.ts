@@ -59,6 +59,8 @@ export interface Scenery extends RoadsideOptions {
   pines: number;
   /** 0 is green country, 1 is desert: dusty ground, scrub, and hardly a tree. */
   dry: number;
+  /** Where there really are woods, from 0 to 1, for a spot in the simulation's metres. Thick right up to the road there, and open everywhere else. */
+  woods?: (x: number, y: number) => number;
 }
 
 /** Brightness of the car's lamps, 0 to 1. */
@@ -455,7 +457,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   }
 
   /** Builds a road in steps and swaps it in with the last ones. */
-  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, ...rest }: Partial<Scenery>) {
+  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, ...rest }: Partial<Scenery>) {
     const path = makePath(road, leftHand), next = makeGround(path, seed, hills), room = freeWidth(path);
     yield;
     const near = makeRibbon(next, room);
@@ -493,7 +495,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     for (const mesh of land) mesh.frustumCulled = false;
     roadside = makeRoadside(ground, shade, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
     inMirror(roadside.object);
-    forest.plant(ground, seed, { trees, pines, dry, clearings: roadside.clearings });
+    forest.plant(ground, seed, { trees, pines, dry, woods, clearings: roadside.clearings });
     scene.add(...land, roadside.object);
 
     const p = pointAt(path, road.curve.start - 30, 0, { x: 0, y: 0, psi: 0 });

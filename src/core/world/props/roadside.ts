@@ -25,6 +25,8 @@ export interface RoadsideOptions {
   rail: boolean;
   poles: boolean;
   house: boolean;
+  /** True where a side street comes in, so no marker post stands in its mouth and the rail has a gap there. */
+  mouths?: (x: number, y: number) => boolean;
 }
 
 export interface Roadside {
@@ -60,10 +62,11 @@ export function makeRoadside(ground: Ground, shade: Shade, wear: Wardrobe, shado
     const near = ground.locate(x, y);
     return near.dist > room || Math.abs(near.s - s) < 30;
   };
+  const mouth = want.mouths ?? (() => false);
 
-  const posts = want.posts ? makePosts(wear.posts, path, beside, free, car) : null;
+  const posts = want.posts ? makePosts(wear.posts, path, beside, (s, x, y, room) => free(s, x, y, room) && !mouth(x, y), car) : null;
   if (posts) object.add(posts.mesh);
-  if (want.rail) addRails(solid, path, beside, free);
+  if (want.rail) addRails(solid, path, beside, free, mouth);
   if (want.poles) {
     const tops = addPoles(solid, path, beside, free, -outside, seed);
     for (const p of tops) clearings.push({ x: p.x, y: p.y, r: 6 });
@@ -106,18 +109,21 @@ export type Beside = (s: number, side: number, past: number) => { x: number; y: 
 export type Free = (s: number, x: number, y: number, room: number) => boolean;
 
 /** Steel beam on posts around the outside of every real bend, its ends sunk in the ground. */
-function addRails(solid: Solid, path: Path, beside: Beside, free: Free) {
+function addRails(solid: Solid, path: Path, beside: Beside, free: Free, mouth: (x: number, y: number) => boolean) {
   const beam = [[0.02, 0.4], [-0.035, 0.435], [-0.045, 0.48], [0.03, 0.535], [0.03, 0.575], [-0.045, 0.63], [-0.035, 0.675], [0.02, 0.71]];
-  for (const { side, reach, ...bend } of path.bends) {
-    const from = bend.from - 14, to = bend.to + 12;
-    const line: ReturnType<Beside>[] = [];
-    for (let s = from; s <= to; s += 1) {
+  const pieces = path.bends.flatMap(({ side, reach, ...bend }) => {
+    const lines: ReturnType<Beside>[][] = [[]];
+    for (let s = bend.from - 14; s <= bend.to + 12; s += 1) {
       const p = beside(s, side, reach);
       if (!free(s, p.x, p.y, reach + 3.5)) break;
-      const end = Math.min(s - from, to - s);
-      line.push({ ...p, h: p.h - 0.9 * Math.max(0, 1 - end / 7) ** 2 });
+      if (mouth(p.x, p.y)) lines.push([]);
+      else lines[lines.length - 1].push(p);
     }
+    return lines.map((line) => ({ side, line }));
+  });
+  for (const { side, line } of pieces) {
     if (line.length < 24) continue;
+    line.forEach((p, i) => void (p.h -= 0.9 * Math.max(0, 1 - Math.min(i, line.length - 1 - i) / 7) ** 2));
     solid.sweep(line, beam.map(([n, h]) => [n * -side, h]), STEEL);
     // Snow along the top, which melts down into the beam.
     solid.sweep(line, [[-0.05, 0.7, 0.02], [-0.045, 0.755, 0.07], [0, 0.785, 0.09], [0.045, 0.75, 0.07], [0.05, 0.7, 0.02]], { color: '#dfe6ee', bare: STEEL.color });

@@ -15,7 +15,7 @@ import { pavedOn, pointOn } from './path';
 import { createPost } from './post';
 import { createRoadPaint, type RoadPaint } from './roadPaint';
 import { createRuts, type Ruts } from './ruts';
-import { createTown } from './town';
+import { createTown, streetsAt } from './town';
 
 /** The same red car everywhere. */
 const PAINT = '#d01512';
@@ -76,12 +76,13 @@ function sceneryOf({ neighbours, land, at, leftHand }: Around, speed: number): P
   const unit = at ? metresPerUnit(at.lat) : 1;
   const rises = home && land ? LOOKS.flatMap((far) => Array.from({ length: 12 }, (_, i) => land(home.x + (Math.cos(i / 1.91) * far) / unit, home.y + (Math.sin(i / 1.91) * far) / unit))) : null;
   const relief = rises ? Math.max(...rises) - Math.min(...rises) : 120, hills = Math.max(0, Math.min(1, (relief - RELIEF.flat) / (RELIEF.hilly - RELIEF.flat)));
-  const woods = neighbours ? 0.15 + neighbours.woods * 0.6 : 0.5;
   return {
     leftHand, hills, pines: climate?.pines, dry: climate?.dry,
-    trees: woods * (climate?.trees ?? 1) * (built ? 0.7 : 1),
+    // With a map, the map says where they stand, and the climate how many there can be.
+    trees: (neighbours ? 1 : 0.5) * (climate?.trees ?? 1), woods: neighbours?.woodsAt,
     // Two yellow lines are an American thing.
     middle: !leftHand && (!at || at.lon < -30) ? 'yellow' : 'white',
+    mouths: neighbours ? streetsAt(neighbours) : undefined,
     poles: false, house: !houses, rail: !built && speed < RAILED,
   };
 }

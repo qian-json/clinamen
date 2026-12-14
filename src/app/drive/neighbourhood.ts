@@ -28,6 +28,8 @@ export interface Neighbourhood {
   buildings: Building[];
   /** How much of the land beside the road is woods, from 0 to 1. */
   woods: number;
+  /** The same for one spot. Where the map doesn't say, it's a guess from the land around. */
+  woodsAt(x: number, y: number): number;
 }
 
 /** How far from the road anything is worth drawing, in metres. */
@@ -68,14 +70,18 @@ function* fine(points: ArrayLike<number>, toScene: (x: number, y: number) => Poi
   }
 }
 
-/** The buildings of one square, as rings in map units. The road module leaves them out, so this reads the square again. The browser still has it. */
-async function buildingsOf(column: number, row: number, signal: AbortSignal): Promise<Float64Array[]> {
+/**
+ * The buildings of one square, and the land that's something other than woods, as rings in map units. The road module
+ * leaves them out, so this reads the square again. The browser still has it.
+ */
+async function othersOf(column: number, row: number, signal: AbortSignal): Promise<{ buildings: Float64Array[]; open: Float64Array[][] }> {
   const bytes = await fetchBytes(`https://tiles.versatiles.org/tiles/osm-vector/${DEEP_ZOOM}/${column}/${row}`, { signal, tries: 1 });
-  const layer = readTile(bytes, ['buildings']).buildings;
-  if (!layer) return [];
-  const scale = TILE_UNITS / layer.extent;
-  return layer.features.flatMap(({ kind, parts }) => (kind === 3 && parts[0]?.length >= 8
-    ? [Float64Array.from(parts[0], (v, i) => v * scale + (i % 2 ? row : column) * TILE_UNITS)] : []));
+  const { buildings, land } = readTile(bytes, ['buildings', 'land']);
+  const place = (part: ArrayLike<number>, extent: number) => Float64Array.from(part, (v, i) => (v * TILE_UNITS) / extent + (i % 2 ? row : column) * TILE_UNITS);
+  return {
+    buildings: buildings?.features.flatMap(({ kind, parts }) => (kind === 3 && parts[0]?.length >= 8 ? [place(parts[0], buildings.extent)] : [])) ?? [],
+    open: land?.features.flatMap(({ kind, tags, parts }) => (kind === 3 && tags.kind !== 'forest' ? [parts.map((part) => place(part, land.extent))] : [])) ?? [],
+  };
 }
 
 const areaOf = (p: readonly Point[]) => p.reduce((sum, a, i) => {
@@ -100,15 +106,14 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, signal: A
   }
   try {
     const found = await Promise.all([...squares.values()].map(async ([column, row]) => {
-      const [tile, buildings] = await Promise.all([loadTile(DEEP_ZOOM, column, row, signal), buildingsOf(column, row, signal).catch(() => [])]);
-      return { roads: tile.roads, woods: tile.woods, buildings };
+      const [tile, others] = await Promise.all([loadTile(DEEP_ZOOM, column, row, signal), othersOf(column, row, signal).catch(() => ({ buildings: [], open: [] }))]);
+      return { roads: tile.roads, woods: tile.woods, water: tile.water, ...others };
     }));
     const find = finder(real);
-    const toMap = (p: Point) => toUnits(grid.toLatLon({ x: p.x - middle.x, y: p.y - middle.y }));
     return {
       streets: streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, find),
       buildings: buildingsFrom(found.flatMap((one) => one.buildings), toScene, find),
-      woods: woodsBeside(found.flatMap((one) => one.woods), real, toMap),
+      ...woodsAround(found.flatMap((one) => one.woods), found.flatMap((one) => [...one.open, ...one.water]), real, toScene),
     };
   } catch {
     return null;
@@ -140,26 +145,57 @@ function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: numbe
   return streets;
 }
 
-/** Share of the land beside the road that's woods on the map, from 0 to 1. */
-function woodsBeside(woods: readonly Int32Array[][], real: Road, toMap: (p: Point) => Point): number {
-  let [inside, all] = [0, 0];
-  for (let i = 0; i < real.n; i += 30) {
-    for (const n of [-110, -45, 45, 110]) {
-      const { x, y } = toMap(pointOn(real, i * real.ds, n));
-      all++;
-      // Inside an odd number of rings is inside the woods. A hole counts as outside.
-      if (woods.some((rings) => rings.filter((ring) => within(ring, x, y)).length % 2)) inside++;
-    }
-  }
-  return inside / all;
-}
+/** Metres of land to a pixel in the little map of the woods, and how far around the road it goes. */
+const PIXEL = 6, AROUND = 640;
+/** Beside the road, in metres: where the land is looked at to say how wooded it is. */
+const LOOKS = [-110, -45, 45, 110];
 
-function within(ring: Int32Array, x: number, y: number): boolean {
-  let odd = false;
-  for (let i = 0, k = ring.length - 2; i < ring.length; k = i, i += 2) {
-    if (ring[i + 1] > y !== ring[k + 1] > y && x < ((ring[k] - ring[i]) * (y - ring[i + 1])) / (ring[k + 1] - ring[i + 1]) + ring[i]) odd = !odd;
+/**
+ * Where the woods are. They're drawn from above on a small canvas, because looking a pixel up is a lot quicker than asking
+ * every outline about every tree. Much land isn't marked as anything on the map, and that doesn't make it open. There it
+ * goes by what the land around it is, as far as that's marked.
+ */
+function woodsAround(woods: readonly ArrayLike<number>[][], open: readonly ArrayLike<number>[][], road: Road, toScene: (x: number, y: number) => Point): Pick<Neighbourhood, 'woods' | 'woodsAt'> {
+  let [left, right, low, high] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let i = 0; i < road.n; i += 10) [left, right, low, high] = [Math.min(left, road.x[i]), Math.max(right, road.x[i]), Math.min(low, road.y[i]), Math.max(high, road.y[i])];
+  [left, low] = [left - AROUND, low - AROUND];
+  const [width, height] = [Math.ceil((right + AROUND - left) / PIXEL), Math.ceil((high + AROUND - low) / PIXEL)];
+  const canvas = Object.assign(document.createElement('canvas'), { width, height }), pen = canvas.getContext('2d', { willReadFrequently: true })!;
+  const paint = (areas: readonly ArrayLike<number>[][], colour: string) => {
+    pen.fillStyle = colour;
+    for (const rings of areas) {
+      pen.beginPath();
+      for (const ring of rings) {
+        for (let i = 0; i < ring.length; i += 2) {
+          const p = toScene(ring[i], ring[i + 1]);
+          pen[i ? 'lineTo' : 'moveTo']((p.x - left) / PIXEL, (p.y - low) / PIXEL);
+        }
+        pen.closePath();
+      }
+      // A ring inside another is a hole.
+      pen.fill('evenodd');
+    }
+  };
+  // Green says the map calls it something, and red that it calls it woods.
+  paint(open, '#0f0');
+  paint(woods, '#ff0');
+  const { data } = pen.getImageData(0, 0, width, height);
+  const look = (x: number, y: number) => {
+    const [i, j] = [Math.floor((x - left) / PIXEL), Math.floor((y - low) / PIXEL)], k = (j * width + i) * 4;
+    return i < 0 || j < 0 || i >= width || j >= height || data[k + 1] < 128 ? null : data[k] / 255;
+  };
+
+  let [wooded, marked, all] = [0, 0, 0];
+  for (let i = 0; i < road.n; i += 30) for (const n of LOOKS) {
+    const { x, y } = pointOn(road, i * road.ds, n), wood = look(x, y);
+    all++;
+    if (wood === null) continue;
+    marked++;
+    wooded += wood;
   }
-  return odd;
+  // A lone grove in the middle of nothing doesn't make a forest of the rest.
+  const usual = marked ? (wooded / marked) * Math.min(1, (2.5 * wooded) / all) : 0;
+  return { woods: wooded / all, woodsAt: (x, y) => look(x, y) ?? usual };
 }
 
 function buildingsFrom(rings: readonly Float64Array[], toScene: (x: number, y: number) => Point, find: Find): Building[] {

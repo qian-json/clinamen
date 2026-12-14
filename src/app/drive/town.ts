@@ -22,6 +22,9 @@ const ROOF: Finish = { color: '#6a6f74', snow: 1.6 };
 /** The edge of the snow on a roof, and the edge of the roof itself when there is none. */
 const EAVES: Finish = { color: '#dfe6ee', bare: '#4f565c' };
 
+/** Room kept free on both sides of a side street where it comes in, in metres. */
+const MOUTH = 1.6;
+
 type HeightAt = (x: number, y: number, near?: number) => number;
 
 /** The main road, as everything beside it needs to know it. */
@@ -40,6 +43,19 @@ export interface Town {
   clear(): void;
   /** True where a street or a building is, so no tree may stand there. */
   covers(x: number, y: number): boolean;
+}
+
+/** Says where the side streets are, before any of it is built, with a little room on both sides. */
+export function streetsAt({ streets }: Neighbourhood): (x: number, y: number) => boolean {
+  const pieces = new Map<number, { a: Point; b: Point; reach: number }[]>();
+  for (const { line, width } of streets) line.forEach((b, i) => {
+    const a = line[Math.max(0, i - 1)], key = squareOf(b.x, b.y);
+    (pieces.get(key) ?? pieces.set(key, []).get(key)!).push({ a, b, reach: width / 2 + MOUTH });
+  });
+  return (x, y) => [-16, 0, 16].some((dx) => [-16, 0, 16].some((dy) => pieces.get(squareOf(x + dx, y + dy))?.some(({ a, b, reach }) => {
+    const [ex, ey] = [b.x - a.x, b.y - a.y], t = clamp(((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey || 1));
+    return Math.hypot(x - a.x - ex * t, y - a.y - ey * t) < reach;
+  })));
 }
 
 export function createTown(scene: Scene, low: boolean): Town {

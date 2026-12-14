@@ -1,4 +1,4 @@
-import { DataTexture, type InstancedBufferGeometry } from 'three';
+import { DataTexture, type BufferAttribute, type InstancedBufferGeometry, type Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import { driveWith, F, makeCurve, mphToMps, ordinaryDriver, startState, STRIDE, type Drive, type Road } from '../src/core/sim';
 import { SIZES } from '../src/core/car/sizes';
@@ -13,7 +13,9 @@ import { makeTerrain } from '../src/core/world/ground/terrain';
 import { climateAt } from '../src/core/world/climate';
 import { days } from '../src/core/world/looks';
 import { Cover, placeFor } from '../src/core/world/place';
+import { scatter } from '../src/core/world/plants/forest';
 import { makePosts } from '../src/core/world/props/posts';
+import { makeRoadside } from '../src/core/world/props/roadside';
 import { makeResolution } from '../src/core/world/resolution';
 import { makeShade } from '../src/core/world/shade';
 import { solidMaterial } from '../src/core/world/props/solid';
@@ -25,6 +27,22 @@ const crash = (road: Road, mph: number, grip: number) => {
 };
 const blank = new DataTexture(new Uint8Array(4), 1, 1);
 const shade = makeShade({ noise: blank, bumps: blank, stones: blank, blades: blank, dispose() {} }, blank, false);
+
+describe('the woods', () => {
+  it('stand where the map says, thick right up to the road, and leave the rest open', () => {
+    const road = makeCurve({ radius: 300, angleDeg: 40, lead: 400, left: true, runout: 400 }), path = makePath(road), ground = makeGround(path, 7);
+    // Woods on the left of the straight before the curve, and nothing on the right.
+    const trees = scatter(ground, 7, { trees: 1, pines: 0.5, dry: 0, clearings: [], woods: (_x, y) => (y > 0 ? 1 : 0) }, false);
+    const beside = (left: boolean, from: number, to: number) => trees.filter(({ x, y, summer }) => {
+      const past = left ? y - path.left : path.right - y;
+      return x > 50 && x < 300 && past > from && past < to && summer < 5;
+    }).length;
+    // One tree for every 70 square metres or so, starting a car's width and a bit from the road.
+    expect(beside(true, 6.8, 40)).toBeGreaterThan((250 * 33) / 80);
+    expect(beside(false, 0, 40)).toBeLessThan(beside(true, 6.8, 40) / 8);
+    expect(beside(true, 0, 6.7)).toBe(0);
+  });
+});
 
 describe('the roadside', () => {
   it('keeps the rail clear of every part of a sliding car up to 60 mph', () => {
@@ -41,6 +59,23 @@ describe('the roadside', () => {
       }
     }
   }, 30_000);
+
+  it('leaves the mouths of side streets free of posts and rail', () => {
+    const road = curve(80), path = makePath(road), ground = makeGround(path, 7);
+    const wear = { posts: solidMaterial(shade, true), solid: solidMaterial(shade, false), shadow: solidMaterial(shade, false) } as unknown as Parameters<typeof makeRoadside>[2];
+    const shadows = { cast() {}, forget() {} } as unknown as Parameters<typeof makeRoadside>[3];
+    const { start, end } = road.curve, at = pointAt(path, (start + end) / 2, 0, { x: 0, y: 0, psi: 0 });
+    const mouths = (x: number, y: number) => Math.hypot(x - at.x, y - at.y) < 20;
+    // Everything that stands there, the posts by their foot and the rail by its corners.
+    const standing = (closed: boolean) => {
+      const { object, posts } = makeRoadside(ground, shade, wear, shadows, makeCarSize(), 7, { posts: true, rail: true, poles: false, house: false, mouths: closed ? undefined : mouths });
+      const count = (points: { count: number; getX(i: number): number; getZ(i: number): number }) => Array.from({ length: points.count }, (_, i) => mouths(points.getX(i), -points.getZ(i))).filter(Boolean).length;
+      const rail = object.children.find((o) => o !== posts!.mesh) as Mesh;
+      return [count(posts!.mesh.geometry.getAttribute('foot') as BufferAttribute), count(rail.geometry.getAttribute('position') as BufferAttribute)];
+    };
+    expect(standing(true).every((n) => n > 0)).toBe(true);
+    expect(standing(false)).toEqual([0, 0]);
+  });
 
   it('knocks a post over when the car gets there, and stands it up again before that', () => {
     const road = curve(80), path = makePath(road), ground = makeGround(path, 7), spot = { x: 0, y: 0, psi: 0 };

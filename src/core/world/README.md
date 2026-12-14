@@ -53,6 +53,8 @@ stage.setRoad(road, { leftHand: curve.leftHand, hills: 0.2, pines, dry, trees })
 - **`hills`**: 0 is flat to a clean horizon, 1 is hill country with mountains far off. Heights in the road itself (`road.z`) are drawn either way, up and down 10% on all five surfaces.
 - **`pines`**: up to 0.1 is only leafy trees, 1 only conifers, 0.5 the usual mix. In winter the leafy ones are bare.
 - **`dry`**: 1 is desert: dusty ground, scrub and hardly a tree, on every road that isn't white. `dry` already thins out the trees, and `trees` from the climate goes on top of that.
+- **`woods`**: `(x, y) => number`, 0 to 1, for where the map has real woods. Trees stand thick there, right up to the road and inside the bend, and a third as many as usual everywhere else. Leave it out for the usual stands and clearings.
+- **`mouths`**: `(x, y) => boolean`, true where side streets come in. No marker post stands there and the rail has a gap.
 - **`climateAt`** comes from a map of the world's climates in one-degree squares, packed into 7 KB. With the altitude, mountain roads in dry country get their pines, and above the last trees there are few. It can be wrong near a border between two climates. Show `CLIMATE_CREDIT` wherever it's used. `climate/make.ts` makes the map.
 - **The map and the table** can ask `paletteAt(id, dry)` for the same colours.
 

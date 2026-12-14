@@ -3,8 +3,8 @@ import {
   Matrix4, Mesh, OrthographicCamera, PlaneGeometry, Quaternion, Scene, Vector3, WebGLRenderTarget, type BufferGeometry, type ShaderMaterial, type Texture, type WebGLRenderer,
 } from 'three';
 import { pastEdge, type Ground } from '../ground/heights';
-import { pointAt, slideRoom } from '../ground/path';
-import { noise2, random, smoothstep } from '../random';
+import { pointAt, slideRoom, type Path } from '../ground/path';
+import { mix, noise2, random, smoothstep } from '../random';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
 import { drawBoughs } from './bough';
@@ -32,6 +32,8 @@ export interface Planting {
   pines: number;
   /** 1 is desert: hardly a tree, and scrub instead. */
   dry: number;
+  /** Where there really are woods, from 0 to 1. Trees stand close together there, right up to the road, and apart everywhere else. */
+  woods?: (x: number, y: number) => number;
 }
 
 export interface Forest {
@@ -80,6 +82,8 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
   });
 
   const BAND = 9;
+  /** How far out trees are models. In thick woods that's less far, because there would be too many. */
+  let middleReach = MIDDLE;
 
   const quad = new PlaneGeometry(1, 1).translate(0, 0.5, 0), flat = cardMaterial(shade, cards.textures[0], cards.textures[1], PICTURES, 'picture');
   const shadowCard = cardMaterial(shade, cards.textures[0], cards.textures[1], PICTURES, 'shadow');
@@ -90,6 +94,7 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
 
   let trees: Tree[] = [];
   let matrices = new Float32Array(0);
+  let nearestFirst = makeOrder(trees);
   const grid = new Map<number, Tree[]>();
   const key = (x: number, y: number) => Math.floor(x / 16) * 73856093 + Math.floor(y / 16);
   const last = new Vector3(Infinity);
@@ -100,7 +105,9 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
     reflected,
     plant(ground, seed, planting) {
       trees = scatter(ground, seed, planting, low);
+      middleReach = planting.woods ? Math.max(NEAR + BAND, Math.min(MIDDLE, reachOf(trees, ground.path, low ? 30 : 45))) : MIDDLE;
       matrices = new Float32Array(trees.length * 16);
+      nearestFirst = makeOrder(trees);
       grid.clear();
       const m = new Matrix4(), q = new Quaternion(), at = new Vector3(), scale = new Vector3(), up = new Vector3(0, 1, 0);
       trees.forEach((t, i) => {
@@ -145,8 +152,8 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
         if (kind < 0) return;
         const d = Math.hypot(t.x - eye.x, t.h + t.size * 0.5 - eye.y, t.y + eye.z);
         // How much of it is drawn as a finer model rather than the next coarser one, with a band where both show.
-        const reach = kind === BUSH ? 0.45 : kind >= BROADLEAF ? 0.7 : 1, model = kind < MODELS;
-        let a = model ? within(NEAR * reach, BAND, d) : 0, b = model ? within(MIDDLE * reach, BAND * 2, d) : 0;
+        const reach = reachFor(kind), model = kind < MODELS;
+        let a = model ? within(NEAR * reach, BAND, d) : 0, b = model ? within(middleReach * reach, BAND * 2, d) : 0;
         if (a > 0 && near[kind].count >= most.near) a = 0;
         if (b > 0 && middle[kind].count >= most.middle) b = 0;
         const told = when * 2;
@@ -158,8 +165,9 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
         if (a > 0 && shown[kind].count < most.near) put(shown[kind], i, told + Math.min(1, a * 2));
         if (a < 1) putCard(farShown, t, i, kind, when, Math.min(1, 2 - a * 2));
       };
-      for (let i = 0; i < trees.length; i++) {
-        const t = trees[i];
+      const order = nearestFirst(eye);
+      for (let k = 0; k < order.length; k++) {
+        const i = order[k], t = trees[i];
         if (t.kind === t.summer) show(t, i, t.kind, ALWAYS);
         else {
           if (now > 0) show(t, i, t.kind, now === 2 ? ALWAYS : WINTER);
@@ -203,6 +211,43 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
   };
 }
 
+/** Leafy trees and bushes turn into flat pictures closer by, because their models are heavier and their pictures better. */
+const reachFor = (kind: number) => (kind === BUSH ? 0.45 : kind >= BROADLEAF ? 0.7 : 1);
+
+/**
+ * Puts the trees in order of distance, in steps of a few metres. Drawn nearest first, whatever is hidden behind others
+ * costs next to nothing. It runs while driving, so it makes nothing new and only starts again once you've come some way.
+ */
+function makeOrder(trees: readonly Tree[]): (eye: Vector3) => Uint32Array {
+  const STEP = 4, LAST = 255, AGAIN = 10;
+  const order = new Uint32Array(trees.length), step = new Uint8Array(trees.length), next = new Uint32Array(LAST + 2), from = new Vector3(Infinity);
+  return (eye) => {
+    if (from.distanceToSquared(eye) < AGAIN * AGAIN) return order;
+    from.copy(eye);
+    next.fill(0);
+    for (let i = 0; i < trees.length; i++) {
+      const x = trees[i].x - eye.x, y = trees[i].y + eye.z;
+      step[i] = Math.min(LAST, Math.sqrt(x * x + y * y) / STEP);
+      next[step[i] + 1]++;
+    }
+    for (let k = 1; k < next.length; k++) next[k] += next[k - 1];
+    for (let i = 0; i < trees.length; i++) order[next[step[i]]++] = i;
+    return order;
+  };
+}
+
+/** The distance within which there are never more than `most` trees, wherever on the road you are. */
+function reachOf(trees: readonly Tree[], path: Path, most: number): number {
+  const at = { x: 0, y: 0, psi: 0 };
+  let least = Infinity;
+  for (let s = 0; s <= path.length; s += 40) {
+    pointAt(path, s, 0, at);
+    const far = trees.filter((t) => t.summer < MODELS).map((t) => Math.hypot(t.x - at.x, t.y - at.y) / reachFor(t.summer)).sort((a, b) => a - b);
+    least = Math.min(least, far[most] ?? Infinity);
+  }
+  return least;
+}
+
 interface Cards {
   mesh: Mesh;
   used: number;
@@ -236,7 +281,12 @@ function makeCards(quad: PlaneGeometry, material: ShaderMaterial): Cards {
       kinds.setXYZ(cards.used++, picture, i & 1 ? 1 : -1, told);
     },
     send() {
-      spots.needsUpdate = kinds.needsUpdate = true;
+      // Only the part in use. This happens several times a second, and the rest is a lot.
+      for (const part of [spots, kinds]) {
+        part.clearUpdateRanges();
+        part.addUpdateRange(0, cards.used * part.itemSize);
+        part.needsUpdate = true;
+      }
       g.instanceCount = cards.used;
     },
   };
@@ -247,8 +297,11 @@ function makeCards(quad: PlaneGeometry, material: ShaderMaterial): Cards {
 /** 1 well inside a distance, 0 outside it, and in between over a band. */
 const within = (limit: number, band: number, d: number) => 1 - smoothstep(limit - band, limit, d);
 
+/** Where the map has no woods, this share of the usual trees is left. */
+const OPEN = 0.35;
+
 /** Where trees stand: in stands with clearings between, thin along the verge, thicker with distance. */
-function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry }: Planting, low: boolean): Tree[] {
+export function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry, woods }: Planting, low: boolean): Tree[] {
   const { path } = ground;
   const rnd = random(seed * 101 + 5), other = random(seed * 57 + 11), place = random(seed * 31 + 3);
   const out: Tree[] = [];
@@ -274,10 +327,12 @@ function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry }:
     for (let gy = y0 - FAR; gy < y1 + FAR; gy += step) {
       const x = gx + rnd() * step, y = gy + rnd() * step, dice = rnd(), pick = rnd(), tall = rnd();
       const { s, n, dist } = ground.locate(x, y);
-      const past = Math.max(pastEdge(path, n), dist - path.wide);
-      if (past < Math.max(8.5, slideRoom(path, s, Math.sign(n)) + 1.5) || past > FAR) continue;
+      const past = Math.max(pastEdge(path, n), dist - path.wide), wood = woods ? woods(x, y) : 0;
+      if (past < Math.max(wood > 0.5 ? 6.8 : 8.5, slideRoom(path, s, Math.sign(n)) + 1.5) || past > FAR) continue;
       const stand = smoothstep(-0.12, 0.42, noise2(x / 46, y / 46, seed + 20) + 0.35 * noise2(x / 15, y / 15, seed + 21));
-      const density = amount * openField(s, n) * (0.035 + stand * (0.1 + 0.75 * smoothstep(14, 60, past)));
+      const loose = amount * openField(s, n) * (0.035 + stand * (0.1 + 0.75 * smoothstep(14, 60, past)));
+      // Nobody sees far into thick woods. Behind the first rows most trees would cost time and never show.
+      const density = woods ? mix(loose * OPEN, amount * (0.92 - 0.74 * smoothstep(20, 60, past)), wood) : loose;
       if (dice > density || inClearing(x, y)) continue;
       const young = past < 40 && tall < 0.3;
       const bare = pick < (past < 60 ? 0.2 : 0.07);
@@ -308,8 +363,10 @@ function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry }:
     for (const side of [-1, 1]) {
       const clump = noise2(s / 38, side * 9, seed + 40);
       const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.7 + other() ** 2 * 3.2, turn = other() * 6.283;
-      if (other() > amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump))) continue;
+      const usual = amount * (0.12 + 0.75 * smoothstep(0, 0.45, clump)), wanted = other();
+      if (!woods && wanted > usual) continue;
       const spot = pointAt(path, s + other() * 6, side < 0 ? path.right - past : path.left + past, { x: 0, y: 0, psi: 0 });
+      if (woods && wanted > mix(usual * OPEN, amount * 0.8, woods(spot.x, spot.y))) continue;
       if (ground.locate(spot.x, spot.y).dist < Math.min(past, 8) || inClearing(spot.x, spot.y)) continue;
       out.push({ x: spot.x, y: spot.y, h: ground.at(spot.x, spot.y, s) - 0.08, size, kind: -1, summer: BUSH, turn });
     }
@@ -321,8 +378,8 @@ function scatter(ground: Ground, seed: number, { trees, clearings, pines, dry }:
       const x = gx + rnd() * grove, y = gy + rnd() * grove, dice = rnd(), size = 18 + rnd() * 9;
       const { s, dist } = ground.locate(x, y);
       if (dist < FAR - 15 || dist > WIDEST || inClearing(x, y)) continue;
-      const woods = smoothstep(-0.22, 0.2, noise2(x / 190, y / 190, seed + 30) + 0.4 * noise2(x / 60, y / 60, seed + 31));
-      if (dice > woods * amount) continue;
+      const thick = woods ? woods(x, y) : smoothstep(-0.22, 0.2, noise2(x / 190, y / 190, seed + 30) + 0.4 * noise2(x / 60, y / 60, seed + 31));
+      if (dice > thick * amount * (woods ? 0.5 : 1)) continue;
       out.push({ x, y, h: ground.at(x, y, s) - 0.4, size, kind: place() < leafier ? BARE_GROVE : GROVE, summer: other() < 0.42 + 0.58 * leafier - 0.42 * darker ? LEAFY_GROVE : GROVE, turn: 0 });
     }
   }
