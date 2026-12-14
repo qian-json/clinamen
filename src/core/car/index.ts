@@ -1,4 +1,5 @@
 export { createCar } from './car';
-export type { Car, CarOptions, Detail } from './car';
-export { contactShadow, contactShadowTexture, SHADOW } from './shadow';
-export type { Lamp, Lights, Pose } from './types';
+export type { Build, Car, CarOptions, Detail } from './car';
+export { preloadCar } from './load';
+export { contactShadow, contactShadowTexture, SHADOW, shadowSize } from './shadow';
+export type { Lamp, Lights, Measures, Pose } from './types';

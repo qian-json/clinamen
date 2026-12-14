@@ -1,16 +1,41 @@
-/** Fetches the two shape files. Every car on the page shares them. */
+/** Fetches shape files, each only when a car of that shape is asked for. Every car on the page shares them. */
+import type { BodyShape } from '../cars';
 import { unpack, type Shapes } from './unpack';
-import high from './shape-high.bin?url';
-import low from './shape-low.bin?url';
+import hatchHigh from './shapes/hatch-high.bin?url';
+import hatchLow from './shapes/hatch-low.bin?url';
+import pickupHigh from './shapes/pickup-high.bin?url';
+import pickupLow from './shapes/pickup-low.bin?url';
+import sedanHigh from './shapes/sedan-high.bin?url';
+import sedanLow from './shapes/sedan-low.bin?url';
+import suvHigh from './shapes/suv-high.bin?url';
+import suvLow from './shapes/suv-low.bin?url';
+import vanHigh from './shapes/van-high.bin?url';
+import vanLow from './shapes/van-low.bin?url';
 
-const files = { high, low }, loading: Partial<Record<keyof typeof files, Promise<Shapes>>> = {};
+export type Level = 'high' | 'low';
+const files: Record<BodyShape, Record<Level, string>> = {
+  hatch: { high: hatchHigh, low: hatchLow }, sedan: { high: sedanHigh, low: sedanLow }, suv: { high: suvHigh, low: suvLow },
+  pickup: { high: pickupHigh, low: pickupLow }, van: { high: vanHigh, low: vanLow },
+};
+const loading = new Map<string, Promise<Shapes>>();
 
-export function loadShapes(level: keyof typeof files): Promise<Shapes> {
-  return (loading[level] ??= get(files[level]).catch((problem) => {
-    // Let the next car try again.
-    delete loading[level];
-    throw problem;
-  }));
+export function loadShapes(shape: BodyShape, level: Level): Promise<Shapes> {
+  const url = files[shape][level];
+  let shapes = loading.get(url);
+  if (!shapes) {
+    shapes = get(url).catch((problem) => {
+      // Let the next car try again.
+      loading.delete(url);
+      throw problem;
+    });
+    loading.set(url, shapes);
+  }
+  return shapes;
+}
+
+/** Fetch a shape ahead of time, so that changing to it later is instant. */
+export async function preloadCar(shape: BodyShape) {
+  await Promise.allSettled([loadShapes(shape, 'low'), loadShapes(shape, 'high')]);
 }
 
 async function get(url: string) {

@@ -22,6 +22,7 @@ function dressed(g: BufferGeometry, kind: Swatch) {
   return g;
 }
 
+/** As long, wide and tall as the suv. */
 export const standIn = (): Shapes => ({
   paint: dressed(slab(BODY, 0.9), 'plastic'),
   solid: dressed(slab(CABIN, 0.7), 'gloss'),

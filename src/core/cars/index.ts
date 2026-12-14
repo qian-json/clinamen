@@ -1,23 +1,37 @@
 /** Cars people own, as the numbers the simulation and the 3D model need. */
 import type { CarSpec } from '../sim/types';
+import { middleHeight } from './heights';
+
+export { findCars } from './find';
+export { middleHeight } from './heights';
 
 export type BodyShape = 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van';
 
 export interface OwnCar {
-  /** "2019 Honda Civic", or "SUV" for one of the five to start from. */
+  /** "2019 Honda Civic sedan", or "Honda Civic sedan, 2016 to 2021" when nobody said a year, or "SUV" for one of the five to start from. */
   name: string;
   shape: BodyShape;
   spec: CarSpec;
 }
 
-const car = (name: string, shape: BodyShape, length: number, width: number, tall: number, wheelbase: number, mass: number, frontShare: number, height: number): OwnCar =>
-  ({ name, shape, spec: { length, width, tall, wheelbase, mass, frontShare, height } });
+/** Has to be shown wherever cars from the list are used. The licence asks for the second sentence word for word. */
+export const CAR_CREDIT = {
+  text: 'Car sizes and weights: Canadian Vehicle Specifications, Transport Canada. Contains information licensed under the Open Government Licence – Canada.',
+  licence: 'https://open.canada.ca/en/open-government-licence-canada',
+  data: 'https://open.canada.ca/data/en/dataset/913f8940-036a-45f2-a5f2-19bde76c1252',
+} as const;
 
-/** One of each shape, for anyone who doesn't look theirs up. */
+const car = (name: string, shape: BodyShape, length: number, width: number, tall: number, wheelbase: number, mass: number, frontShare: number): OwnCar =>
+  ({ name, shape, spec: { length, width, tall, wheelbase, mass, frontShare, height: middleHeight(tall, shape) } });
+
+/**
+ * One of each shape, for anyone who doesn't look theirs up. Each is the middle of the common cars of that
+ * kind sold from 2015 on, 10 to 30 entries of the same list.
+ */
 export const STARTERS: readonly OwnCar[] = [
-  car('Small car', 'hatch', 4.1, 1.74, 1.5, 2.55, 1200, 0.62, 0.53),
-  car('Sedan', 'sedan', 4.75, 1.83, 1.44, 2.75, 1450, 0.6, 0.53),
-  car('SUV', 'suv', 4.6, 1.86, 1.68, 2.69, 1600, 0.58, 0.64),
-  car('Pickup', 'pickup', 5.85, 2.03, 1.94, 3.68, 2250, 0.58, 0.73),
-  car('Van', 'van', 5.15, 2.0, 1.75, 3.05, 2000, 0.56, 0.69),
+  car('Small car', 'hatch', 4.06, 1.7, 1.48, 2.53, 1170, 0.61),
+  car('Sedan', 'sedan', 4.72, 1.82, 1.45, 2.74, 1460, 0.61),
+  car('SUV', 'suv', 4.6, 1.84, 1.68, 2.69, 1610, 0.58),
+  car('Pickup', 'pickup', 5.86, 2.03, 1.96, 3.68, 2340, 0.58),
+  car('Van', 'van', 5.17, 2.0, 1.77, 3.08, 2050, 0.55),
 ];

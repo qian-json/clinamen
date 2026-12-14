@@ -1,27 +1,7 @@
 /** Soft halos in front of the lamps, so a lit lamp looks bright and not just coloured. One draw. */
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, Points, ShaderMaterial } from 'three';
-import type { Lamp, Lights } from './types';
+import type { Halo, Lamp, Lights } from './types';
 
-interface Halo {
-  lamp: Lamp;
-  /** Forward, up, and out to the right. */
-  at: [number, number, number];
-  /** 1 faces forward, -1 back. */
-  way: 1 | -1;
-  /** Metres across. */
-  size: number;
-}
-const HALOS: Halo[] = [
-  ...[1, -1].flatMap((side): Halo[] => [
-    { lamp: 'head', at: [1.99, 0.785, 0.66 * side], way: 1, size: 0.95 },
-    { lamp: 'tail', at: [-2.34, 0.93, 0.68 * side], way: -1, size: 0.5 },
-    { lamp: 'brake', at: [-2.34, 0.93, 0.68 * side], way: -1, size: 0.95 },
-    { lamp: 'reverse', at: [-2.36, 0.895, 0.56 * side], way: -1, size: 0.4 },
-  ]),
-  { lamp: 'brake', at: [-2.14, 1.446, 0], way: -1, size: 0.5 },
-  { lamp: 'left', at: [1.86, 0.8, -0.87], way: 1, size: 0.45 }, { lamp: 'right', at: [1.86, 0.8, 0.87], way: 1, size: 0.45 },
-  { lamp: 'left', at: [-2.34, 0.895, -0.74], way: -1, size: 0.45 }, { lamp: 'right', at: [-2.34, 0.895, 0.74], way: -1, size: 0.45 },
-];
 const TINT: Record<Lamp, number> = { head: 0xfff3df, day: 0xffffff, tail: 0xa80502, brake: 0xff0804, reverse: 0xfff6e8, left: 0xffa030, right: 0xffa030 };
 
 const vertexShader = /* glsl */ `
@@ -62,10 +42,10 @@ const fragmentShader = /* glsl */ `
     gl_FragColor = vec4(vLight * clear * (0.5 * f * f * f + 0.15 * pow(f, 8.0)), 1.0);
   }`;
 
-export function lampGlow() {
-  const geometry = new BufferGeometry(), light = new BufferAttribute(new Float32Array(HALOS.length * 3), 3), c = new Color();
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(HALOS.flatMap((h) => h.at)), 3));
-  geometry.setAttribute('look', new BufferAttribute(new Float32Array(HALOS.flatMap((h) => [h.way, h.size])), 2));
+export function lampGlow(halos: Halo[]) {
+  const geometry = new BufferGeometry(), light = new BufferAttribute(new Float32Array(halos.length * 3), 3), c = new Color();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(halos.flatMap((h) => h.at)), 3));
+  geometry.setAttribute('look', new BufferAttribute(new Float32Array(halos.flatMap((h) => [h.way, h.size])), 2));
   geometry.setAttribute('light', light);
   const material = new ShaderMaterial({
     transparent: true, depthWrite: false, blending: AdditiveBlending, fog: true, vertexShader, fragmentShader,
@@ -81,11 +61,12 @@ export function lampGlow() {
   return {
     mesh,
     set(lights: Lights) {
-      HALOS.forEach(({ lamp }, i) => c.set(TINT[lamp]).multiplyScalar(lights[lamp] ?? 0).toArray(light.array, i * 3));
+      halos.forEach(({ lamp }, i) => c.set(TINT[lamp]).multiplyScalar(lights[lamp] ?? 0).toArray(light.array, i * 3));
       light.needsUpdate = true;
       mesh.visible = light.array.some((v) => v > 0);
     },
     dispose() {
+      mesh.removeFromParent();
       geometry.dispose();
       material.dispose();
     },

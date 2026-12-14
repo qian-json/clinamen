@@ -3,9 +3,7 @@ import { swatchIndex } from '../swatches';
 import { cutList, PAINT, type Cut, type Look } from './cuts';
 import { cut, gradient, polygonise, refine, settle, type Field, type Mesh } from './mesh';
 import { Part, simplify } from './part';
-import * as R from './regions';
-import { shadeAt } from './shade';
-import { ARCH, body, FRONT, REAR, TYRE } from './shape';
+import type { Model } from './model';
 
 export interface Bodywork { paint: Part; solid: Part; lamps: Part; glass: Part; lens: Part }
 
@@ -15,18 +13,21 @@ const FINE: Budget = { cell: 0.0125, body: 0.0007, glass: 0.0008, lens: 0.0006, 
 const ROUGH: Budget = { cell: 0.02, body: 0.005, glass: 0.008, lens: 0, turn: 0.02, stride: 0.16 };
 
 /** Where details are smaller than the grid. */
-const BUSY: [Field, number][] = [
-  [R.headlamp, 0.005], [R.taillamp, 0.005], [R.grille, 0.006], [R.intake, 0.006], [R.handles, 0.007],
-  [(x, y, z) => R.vent(x, y, z) - 0.03, 0.004], [R.plateHollow, 0.006], [R.lip, 0.008],
-];
+function busy({ regions: R }: Model): [Field, number][] {
+  const spots: [Field | undefined, number][] = [
+    [R.headlamp, 0.005], [R.taillamp, 0.005], [R.grille, 0.006], [R.intake, 0.006], [R.handles, 0.007],
+    [R.vent && ((x, y, z) => R.vent!(x, y, z) - 0.03), 0.004], [R.plateHollow, 0.006], ...R.patches.flatMap((p): [Field, number][] => (p.fine ? [[p.g, p.fine]] : [])),
+  ];
+  return spots.filter((s): s is [Field, number] => !!s[0]);
+}
 
 type Spots = number[][];
 /** Room for the number of a region in a point's key. */
 const GROUPS = 256;
 
-export async function buildBody(fine: boolean): Promise<Bodywork> {
-  const budget = fine ? FINE : ROUGH, list = cutList(fine);
-  const m = cutBody(list, budget.cell, fine), normals = surfaceNormals(m), kept = archPoints(m, budget.stride);
+export async function buildBody(model: Model, fine: boolean): Promise<Bodywork> {
+  const { regions: R, body, shadeAt } = model, budget = fine ? FINE : ROUGH, list = cutList(model, fine);
+  const m = cutBody(model, list, budget.cell, fine), normals = surfaceNormals(m, body), kept = archPoints(m, model, budget.stride);
   const out: Bodywork = { paint: new Part(), solid: new Part(), lamps: new Part(), glass: new Part(), lens: new Part() };
 
   const lookOf = (group: number): Look => (group === 0 ? PAINT : (list[group - 1].look as Look));
@@ -89,7 +90,7 @@ export async function buildBody(fine: boolean): Promise<Bodywork> {
   for (const [a, b, group] of borders.values()) {
     const other = borders.get(`${b},${a}`), mine = lookOf(group), face = sideways(spot(a, 0), spot(b, 0), facing(a), facing(b));
     if (!face) continue;
-    if (!other) edgeWall(out.solid, spot(a, mine.depth), spot(b, mine.depth), [spot(a, 0.027), spot(b, 0.027)], face);
+    if (!other) edgeWall(out.solid, model, spot(a, mine.depth), spot(b, mine.depth), [spot(a, 0.027), spot(b, 0.027)], face);
     else if (other[2] !== group) {
       const top = lookOf(other[2]).depth;
       if (mine.depth < top + 0.0015) continue;
@@ -97,7 +98,7 @@ export async function buildBody(fine: boolean): Promise<Bodywork> {
       out.solid.quad([spot(a, top), spot(b, top), spot(a, mine.depth), spot(b, mine.depth)], face, swatchIndex(mine.wall), lit);
     }
   }
-  closeWheelOpenings(out.solid, fine);
+  closeWheelOpenings(out.solid, model, fine);
 
   // Glass and lamp covers are single sheets.
   const sheet = async (into: Part, wanted: (tag: number) => number, error: number, depth: number, tuck: number) => {
@@ -119,10 +120,10 @@ export async function buildBody(fine: boolean): Promise<Bodywork> {
 }
 
 /** The whole left half as one skin. Each triangle's tag is the place of its region in the list plus one, or 0 for paint. */
-function cutBody(list: Cut[], cell: number, fine: boolean): Mesh {
-  const m = polygonise(body, [-2.6, 2.28, 0, 1.2, 0.04, 2.32], cell);
+function cutBody(model: Model, list: Cut[], cell: number, fine: boolean): Mesh {
+  const { body } = model, m = polygonise(body, model.design.box, cell);
   settle(m, body);
-  if (fine) for (const [g, size] of BUSY) refine(m, body, g, size);
+  if (fine) for (const [g, size] of busy(model)) refine(m, body, g, size);
   const flag = 1024, beyond = 2048, at = (v: number) => m.pos.slice(v * 3, v * 3 + 3) as [number, number, number];
   list.forEach(({ g, half, on, inside }, i) => {
     // Every cut only touches triangles that no earlier region has claimed.
@@ -140,7 +141,7 @@ function cutBody(list: Cut[], cell: number, fine: boolean): Mesh {
   return m;
 }
 
-function surfaceNormals(m: Mesh) {
+function surfaceNormals(m: Mesh, body: Field) {
   const normals: number[] = [], n = [0, 0, 0];
   for (let i = 0; i < m.pos.length; i += 3) {
     gradient(body, m.pos[i], m.pos[i + 1], m.pos[i + 2], n);
@@ -150,14 +151,14 @@ function surfaceNormals(m: Mesh) {
 }
 
 /** Wheel openings show every corner, so they keep a point at even steps all the way round. */
-function archPoints(m: Mesh, stride: number) {
+function archPoints(m: Mesh, { design: d }: Model, stride: number) {
   const nearest = new Map<string, [number, number]>();
   for (let v = 0; v < m.pos.length / 3; v++) {
     const [x, y, z] = m.pos.slice(v * 3, v * 3 + 3);
     if (y < 0.5 || z < 0.2) continue;
-    for (const axle of [FRONT, REAR]) for (const r of [ARCH, ARCH + R.ARCH_TRIM]) {
-      if (Math.abs(Math.hypot(x - axle, z - TYRE) - r) > 2e-4) continue;
-      const a = Math.atan2(z - TYRE, x - axle) / stride, step = Math.round(a), key = `${axle},${r},${step}`, off = Math.abs(a - step);
+    for (const axle of d.axles) for (const r of [d.arch, d.arch + d.trim.arch]) {
+      if (Math.abs(Math.hypot(x - axle, z - d.tyre) - r) > 2e-4) continue;
+      const a = Math.atan2(z - d.tyre, x - axle) / stride, step = Math.round(a), key = `${axle},${r},${step}`, off = Math.abs(a - step);
       if (off < (nearest.get(key)?.[1] ?? Infinity)) nearest.set(key, [v, off]);
     }
   }
@@ -194,24 +195,24 @@ function widen(part: Part, base: number, by: number) {
 const INNER = 0.5;
 
 /** Where the skin ends: window frames turn inwards a little, wheel openings reach all the way to the inner wall. */
-function edgeWall(into: Part, a: number[], b: number[], inner: Spots, face: number[]) {
-  if (a[2] > 0.9) {
+function edgeWall(into: Part, { design: d }: Model, a: number[], b: number[], inner: Spots, face: number[]) {
+  if (a[2] > d.tyre + d.arch + 0.06) {
     if (Math.abs(a[1]) > 1e-6 || Math.abs(b[1]) > 1e-6) into.quad([a, b, ...inner], face, swatchIndex('trim'), [0.5, 0.5, 0.2, 0.2]);
     return;
   }
-  const axle = Math.abs(a[0] - FRONT) < Math.abs(a[0] - REAR) ? FRONT : REAR;
-  if (Math.min(a[1], b[1]) < INNER + 0.02 || Math.hypot(a[0] - axle, a[2] - TYRE) > ARCH + 0.03) return;
-  const out = [(a[0] + b[0]) / 2 - axle, 0, (a[2] + b[2]) / 2 - TYRE], l = Math.hypot(...out);
+  const [front, rear] = d.axles, axle = Math.abs(a[0] - front) < Math.abs(a[0] - rear) ? front : rear;
+  if (Math.min(a[1], b[1]) < INNER + 0.02 || Math.hypot(a[0] - axle, a[2] - d.tyre) > d.arch + 0.03) return;
+  const out = [(a[0] + b[0]) / 2 - axle, 0, (a[2] + b[2]) / 2 - d.tyre], l = Math.hypot(...out);
   into.quad([a, b, [a[0], INNER, a[2]], [b[0], INNER, b[2]]], out.map((v) => -v / l), swatchIndex('under'), [0.45, 0.45, 0.08, 0.08]);
 }
 
-function closeWheelOpenings(into: Part, fine: boolean) {
-  const steps = fine ? 24 : 12, wide = ARCH * 1.05, kind = swatchIndex('under');
-  for (const axle of [FRONT, REAR]) {
-    const centre = into.point([axle, INNER, TYRE], [0, 1, 0], kind, 0.08);
+function closeWheelOpenings(into: Part, { design: d }: Model, fine: boolean) {
+  const steps = fine ? 24 : 12, wide = d.arch * 1.05, low = Math.min(d.floor - 0.022, d.tyre - 0.05), kind = swatchIndex('under');
+  for (const axle of d.axles) {
+    const centre = into.point([axle, INNER, d.tyre], [0, 1, 0], kind, 0.08);
     for (let i = 0; i <= steps; i++) {
       const a = (i / steps) * Math.PI * 2;
-      const q = into.point([axle + Math.cos(a) * wide, INNER, Math.max(0.19, TYRE + Math.sin(a) * wide)], [0, 1, 0], kind, 0.1);
+      const q = into.point([axle + Math.cos(a) * wide, INNER, Math.max(low, d.tyre + Math.sin(a) * wide)], [0, 1, 0], kind, 0.1);
       if (i > 0) into.face(centre, q, q - 1);
     }
   }

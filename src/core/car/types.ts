@@ -29,5 +29,33 @@ export interface Pose {
 }
 
 export type Lamp = (typeof LAMPS)[number];
+/** A soft glow in front of a lamp. */
+export interface Halo {
+  lamp: Lamp;
+  /** Forward, up, and out to the right. */
+  at: [number, number, number];
+  /** 1 faces forward, -1 back. */
+  way: 1 | -1;
+  /** Metres across. */
+  size: number;
+}
+
+/** Sizes of one car, in metres, in its own frame: x forward, origin on the ground under the centre of mass. */
+export interface Measures {
+  /** Where the car ends, front and back. */
+  nose: number;
+  tail: number;
+  /** Without the mirrors. */
+  width: number;
+  tall: number;
+  axles: [front: number, rear: number];
+  /** Half the distance between left and right wheels. */
+  track: number;
+  /** Radius of the tyres, and of the openings they sit in with the trim around them. */
+  tyre: number;
+  arch: number;
+  halos: Halo[];
+}
+
 /** Brightness of each lamp, 0 to 1. Anything left out is off. */
 export type Lights = Partial<Record<Lamp, number>>;

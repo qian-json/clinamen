@@ -113,8 +113,12 @@ type Where = (tag: number, at: number) => boolean;
  * `where` limits it to some triangles, given their mark and place in the list.
  */
 export function cut(m: Mesh, f: Field, g: Field, bit: number, where: Where = () => true) {
-  const p = m.pos, count = p.length / 3, val = new Float64Array(count);
-  for (let i = 0; i < count; i++) val[i] = g(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+  const p = m.pos, count = p.length / 3, val = new Float64Array(count).fill(NaN);
+  // Only the corners of triangles that may be split matter.
+  for (let t = 0; t < m.tri.length; t += 3) {
+    if (!where(m.tag[t / 3], t)) continue;
+    for (const i of [m.tri[t], m.tri[t + 1], m.tri[t + 2]]) if (Number.isNaN(val[i])) val[i] = g(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+  }
   const between = (a: number, b: number, t: number) => [0, 1, 2].map((k) => p[a * 3 + k] + (p[b * 3 + k] - p[a * 3 + k]) * t);
 
   /** Where along an edge the curve crosses it. */

@@ -2,8 +2,8 @@
 import { LAMPS, swatchIndex, type Swatch } from '../swatches';
 import type { Lamp } from '../types';
 import { gradient, type Field } from './mesh';
-import * as R from './regions';
-import { body } from './shape';
+import type { Line } from './design';
+import type { Model } from './model';
 
 export interface Look {
   home: 'paint' | 'solid' | 'lamps';
@@ -29,11 +29,11 @@ export interface Cut {
   inside?: number;
   /** Only a thin line along the curve, this far to each side. */
   half?: number;
-  on?: R.Line['on'];
+  on?: Line['on'];
 }
 
 /** Make a distance true along the surface, however steeply it falls away from the view the curve was drawn in. */
-function along(g: Field): Field {
+function along(body: Field, g: Field): Field {
   const a = [0, 0, 0], b = [0, 0, 0];
   return (x, y, z) => {
     const d = g(x, y, z);
@@ -45,25 +45,27 @@ function along(g: Field): Field {
   };
 }
 
-const frame = solid('trim', 0.003, 'trim');
-const windows: Cut[] = [
-  { g: R.arch, look: 'open' },
-  ...[R.frontPane, R.rearPane, R.quarterPane, R.windscreen, R.rearWindow].map((g): Cut => ({ g, look: 'glass' })),
-  { g: R.sideGlassFrame, look: frame }, { g: R.windscreenFrame, look: frame }, { g: R.rearWindowFrame, look: frame },
-];
-
 /** Earlier regions win where two overlap. */
-export function cutList(fine: boolean): Cut[] {
+export function cutList({ regions: R, body, design }: Model, fine: boolean): Cut[] {
+  const frame = solid('trim', fine ? 0.003 : 0, 'trim');
+  const windows: Cut[] = [
+    { g: R.arch, look: 'open' },
+    ...R.panes.map((g): Cut => ({ g, look: 'glass' })),
+    ...[R.sideGlassFrame, R.windscreenFrame, R.rearWindowFrame].map((g): Cut => ({ g, look: frame })),
+  ];
+  const maybe = (g: Field | undefined, look: Look): Cut[] => (g ? [{ g, look }] : []);
+  const patches = R.patches.filter((p) => fine || p.far).map((p): Cut => ({ g: p.g, look: solid(p.kind, fine ? p.depth : 0) }));
   if (!fine) {
     return [
-      ...windows.map((c): Cut => (typeof c.look === 'string' ? c : { ...c, look: solid('trim') })),
+      ...windows,
       { g: R.daylamp, look: lamp('day') }, { g: R.headlamp, look: lamp('head') },
-      { g: R.brakeLamp, look: lamp('brake') }, { g: R.tailGlow, look: lamp('tail') }, { g: R.taillamp, look: solid('red') }, { g: R.roofGlass, look: solid('gloss') },
-      { g: R.grille, look: solid('plastic') }, { g: R.intake, look: solid('plastic') }, { g: R.vent, look: solid('gap') },
+      { g: R.brakeLamp, look: lamp('brake') }, { g: R.tailGlow, look: lamp('tail') }, { g: R.taillamp, look: solid('red') },
+      ...maybe(R.roofGlass, solid('gloss')), ...maybe(R.grille, solid('plastic')), ...maybe(R.intake, solid('plastic')),
+      ...maybe(design.vent?.dark ? R.vent : undefined, solid('gap')), ...patches,
       { g: R.underside, look: solid('under') }, { g: R.cladding, look: solid('plastic') },
     ];
   }
-  const list: Cut[] = [...windows, { g: R.roofGlass, look: solid('gloss', 0.002) }];
+  const list: Cut[] = [...windows, ...maybe(R.roofGlass, solid('gloss', 0.002))];
   const nest = (g: Field, look: Look, details: [Field, Look][]) => {
     const outer = list.length + details.length;
     list.push(...details.map(([d, l]): Cut => ({ g: d, look: l, inside: outer })), { g, look });
@@ -73,15 +75,17 @@ export function cutList(fine: boolean): Cut[] {
     [R.brakeLamp, lamp('brake', 0.014, 'red')], [R.reverseLamp, lamp('reverse', 0.016, 'red')],
     [R.indicatorRear, lamp('left', 0.016, 'red')], [R.tailStrip, lamp('tail', 0.008, 'red')],
   ]);
-  nest(R.grille, solid('gap', 0.05, 'plastic'), [[R.grilleEdge, solid('gloss', 0.001, 'plastic')], [R.grilleBars, solid('alloyDark', 0.014, 'plastic')]]);
-  nest(R.intake, solid('gap', 0.06, 'plastic'), [[R.intakeBars, solid('plastic', 0.02, 'plastic')]]);
+  if (R.grille) {
+    nest(R.grille, solid('gap', 0.05, 'plastic'), [[R.grilleEdge!, solid(design.grille!.edge, 0.001, 'plastic')], [R.grilleBars!, solid(design.grille!.bar, 0.014, 'plastic')]]);
+  }
+  if (R.intake) nest(R.intake, solid('gap', 0.06, 'plastic'), [[R.intakeBars!, solid('plastic', 0.02, 'plastic')]]);
   list.push(
-    { g: R.vent, look: solid('plastic', 0.002) }, { g: R.highLamp, look: lamp('brake', 0, 'gloss') }, { g: R.reflector, look: solid('red', 0.001) },
-    { g: R.lip, look: solid('satin', -0.006) }, { g: R.skidRear, look: solid('satin', -0.004) },
+    ...maybe(design.vent?.dark ? R.vent : undefined, solid('plastic', 0.002)), { g: R.highLamp, look: lamp('brake', 0, 'gloss') }, ...patches,
     { g: R.underside, look: solid('under') }, { g: R.cladding, look: solid('plastic', -0.005) },
   );
-  const lines: [R.Line, number][] = [
-    [R.hood, 0.0023], [R.doors, 0.0022], [R.doorSplit, 0.0022], [R.frontBumper, 0.0017], [R.rearBumper, 0.0017], [R.tailgate, 0.0022], [R.fuelDoor, 0.0014],
+  const L = R.lines, lines: [Line, number][] = [
+    [L.bonnet, 0.0023], [L.doors, 0.0022], [L.doorSplit, 0.0022], [L.frontBumper, 0.0017], [L.rearBumper, 0.0017], [L.gate, 0.0022], [L.fuelDoor, 0.0014],
+    ...(design.lines ?? []).map((l): [Line, number] => [l, l.half ?? 0.0022]),
   ];
-  return [...list, ...lines.map(([l, half]): Cut => ({ g: along(l.g), look: GAP, half, on: l.on }))];
+  return [...list, ...lines.map(([l, half]): Cut => ({ g: along(body, l.g), look: GAP, half, on: l.on }))];
 }

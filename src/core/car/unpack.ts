@@ -20,6 +20,8 @@ export type Shapes = Record<string, BufferGeometry>;
 
 /** How finely places, directions and shades are stored. */
 export const PLACE_STEPS = 32767, NORMAL_STEPS = 2047, AO_STEPS = 63;
+/** Milliseconds of work before letting the page draw. */
+const SLICE = 6;
 /** Surface kinds are looked up in a texture this many pixels wide. */
 export const KINDS = 32;
 
@@ -29,7 +31,13 @@ export async function unpack(file: ReadableStream<Uint8Array<ArrayBuffer>>): Pro
   const bytes = new Uint8Array(await new Response(file.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   const length = new DataView(bytes.buffer).getUint32(0, true), entries = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length))) as Entry[];
   const read = reader(bytes, 4 + length), pieces = new Map<string, Piece[]>();
+  let since = performance.now();
   for (const entry of entries) {
+    // A piece at a time, so the page keeps moving meanwhile.
+    if (performance.now() - since > SLICE) {
+      await new Promise((go) => setTimeout(go));
+      since = performance.now();
+    }
     const piece = readPiece(read, entry), list = pieces.get(entry.name) ?? [];
     list.push(piece);
     if (entry.half) list.push(mirrored(piece, entry.name === 'lamps'));
