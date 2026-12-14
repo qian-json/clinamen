@@ -24,6 +24,8 @@ export interface HandsOptions {
 }
 
 const TURN = 4.8;
+/** Share of the knob around its middle where turning doesn't count. */
+const MIDDLE = 0.3;
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 
 export function createHands(model: Model, canvas: HTMLCanvasElement, options: HandsOptions): Hands {
@@ -31,13 +33,15 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
   const road = el('input', { type: 'range', min: '0', max: `${SURFACES.length - 1}`, step: '1', 'aria-label': 'Road' });
   const car = el('button', { type: 'button' });
   const patches = { speed: el('div', 'table-hand round', speed), road: el('div', 'table-hand round', road), car: el('div', 'table-hand', car) };
-  const element = el('div', 'table-hands', patches.speed, patches.road, patches.car);
+  /** Says what's being set, above the finger that hides it. */
+  const says = el('div', { class: 'table-says', 'aria-hidden': 'true' });
+  const element = el('div', 'table-hands', patches.speed, patches.road, patches.car, says);
 
   let scale: Scale = { least: 10, most: 75, named: 10, tick: 5, unit: 'mph' };
   let [value, stop] = [30, 0];
   let holding: Grip | null = null;
   let pointer = -1;
-  let angle = 0;
+  let angle: number | null = null;
 
   const { board } = model;
   const knobHigh = () => board.knob.y + 2;
@@ -50,14 +54,24 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
     if (Math.hypot(deck.x - board.knob.x, deck.y + board.knob.z) < sizes.knob * (finger ? 1.8 : 1.35)) return 'speed';
     if (near(board.car, sizes.car * 0.56, sizes.car * 0.35)) return 'car';
     const [first, last] = [board.stop(0), board.stop(SURFACES.length - 1)];
-    if (deck.x > first.x - sizes.apart / 2 && deck.x < last.x + sizes.apart / 2 && Math.abs(-deck.y - first.z - sizes.ring * 0.25) < sizes.ring * 1.35) return 'road';
+    if (deck.x > first.x - sizes.apart / 2 && deck.x < last.x + sizes.apart / 2 && -deck.y > first.z - sizes.ring * 1.1 && -deck.y < first.z + sizes.ring * (finger ? 2.2 : 1.9)) return 'road';
     return null;
   }
 
-  const angleAt = (px: number, py: number): number => {
+  /** Where the pointer is around the knob. Null right over its middle, where a hair's breadth would be half a turn. */
+  const angleAt = (px: number, py: number): number | null => {
     const spot = model.under(px, py, knobHigh());
-    return spot ? Math.atan2(spot.x - board.knob.x, spot.y + board.knob.z) : 0;
+    if (!spot) return null;
+    const [x, y] = [spot.x - board.knob.x, spot.y + board.knob.z];
+    return Math.hypot(x, y) < board.sizes.knob * MIDDLE ? null : Math.atan2(x, y);
   };
+  function tell(): void {
+    says.textContent = holding === 'road' ? SURFACES[stop].name : `${Math.round(value)} ${scale.unit}`;
+    const { x, z, y } = holding === 'road' ? board.stop(stop) : board.knob;
+    const at = model.toPage(x, -z, y);
+    const half = says.offsetWidth / 2 + 8;
+    says.style.transform = `translate(${Math.min(innerWidth - half, Math.max(half, at.x)).toFixed(1)}px, ${(at.y - 74).toFixed(1)}px) translate(-50%, -50%)`;
+  }
   function slideTo(px: number, py: number): void {
     const spot = model.under(px, py, board.knob.y + 1);
     if (!spot) return;
@@ -90,23 +104,29 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
     canvas.style.cursor = 'grabbing';
     if (grip === 'speed') angle = angleAt(event.offsetX, event.offsetY);
     else slideTo(event.offsetX, event.offsetY);
+    tell();
+    says.classList.toggle('on', event.pointerType !== 'mouse');
   });
   canvas.addEventListener('pointermove', (event) => {
     if (event.pointerId !== pointer) {
       if (pointer < 0 && event.pointerType === 'mouse') canvas.style.cursor = { speed: 'grab', road: 'pointer', car: 'pointer', none: '' }[what(event.offsetX, event.offsetY, false) ?? 'none'];
       return;
     }
-    if (holding === 'road') return slideTo(event.offsetX, event.offsetY);
+    if (holding === 'road') {
+      slideTo(event.offsetX, event.offsetY);
+      return tell();
+    }
     const now = angleAt(event.offsetX, event.offsetY);
-    const turned = Math.atan2(Math.sin(now - angle), Math.cos(now - angle));
+    if (now !== null && angle !== null) turnTo(value + (Math.atan2(Math.sin(now - angle), Math.cos(now - angle)) / TURN) * (scale.most - scale.least));
     angle = now;
-    turnTo(value + (turned / TURN) * (scale.most - scale.least));
+    tell();
   });
   const letGo = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
     if (holding === 'speed') turnTo(Math.round(value));
     else model.setStop(stop);
     [holding, pointer] = [null, -1];
+    says.classList.remove('on');
     canvas.style.cursor = '';
   };
   canvas.addEventListener('pointerup', letGo);

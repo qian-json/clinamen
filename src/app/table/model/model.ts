@@ -26,8 +26,11 @@ import { makeSurface } from './surface';
 import { makeTrees } from './trees';
 import { BLOCKS, viewFor, type Block, type Shape, type View } from './view';
 
-/** Most pixels to draw, whatever the screen. */
-const MOST_PIXELS = 3_200_000;
+/** Most pixels to draw, and most for every one of the page's own, on a big screen and on a phone. Phones have finer screens and smaller chips. */
+const BIG = { pixels: 3_200_000, fine: 2 } as const;
+const SMALL = { pixels: 2_000_000, fine: 2.5 } as const;
+/** Windows whose short side is under this are phones, in the page's pixels. */
+const PHONE = 600;
 /** Seconds for the block to rise out of the map, and to sink back. */
 const [RISE, SINK] = [1.25, 0.65];
 /** Seconds the land takes to follow a new answer, roughly. */
@@ -63,7 +66,8 @@ export interface Model {
   /** The paper behind it, right now. */
   readonly paper: Color;
   readonly rising: boolean;
-  setRoad(road: Road, shape: Shape, leftHand: boolean, around: Around | null): void;
+  /** `known` is how many metres of the road into the curve come from the map. */
+  setRoad(road: Road, known: number, shape: Shape, leftHand: boolean, around: Around | null): void;
   /** How hilly it really is there, as a share of the toy's full hills. Comes before what stands on them. */
   setHills(hills: number): void;
   setAround(around: Around): void;
@@ -155,7 +159,8 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   let last = 0;
 
   // It fills the window, and it's made before it has a size of its own.
-  const most = Math.min(devicePixelRatio || 1, 2, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
+  const { pixels, fine } = Math.min(innerWidth, innerHeight) < PHONE ? SMALL : BIG;
+  const most = Math.min(devicePixelRatio || 1, fine, Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   const sharpness = makeResolution(most, Math.min(1, most), pictureTimer(gl.getContext() as WebGL2RenderingContext));
 
   function fitCanvas(): void {
@@ -378,9 +383,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     get rising() {
       return !!trip;
     },
-    setRoad(road, shape, leftHand, next) {
+    setRoad(road, known, shape, leftHand, next) {
       block = BLOCKS[shape];
-      cut = cutOut(road, shape, leftHand);
+      cut = cutOut(road, shape, leftHand, known);
       around = next;
       hills.real = GENTLE;
       ground.setBlock(block);

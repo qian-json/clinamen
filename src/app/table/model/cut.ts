@@ -27,12 +27,12 @@ export interface Turned {
   from: { x: number; y: number };
 }
 
-export function cutOut(real: Road, shape: Shape, leftHand: boolean): Cut & Turned {
-  const road = carryOn(real);
+/** `known` is how many metres of the road into the curve come from the map. What's before that was added. */
+export function cutOut(real: Road, shape: Shape, leftHand: boolean, known: number): Cut & Turned {
+  const { road, lean, boxes } = laidBest(carryOn(real), known, BLOCKS[shape]);
   const { curve } = road;
   const first = Math.round(curve.start / road.ds);
   const from = { x: road.x[first], y: road.y[first] };
-  const { lean, boxes } = layAcross(road, BLOCKS[shape]);
   // A left bend drives in from the left and a right bend from the right, so both turn away from you.
   const turn = (shape === 'tall' ? Math.PI / 2 : curve.left ? 0 : Math.PI) - road.psi[first] - (curve.left ? lean : -lean);
   const turned: Road = { ...road, x: new Float64Array(road.n), y: new Float64Array(road.n), psi: road.psi.map((angle) => angle + turn) };
@@ -40,28 +40,85 @@ export function cutOut(real: Road, shape: Shape, leftHand: boolean): Cut & Turne
   return { road: turned, other: leftHand ? -1 : 1, boxes, left: curve.left, turn, from };
 }
 
+interface Laid {
+  lean: number;
+  boxes: Float32Array;
+  /** How good it looks. Higher is better. */
+  score: number;
+}
+
+/** How much of the way the added road turns toward the line from where it joins to the curve, and the radius of that turn in metres. */
+const TURNS = [0.4, 0.75, 1];
+const RADIUS = 150;
+
+/**
+ * Nobody knows where the road before the known part comes from, so it's asked about as a straight. A straight can run off
+ * sideways, though, and then the land would have to be tiny. On the board it bends gently to come along behind the rest.
+ * It's as long as before, so every sign stands just as far from the curve.
+ */
+function laidBest(road: Road, known: number, block: Block): Laid & { road: Road } {
+  const { ds, curve, x, y, psi } = road;
+  const first = Math.round(curve.start / ds);
+  const join = first - Math.round(known / ds);
+  let best = { road, ...layAcross(road, block) };
+  if (join < 2 || known < 60) return best;
+  const way = Math.atan2(y[first] - y[join], x[first] - x[join]) - psi[join];
+  const off = Math.atan2(Math.sin(way), Math.cos(way));
+  for (const part of TURNS) {
+    const bent = bendIn(road, join, off * part);
+    if (bent && Math.abs(off) > 0.12) {
+      const laid = layAcross(bent, block);
+      if (laid.score > best.score + 0.03) best = { road: bent, ...laid };
+    }
+  }
+  return best;
+}
+
+/** The same road with everything before `join` coming from another direction. Null when it would run into the known part. */
+function bendIn(road: Road, join: number, turn: number): Road | null {
+  const { ds } = road;
+  const [x, y, psi, kappa] = [road.x.slice(), road.y.slice(), road.psi.slice(), road.kappa.slice()];
+  const long = Math.max(60, Math.abs(turn) * RADIUS * 1.5);
+  for (let i = join - 1; i >= 0; i--) {
+    const t = Math.min(1, ((join - i) * ds) / long);
+    psi[i] = road.psi[join] + turn * t * t * (3 - 2 * t);
+    kappa[i] = (psi[i + 1] - psi[i]) / ds;
+    x[i] = x[i + 1] - Math.cos(psi[i]) * ds;
+    y[i] = y[i + 1] - Math.sin(psi[i]) * ds;
+  }
+  const end = Math.round(road.curve.end / ds);
+  for (let i = join - Math.round(50 / ds); i >= Math.max(0, join - Math.round(700 / ds)); i -= 8) {
+    for (let k = join; k <= end; k += 6) if ((x[i] - x[k]) ** 2 + (y[i] - y[k]) ** 2 < CLEAR ** 2) return null;
+  }
+  return { ...road, x, y, psi, kappa };
+}
+
 /** Run-ups that stay this close to a straight line lie straight along the block, in metres. */
 const STRAIGHT = 14;
-/** How far back the sign could stand when the best way to lay the road is chosen, in metres. */
-const TRIED = [50, 120, 220, 350, 550];
+/**
+ * How far back the sign could stand when the best way to lay the road is chosen, in metres, and how much each counts. The
+ * far ones count most: there the land is small already, and a road lying across the block would make it tiny.
+ */
+const TRIED = [50, 120, 220, 350, 550, 850];
+const COUNTS = [0.3, 0.5, 1, 1.5, 1.7, 1];
 
 /**
  * A winding road into a curve is turned a little, so that it lies along the block and not across it. Of some turns, this
  * takes the one that keeps the land biggest. Gives the turn toward the inside of the bend, in radians.
  */
-function layAcross(road: Road, block: Block): { lean: number; boxes: Float32Array } {
+function layAcross(road: Road, block: Block): Laid {
+  const sizeOf = (boxes: Float32Array) => TRIED.reduce((sum, far, k) => sum + COUNTS[k] * Math.log(viewFor(block, { boxes, left: road.curve.left }, far).zoom), 0) / TRIED.length;
   const straight = boxesFor(road, 0);
   const back = Math.min(straight.length / 4 - 1, Math.round(300 / EVERY)) * 4;
   // How far it strays to either side on the way in, next to the curve itself.
-  if (Math.max(-straight[back + 2], straight[back + 3] - straight[3]) < STRAIGHT) return { lean: 0, boxes: straight };
+  if (Math.max(-straight[back + 2], straight[back + 3] - straight[3]) < STRAIGHT) return { lean: 0, boxes: straight, score: sizeOf(straight) };
   const ways = TRIED.map((far) => wayOver(road, far));
   let best = { lean: 0, boxes: straight, score: -Infinity };
-  for (let lean = -2.4; lean < 2.41; lean += 0.15) {
+  for (let lean = -2.4; lean < 2.41; lean += 0.2) {
     const boxes = boxesFor(road, lean);
-    const size = TRIED.reduce((sum, far) => sum + Math.log(viewFor(block, { boxes, left: road.curve.left }, far).zoom), 0) / TRIED.length;
     // Coming toward the curve from the near end of the block matters too, and then the curve turning away from you.
-    const astray = ways.reduce((sum, way) => sum + 1 - Math.cos(way - lean), 0) / ways.length;
-    const score = size - 0.5 * astray - 0.04 * lean ** 2;
+    const astray = ways.reduce((sum, way, k) => sum + COUNTS[k] * (1 - Math.cos(way - lean)), 0) / ways.length;
+    const score = sizeOf(boxes) - 0.5 * astray - 0.04 * lean ** 2;
     if (score > best.score) best = { lean, boxes, score };
   }
   return best;
@@ -89,11 +146,13 @@ function boxesFor(road: Road, lean: number): Float32Array {
     [box[0], box[1], box[2], box[3]] = [Math.min(box[0], u), Math.max(box[1], u), Math.min(box[2], v), Math.max(box[3], v)];
   };
   const end = Math.min(road.n - 1, Math.round((curve.end + 10) / ds));
-  for (let i = first; i <= end && Math.abs(psi[i] - psi[first]) < SHOWN; i++) add(i);
+  // Every few metres is plenty for a box, and this is done for a hundred ways to lie.
+  const skip = Math.max(1, Math.round(3 / ds));
+  for (let i = first; i <= end && Math.abs(psi[i] - psi[first]) < SHOWN; i += skip) add(i);
   const count = Math.floor(Math.min(curve.start, FARTHEST) / EVERY) + 1;
   const boxes = new Float32Array(count * 4);
   for (let k = 0, i = first; k < count; k++) {
-    for (const to = Math.max(0, first - Math.round((k * EVERY) / ds)); i >= to; i--) add(i);
+    for (const to = Math.max(0, first - Math.round((k * EVERY) / ds)); i >= to; i -= skip) add(i);
     boxes.set(box, k * 4);
   }
   return boxes;

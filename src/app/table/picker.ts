@@ -1,7 +1,7 @@
 /** Choosing your tyres and your car: three kinds of tyre, a search box, and five shapes. It stays open beside the board, so every tap shows on the sign. */
 import { CAR_CREDIT, findCars, STARTERS, type BodyShape, type OwnCar } from '../../core/cars';
 import type { TyreId } from '../../core/sim';
-import { el, icon } from '../ui/dom';
+import { button, el, icon } from '../ui/dom';
 
 const TYRES: readonly [TyreId, string][] = [['allSeason', 'All-season'], ['winter', 'Winter'], ['worn', 'Worn']];
 /** Wait this long after a letter before looking, in ms. */
@@ -29,7 +29,14 @@ export interface Picker {
   close(): void;
 }
 
-export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: TyreId) => void): Picker {
+export interface PickerOptions {
+  onCar(car: OwnCar): void;
+  onTyres(tyres: TyreId): void;
+  /** Someone started or stopped looking for a car, which on a phone brings up the keyboard. */
+  onFinding(on: boolean): void;
+}
+
+export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Picker {
   const choice = (name: string, value: string, label: string, picture?: HTMLElement) => {
     const input = el('input', { type: 'radio', name, value });
     return { input, label: el('label', 'table-choice', input, picture, el('span', '', label)) };
@@ -40,11 +47,12 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
   const found = el('ul', { class: 'table-found', 'aria-label': 'Cars found' });
   const credit = el('a', { class: 'table-cars', href: CAR_CREDIT.licence, target: '_blank', rel: 'noopener' }, CAR_CREDIT.text);
   const close = el('button', { type: 'button', class: 'table-close', 'aria-label': 'Close' }, icon('close'));
+  const stop = el('button', { type: 'button', class: 'table-close table-stop', 'aria-label': 'Stop searching' }, icon('close'));
   const choices = el('div', { class: 'table-shapes', role: 'radiogroup', 'aria-label': 'Shape' }, ...shapes.map(({ label }) => label));
   const element = el('dialog', { class: 'table-picker', 'aria-label': 'Tires and car', tabindex: '-1' },
     el('div', { class: 'table-tyres', role: 'radiogroup', 'aria-label': 'Tires' }, ...tyres.map(({ label }) => label), close),
     el('p', 'table-note', 'Tires move the sign. The car hardly does.'),
-    el('div', 'table-search', icon('search'), search), found, choices, credit);
+    el('div', 'table-search', icon('search'), search, stop), found, choices, credit);
 
   function mark({ name, shape }: OwnCar): void {
     for (const { input } of shapes) input.checked = input.value === shape;
@@ -53,54 +61,84 @@ export function createPicker(onCar: (car: OwnCar) => void, onTyres: (tyres: Tyre
   }
 
   let [timer, asked] = [0, 0];
-  async function look(): Promise<void> {
+  let finding = false;
+  /** While someone looks for their car, the list takes the place of everything else in the panel, which stays as big as it was. */
+  function find(on: boolean): void {
+    if (finding === on) return;
+    finding = on;
+    element.style.height = on ? `${element.offsetHeight}px` : '';
+    element.classList.toggle('finding', on);
+    if (!on) {
+      clearTimeout(timer);
+      asked++;
+      found.replaceChildren();
+      search.blur();
+    }
+    onFinding(on);
+  }
+  function take(car: OwnCar): void {
+    mark(car);
+    find(false);
+    onCar(car);
+  }
+  async function look(): Promise<OwnCar[]> {
+    clearTimeout(timer);
     const text = search.value.trim();
-    credit.hidden = !text;
     const mine = ++asked;
     const cars = text.length < 2 ? [] : await findCars(text).catch(() => null);
-    if (mine !== asked) return;
-    // The cars that were found take the place of the five shapes, so the panel hardly grows.
-    choices.hidden = !!cars?.length;
-    if (!cars?.length) return found.replaceChildren(...(text.length < 2 ? [] : [el('li', '', cars ? 'Not found. Pick a shape.' : 'Search isn’t working. Pick a shape.')]));
-    found.replaceChildren(...cars.slice(0, 5).map((car) => {
-      const take = el('button', { type: 'button' }, car.name);
-      take.addEventListener('click', () => {
-        found.replaceChildren();
-        choices.hidden = false;
-        mark(car);
-        onCar(car);
-      });
-      return el('li', '', take);
-    }));
+    if (mine !== asked) return [];
+    if (!cars?.length) {
+      found.replaceChildren(...(text.length < 2 ? [] : [el('li', '', cars ? 'Not found. Try the make and model, or pick a shape.' : 'Search isn’t working. Pick a shape.')]));
+      return [];
+    }
+    found.replaceChildren(...cars.map((car) => el('li', '', button(car.name, '', () => take(car)))), el('li', 'table-source', CAR_CREDIT.text));
+    found.scrollTop = 0;
+    return cars;
   }
+  search.addEventListener('focus', () => {
+    find(true);
+    search.select();
+  });
+  search.addEventListener('blur', () => {
+    // With nothing typed there's nothing to look at. The keyboard going away doesn't end a search.
+    if (!search.value.trim()) find(false);
+  });
   search.addEventListener('input', () => {
+    find(true);
     clearTimeout(timer);
     timer = window.setTimeout(look, PAUSE);
   });
-  search.addEventListener('keydown', (event) => {
+  search.addEventListener('keydown', async (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    found.querySelector('button')?.click();
+    const [best] = await look();
+    if (best) take(best);
+  });
+  stop.addEventListener('click', () => {
+    search.value = '';
+    credit.hidden = true;
+    find(false);
   });
   for (const { car, input } of shapes) input.addEventListener('change', () => {
-    found.replaceChildren();
     mark(car);
     onCar(car);
   });
   for (const { id, input } of tyres) input.addEventListener('change', () => onTyres(id));
   close.addEventListener('click', () => element.close());
+  element.addEventListener('close', () => find(false));
 
   return {
     element,
     open(car, id) {
       mark(car);
       for (const { input } of tyres) input.checked = input.value === id;
-      found.replaceChildren();
-      choices.hidden = false;
       element.show();
       // Not the search box: on a phone that would bring the keyboard up over everything.
       element.focus();
     },
-    close: () => element.open && element.close(),
+    close() {
+      find(false);
+      if (element.open) element.close();
+    },
   };
 }

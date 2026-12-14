@@ -54,6 +54,8 @@ const SCALES: Record<'us' | 'metric', Scale> = {
 };
 /** Quiet after the last change before the real answer is worked out, and before the little car drives it. In ms. */
 const [SETTLED, IDLE] = [140, 1100];
+/** Something this tall at the bottom of the screen is a keyboard, in pixels. */
+const KEYBOARD = 120;
 /** Too late only this close to the curve, in metres, is as good as never. */
 const NEARLY = 2;
 /** Longest to wait for the typeface and the car's shape before showing without them, in ms. */
@@ -92,18 +94,45 @@ export function createTable(options: TableOptions): Table {
     },
   });
   const sim = createSim();
-  const picker = createPicker((car) => {
-    state.car = car;
-    void model.setCar(car);
-    changed();
-  }, (tyres) => {
-    state.tyres = tyres;
-    changed();
+  const picker = createPicker({
+    onCar(car) {
+      state.car = car;
+      void model.setCar(car);
+      changed();
+    },
+    onTyres(tyres) {
+      state.tyres = tyres;
+      changed();
+    },
+    onFinding(on) {
+      finding = on;
+      makeWay();
+      if (on) return;
+      // Some phones push the page up to show what's being typed.
+      scrollTo(0, 0);
+      layOut(true);
+    },
   });
+  const header = el('header', 'table-top', back, el('h2', '', name, place));
   const say = el('div', 'table-say', line, picker.element, drive);
+  /** Lies inside the part of the screen that no notch or home bar covers. */
+  const safe = el('div', 'table-safe');
   const element = el('section', { class: 'table', 'aria-label': 'Where to slow down' },
-    paper, canvas, el('header', 'table-top', back, el('h2', '', name, place)), hands.element, say, credit);
+    paper, canvas, header, hands.element, say, credit, safe);
   element.hidden = true;
+
+  /** A keyboard lies over the page without making it smaller. The panel rises to stand on top of it, and the board stays put. */
+  let finding = false;
+  const seen = window.visualViewport;
+  function makeWay(): void {
+    const keys = seen && seen.scale < 1.05 ? innerHeight - seen.offsetTop - seen.height : 0;
+    const typing = finding && keys > KEYBOARD;
+    element.classList.toggle('typing', typing);
+    element.style.setProperty('--keys', `${typing ? keys : 0}px`);
+    element.style.setProperty('--room', `${typing ? seen!.height : element.clientHeight}px`);
+  }
+  seen?.addEventListener('resize', makeWay);
+  seen?.addEventListener('scroll', makeWay);
 
   /** The panel takes the button's place under the answer, and the board moves over to make room. */
   function choosing(on: boolean): void {
@@ -179,21 +208,23 @@ export function createTable(options: TableOptions): Table {
   /** Give the board all the room the words leave. With `glide` it moves there. */
   function layOut(glide = false): void {
     const { clientWidth: w, clientHeight: h } = element;
-    if (!w || !h || !state) return;
+    // Nobody looks at the board while they type, and it would only jump about.
+    if (!w || !h || !state || finding) return;
     const next = shapeFor(w, h);
     if (next !== shape && road) {
       shape = next;
       put();
     }
-    const top = back.offsetTop + back.offsetHeight;
-    if (shape === 'tall') return model.setFree([0.005, (top + 4) / h, 0.995, (say.offsetTop - 8) / h], undefined, glide);
+    const top = header.offsetTop + header.offsetHeight;
+    const [left, right, bottom] = [safe.offsetLeft / w, (safe.offsetLeft + safe.offsetWidth) / w, (safe.offsetTop + safe.offsetHeight) / h];
+    if (shape === 'tall') return model.setFree([left + 0.005, (top + 4) / h, right - 0.005, (say.offsetTop - 8) / h], undefined, glide);
     // The words take the corner the board leaves free: a right bend leaves the left one, and a left bend the right one.
     const side = state.curve.left ? 'right' : 'left';
     const inner = side === 'left' ? say.offsetLeft + say.offsetWidth + 16 : say.offsetLeft - 16;
-    model.setFree([0.012, Math.min(0.14, (top + 2) / h), 0.988, 0.985], { side, inner: inner / w, top: (say.offsetTop - 12) / h }, glide);
+    model.setFree([left + 0.012, Math.min(0.14, (top + 2) / h), right - 0.012, Math.min(0.985, bottom)], { side, inner: inner / w, top: (say.offsetTop - 12) / h }, glide);
   }
   let around: Around | null = null;
-  const put = () => void (road && model.setRoad(road, shape, !!state.curve.leftHand, around));
+  const put = () => void (road && model.setRoad(road, state.curve.start, shape, !!state.curve.leftHand, around));
 
   function measure(): void {
     hands.setScale(SCALES[units.now]);
@@ -202,7 +233,7 @@ export function createTable(options: TableOptions): Table {
     answer(true);
   }
   const sizes = new ResizeObserver(() => {
-    if (element.hidden) return;
+    if (element.hidden || finding) return;
     layOut();
     model.resize();
   });
@@ -290,6 +321,8 @@ export function createTable(options: TableOptions): Table {
       looking?.abort();
       sizes.disconnect();
       panel.disconnect();
+      seen?.removeEventListener('resize', makeWay);
+      seen?.removeEventListener('scroll', makeWay);
       units.listeners.delete(measure);
       sim.dispose();
       model.dispose();
