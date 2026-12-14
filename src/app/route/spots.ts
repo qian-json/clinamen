@@ -11,6 +11,7 @@ import { lengthOf } from '../../core/road/realCurve';
 import type { RoadCurve } from '../../core/road/pick';
 import { roughSlowDown, slowDown, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
 import { questionOf, settleRoad, wholeRoad } from '../drive/course';
+import { parked, someone } from '../ui/parked';
 import { units } from '../units';
 import { usualSpeed, type WholeRoad } from './wholeRoad';
 
@@ -178,6 +179,7 @@ export function createSpotFinder(ground: Ground, found: (spots: readonly Spot[])
       known = new Map(bends.flatMap(({ curve }) => (known.has(curve) ? [[curve, known.get(curve)!]] : [])));
       const tried = new Set<RoadCurve>();
       const work = () => {
+        if (someone.driving) return void (timer = setTimeout(work, 250) as unknown as number);
         const until = performance.now() + SLICE;
         for (const bend of bends) {
           const before = known.get(bend.curve);
@@ -197,6 +199,7 @@ export function createSpotFinder(ground: Ground, found: (spots: readonly Spot[])
       const settle = async () => {
         const missing = [...known.values()].filter(({ grounded }) => !grounded).slice(0, MOST);
         for (const spot of missing) {
+          await parked();
           const made = cut(spot);
           const road = await settleRoad(made.real);
           if (mine !== round) return;

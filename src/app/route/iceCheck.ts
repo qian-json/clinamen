@@ -3,6 +3,7 @@
  * the curves that matter most first, and the red on the road appears as it does.
  */
 import type { Sim } from '../../core/sim';
+import { parked } from '../ui/parked';
 import { iceQuestion, NOWHERE, ranked, type Driving, type Spot } from './spots';
 
 /** Time between two times the map hears about it, in ms, because it lays all its paint again each time. */
@@ -27,6 +28,7 @@ export function createIceCheck(): IceCheck {
       let more = false;
       const here = await (sim ??= import('../../core/sim/client').then(({ createSim }) => createSim()));
       for (const spot of ranked(spots, 'ice').slice(0, MOST)) {
+        await parked();
         if (mine !== newest) return;
         if (done.has(spot) || !spot.stand.ice || spot.back.ice === NOWHERE) continue;
         const { road, setup } = iceQuestion(spot, driving);

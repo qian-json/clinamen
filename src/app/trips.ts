@@ -13,6 +13,7 @@ import { keepHills, readAddress, writeAddress } from './route/address';
 import { openCurve, realCurve, type Spot } from './route/spots';
 import type { Table, TableChoice, TableVisit } from './table/table';
 import type { Choices } from './ui/choices';
+import { someone } from './ui/parked';
 import { quiet } from './ui/quiet';
 import { units } from './units';
 
@@ -276,6 +277,7 @@ export function createTrips(options: TripOptions): Trips {
 
   /** A part of the page couldn't be fetched, so they stay where they are, or go back to the map if that was never reached. */
   async function stepBack(): Promise<void> {
+    someone.driving = false;
     fuelled = laid = null;
     if (here.place !== 'table') {
       const made = await table?.then(({ table }) => table, () => null);
@@ -289,6 +291,7 @@ export function createTrips(options: TripOptions): Trips {
   }
 
   async function step(next: Want): Promise<void> {
+    someone.driving = false;
     if (next.place === 'map') {
       if (here.place === 'drive') {
         map.rest(false);
@@ -311,6 +314,7 @@ export function createTrips(options: TripOptions): Trips {
 
   async function startDrive(visit: TableVisit): Promise<void> {
     if (here.place === 'map') options.onCloud(true);
+    someone.driving = true;
     const made = await getDrive();
     await fuel(visit, made);
     fuelled = null;

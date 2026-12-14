@@ -7,6 +7,7 @@ import { iceLimit } from '../../core/road/curves';
 import { flatGrid, TILE_UNITS, toLatLon, toUnits, type LatLon, type Point } from '../../core/road/geo';
 import { pickRoad } from '../../core/road/pick';
 import { loadTile, type RoadLine } from '../../core/road/tiles';
+import { parked } from '../ui/parked';
 import { awayFrom, PACE, whole, type WholeRoad } from './wholeRoad';
 
 /** Squares at this level hold every street, and nine of them cover about six miles across. */
@@ -114,6 +115,7 @@ export async function roadsWithCurves(place: LatLon, found: (road: WholeRoad) =>
   let next = 0;
   const check = async () => {
     while (next < spots.length && roads.length < ENOUGH && !signal.aborted) {
+      await parked();
       const at = toLatLon(spots[next++]);
       if (roads.some((road) => awayFrom(road, at) < 60)) continue;
       const road = await pickRoad(at.lat, at.lon, { within: 30, signal }).catch(() => null);
