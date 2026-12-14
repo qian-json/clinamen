@@ -3,7 +3,7 @@
 Everyone says to slow down before a curve. The advice we found doesn't say how far before. This site shows you: on a road you really drive, in your car, on a dry day or in rain, gravel, snow or ice.
 
 1. **Find your road.** Search a town or a street. A yellow sign stands where you'd start slowing down for each curve. Turn the dial and the signs walk back up the road.
-2. **Set it up.** Your curve lifts out of the map onto a wooden board. Set your speed, the road, your car and your tyres, and watch the sign move.
+2. **Set it up.** Your curve lifts out of the map onto a wooden board. Set your speed, the road, your car and your tires, and watch the sign move.
 3. **Drive it.** Slow down at the sign and you make it. If you slide off, time runs back to the spot where nothing could have saved it.
 
 ## Run it
@@ -19,10 +19,10 @@ There's no server, key or account. `dist` works on any static host.
 
 ## How the answer is found
 
-- A small car model drives the real curve: weight moving onto the front wheels, tyres that share their grip between braking and turning, hills when the road has them.
+- A small car model drives the real curve: weight moving onto the front wheels, tires that share their grip between braking and turning, hills when the road has them.
 - The driver is an ordinary one. They get 2.5 seconds to notice the sign, then slow down gently to a speed that feels normal in the curve. It also has to work if they're late and the road is worse than usual.
-- What moves the sign most is speed and the road, then the tyres. The size of the car hardly matters: a heavier car needs more push to stop, but also presses its tyres down harder.
-- The spot where it was too late comes from a search through hundreds of ways to drive, plus a proof that not even an ideal car could have stayed on after it.
+- What moves the sign most is speed and the road, then the tires. The size of the car hardly matters: a heavier car needs more push to stop, but also presses its tires down harder.
+- "You'd already crashed here" is painted where a proof says that not even an ideal car with the same grip could have stayed in its lane from there on.
 
 ## Checked against real signs
 
