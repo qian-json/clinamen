@@ -34,6 +34,7 @@ describe('taking the wheel', () => {
     const straightOn = takeWheel(road, start, setup);
     for (let i = 0; i < 600; i++) straightOn.drive({ steer: 0, brake: 0, gas: 0 }, 1 / 60);
     expect(straightOn.outcome).toBe('lost');
+    expect(straightOn.ending).toBe('left');
     expect(straightOn.record().leftLaneAt).not.toBeNull();
 
     const slow = { speed: 6, grip: 0.12 };
@@ -41,7 +42,24 @@ describe('taking the wheel', () => {
     for (let i = 0; i < 600 && !stopper.over; i++) stopper.drive({ steer: 0, brake: 1, gas: 0 }, 1 / 60);
     expect(stopper.over).toBe(true);
     expect(stopper.outcome).toBe('saved');
+    expect(stopper.ending).toBe('stopped');
     expect(stopper.state.u).toBe(0);
+  });
+
+  it('tells making it round from stopping short', () => {
+    const easy = { speed: 8, grip: 0.8 };
+    const round = takeWheel(road, startState(road, easy), easy);
+    expect(round.ending).toBeNull();
+    const hands = ordinaryDriver(road, 8);
+    const ask = { steer: 0, brake: 0, gas: 0 };
+    for (let i = 0; i < 4000 && round.outcome === 'driving'; i++) {
+      const { x, y, psi, u, v, r, steer, brake, gas, s, n } = round.state;
+      const k = Math.round(s / road.ds);
+      hands(Float64Array.of(x, y, psi, u, v, r, steer, brake, gas, s, n, 0, 0), psi - road.psi[Math.min(k, road.n - 1)], i / 100, 0.01, ask);
+      round.drive(ask, 0.01);
+    }
+    expect(round.outcome).toBe('saved');
+    expect(round.ending).toBe('cleared');
   });
 
   it('keeps one clock: a drive counts from its own start, and joining two adds up', () => {

@@ -1,11 +1,14 @@
 import type { BrakeBy, BrakeOptions } from './brakeBy';
-import type { FromWorker, Kind, Port, Questions, ToWorker } from './serve';
-import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup } from './types';
+import { serve, type FromWorker, type Kind, type Port, type Questions, type ToWorker } from './serve';
+import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup, SlowDown } from './types';
 
 /**
  * The engine, off the main thread. Each call gives a promise. The newest question of each kind wins: one
  * that was still waiting, or a slow one that was running, gives `null` right away. So while a slider
  * moves, just ask every time and skip the nulls.
+ *
+ * If the worker can't start or never says a word, the same work is done on the page instead. Slower to scroll, but
+ * nobody is left waiting for an answer that isn't coming.
  *
  * `crash`, `futures` and `roughChance` are quick, so one that's already running still delivers. That way
  * the picture keeps up during a drag instead of waiting for it to end. Answers always arrive in order.
@@ -13,6 +16,8 @@ import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup } from 
 export interface Sim {
   /** What an ordinary driver does, starting `from` metres along the road at the chosen speed. */
   crash(road: Road, setup: Setup, from?: number): Promise<Drive | null>;
+  /** Where an ordinary driver should start to slow down for the road's curve. `roughSlowDown` gives nearly the same at once. */
+  slowDown(road: Road, setup: Setup): Promise<SlowDown | null>;
   lastChance(road: Road, drive: Drive, setup: Setup): Promise<LastChance | null>;
   /** The same question answered two or three times faster, for while a slider moves. Ask `lastChance` when it stops. */
   roughChance(road: Road, drive: Drive, setup: Setup): Promise<LastChance | null>;
@@ -38,22 +43,45 @@ interface Job {
 const startWorker = (): WorkerLike =>
   new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as unknown as WorkerLike;
 
-export function createSim(start: () => WorkerLike = startWorker): Sim {
-  // A worker each, opened when first needed, so a long search never holds up a drag and a brake map never
-  // holds up a last chance.
-  const quick = createLane(start, false);
-  const slow = createLane(start, true);
-  const maps = createLane(start, true);
+/** Longest wait for a worker's first word, milliseconds. A slow phone on a slow network needs a couple of seconds. */
+const PATIENCE = 5000;
+
+/** The worker's code, running here on the page. */
+function onThisPage(): WorkerLike {
+  const { port1, port2 } = new MessageChannel();
+  serve(port2 as unknown as Port);
+  return {
+    postMessage: (message) => port1.postMessage(message),
+    get onmessage() {
+      return port1.onmessage as Port['onmessage'];
+    },
+    set onmessage(listen) {
+      port1.onmessage = listen;
+    },
+    terminate() {
+      port1.close();
+      port2.close();
+    },
+  };
+}
+
+export function createSim(start: () => WorkerLike = startWorker, patience = PATIENCE): Sim {
+  // A worker each, opened when first needed, so a long search never holds up a drag, and neither a sign nor a
+  // brake map holds up a last chance.
+  const quick = createLane(start, false, patience);
+  const slow = createLane(start, true, patience);
+  const signs = createLane(start, true, patience);
 
   return {
     crash: (road, setup, from = 0) => quick.ask('crash', road, { setup, from }),
+    slowDown: (road, setup) => signs.ask('slowDown', road, { setup }),
     roughChance: (road, drive, setup) => quick.ask('roughChance', road, { drive, setup }),
     futures: (road, state, setup, count, known) => quick.ask('futures', road, { state, setup, count, known }),
     lastChance: (road, drive, setup) => slow.ask('lastChance', road, { drive, setup }),
     findWayOut: (road, state, setup) => slow.ask('findWayOut', road, { state, setup }),
-    brakeMap: (road, speeds, grip, options = {}) => maps.ask('brakeMap', road, { speeds, grip, options }),
+    brakeMap: (road, speeds, grip, options = {}) => signs.ask('brakeMap', road, { speeds, grip, options }),
     dispose() {
-      for (const lane of [quick, slow, maps]) lane.dispose();
+      for (const lane of [quick, slow, signs]) lane.dispose();
     },
   };
 }
@@ -65,8 +93,11 @@ const ROADS_KEPT = 8;
  * One worker that does one job at a time, with at most one job of each kind waiting. `interrupt` says
  * whether a new question stops a running one of the same kind.
  */
-function createLane(start: () => WorkerLike, interrupt: boolean) {
+function createLane(start: () => WorkerLike, interrupt: boolean, patience: number) {
   let worker: WorkerLike | null = null;
+  let waking: ReturnType<typeof setTimeout> | undefined;
+  /** True once a worker has let us down. From then on this lane's work happens on the page. */
+  let here = false;
   let running: Job | null = null;
   let nextId = 1;
   const queue: Job[] = [];
@@ -75,25 +106,44 @@ function createLane(start: () => WorkerLike, interrupt: boolean) {
   const send = (message: ToWorker): void => worker?.postMessage(message);
 
   function open(): void {
-    const mine = (worker = start());
+    let mine: WorkerLike;
+    try {
+      mine = here ? onThisPage() : start();
+    } catch {
+      here = true;
+      mine = onThisPage();
+    }
+    worker = mine;
     mine.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+      clearTimeout(waking);
       const job = running;
-      if (!job || job.id !== data.id) return;
+      if ('hello' in data || !job || job.id !== data.id) return;
       running = null;
       if ('error' in data) job.reject(new Error(data.error));
       else job.resolve(data.answer as never);
       runNext();
     };
-    // A worker that failed won't answer again, so the next question gets a new one.
-    mine.onerror = () => {
-      if (worker !== mine) return;
-      for (const job of close()) job.reject(new Error('The simulation worker could not run.'));
+    if (here) return;
+    const giveUp = (): void => {
+      if (worker === mine) moveHere();
     };
+    mine.onerror = giveUp;
+    waking = setTimeout(giveUp, patience);
+  }
+
+  /** The worker isn't coming, so do what it was asked to do on the page. */
+  function moveHere(): void {
+    here = true;
+    queue.push(...close());
+    if (queue.length === 0) return;
+    open();
+    runNext();
   }
 
   /** Let go of the worker. Returns the jobs it never finished. */
   function close(): Job[] {
     const unfinished = running ? [running, ...queue] : [...queue];
+    clearTimeout(waking);
     running = null;
     queue.length = 0;
     roadIds.clear();

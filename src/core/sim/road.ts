@@ -190,7 +190,7 @@ function directions(x: Float64Array, y: Float64Array): { cos: Float64Array; sin:
 
 /**
  * The same road with a longer straight in front, for asking "what if you came at this curve from
- * further back?". The straight carries on in the direction the road starts.
+ * further back?". The straight carries on in the direction the road starts, and up or down the same hill.
  */
 export function extendBack(road: Road, metres: number): Road {
   const extra = Math.ceil(metres / road.ds);
@@ -199,11 +199,13 @@ export function extendBack(road: Road, metres: number): Road {
   const longer = emptyRoad(road.n + extra, road.ds, road.lane);
   const cos = Math.cos(road.psi[0]);
   const sin = Math.sin(road.psi[0]);
+  const near = Math.min(road.n - 1, Math.round(40 / road.ds));
+  const rise = (road.z[near] - road.z[0]) / (near * road.ds);
   for (let i = 0; i < extra; i++) {
     const back = (extra - i) * road.ds;
     longer.x[i] = road.x[0] - back * cos;
     longer.y[i] = road.y[0] - back * sin;
-    longer.z[i] = road.z[0];
+    longer.z[i] = road.z[0] - back * rise;
     longer.psi[i] = road.psi[0];
   }
   longer.x.set(road.x, extra);

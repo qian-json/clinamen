@@ -1,11 +1,14 @@
 export * from './types';
 export * from './units';
 export * from './surfaces';
-export { CAR, DT, step } from './car';
+export { DT, step } from './car';
+export { CAR, machineFor, type Machine } from './machine';
 export { extendBack, findCurves, LANE, makeCurve, roadFromPoints, roadLength, type CurveOptions, type FoundCurve, type PointOptions } from './road';
 export { LINE, overLine, project, VERGE } from './track';
-export { cruiseGas, driveSeconds, run, startState, stateAt, type Ask, type Hands, type RunOptions } from './drive';
-export { driveWith, ordinaryDriver, splice, type Driver } from './driver';
+export { cruiseGas, driveSeconds, holdSpeed, run, startState, stateAt, type Ask, type Hands, type RunOptions } from './drive';
+export { carefulDriver, driveWith, ordinaryDriver, splice, type Driver } from './driver';
+export { roughSlowDown, slowDown } from './slowDown';
+export { sensibleDriver } from './goodRun';
 export { findCrash, runUp } from './runUp';
 export { takeWheel, type Player } from './player';
 export { replayPlan } from './plan';

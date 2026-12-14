@@ -5,8 +5,11 @@ import { improve } from '../src/core/sim/improve';
 import { Random } from '../src/core/sim/random';
 import { makeCurve, roadLength } from '../src/core/sim/road';
 import { findWayOut } from '../src/core/sim/search';
-import { centreRoom, project } from '../src/core/sim/track';
-import type { CarState, Road } from '../src/core/sim/types';
+import { machineFor } from '../src/core/sim/machine';
+import { centreRoom, project, trackOf } from '../src/core/sim/track';
+import type { CarSpec, CarState, Road } from '../src/core/sim/types';
+import { STARTERS } from '../src/core/cars';
+import { tilted } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });
@@ -20,9 +23,10 @@ const DT = 0.01;
 const PIECES = 12;
 
 /** One ideal drive. The numbers say where to be across the lane, piece by piece, and all spare grip brakes. */
-function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array): { worst: number; path: CarState[] } {
+function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array, body?: CarSpec): { worst: number; path: CarState[] } {
   const full = grip * 9.81;
-  const room = centreRoom(road.lane);
+  const room = centreRoom(road.lane, machineFor(body));
+  const { pullX, pullY } = trackOf(road);
   const end = Math.min(road.curve.end + 10, roadLength(road) - 5);
   const path: CarState[] = [];
   const car = { ...start };
@@ -48,8 +52,8 @@ function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array):
 
     const cos = Math.cos(car.psi);
     const sin = Math.sin(car.psi);
-    const ax = -slow * cos - turn * sin;
-    const ay = -slow * sin + turn * cos;
+    const ax = -slow * cos - turn * sin + pullX[here];
+    const ay = -slow * sin + turn * cos + pullY[here];
     const vx = car.u * cos + DT * ax;
     const vy = car.u * sin + DT * ay;
     car.x += DT * (car.u * cos + 0.5 * DT * ax);
@@ -62,14 +66,14 @@ function idealDrive(road: Road, start: CarState, grip: number, p: Float64Array):
 }
 
 /** The best ideal drive found from here, or null when none stays in the lane. */
-function idealWayOut(road: Road, start: CarState, grip: number): CarState[] | null {
+function idealWayOut(road: Road, start: CarState, grip: number, body?: CarSpec): CarState[] | null {
   let found: CarState[] | null = null;
   const spread = new Float64Array(PIECES + 3).fill(0.35);
   for (let seed = 1; seed <= 2 && !found; seed++) {
     const guess = new Float64Array(PIECES + 3);
     guess[PIECES + 2] = 0.3 * seed;
     improve((p) => {
-      const { worst, path } = idealDrive(road, start, grip, p);
+      const { worst, path } = idealDrive(road, start, grip, p, body);
       if (worst <= 0) found = path;
       return worst;
     }, guess, spread, 2000, new Random(seed));
@@ -77,46 +81,86 @@ function idealWayOut(road: Road, start: CarState, grip: number): CarState[] | nu
   return found;
 }
 
+/**
+ * The closest to the curve that something still works, in metres before it: for the proof, for the ideal car, and for
+ * our own. Plus the ideal drive that only just worked, so every moment along it is a hard one for the proof.
+ */
+function duel(road: Road, speed: number, grip: number, car?: CarSpec, close = 0.25) {
+  const lead = road.curve.start;
+  const at = (before: number): CarState => startState(road, { speed, grip, car }, 0.25 * Math.round(4 * (lead - before)));
+  const moved = (before: number): CarState => {
+    const start = at(before);
+    const back = lead - before - start.s;
+    return { ...start, x: start.x + back, s: start.s + back };
+  };
+  const latest = (works: (before: number) => boolean): number => {
+    let no = 0;
+    let yes = lead - 1;
+    while (yes - no > close) {
+      const middle = (no + yes) / 2;
+      if (works(middle)) yes = middle;
+      else no = middle;
+    }
+    return yes;
+  };
+  let path: CarState[] = [];
+  const ideal = latest((before) => {
+    const found = idealWayOut(road, moved(before), grip, car);
+    if (found) path = found;
+    return found !== null;
+  });
+  const proof = latest((before) => !isHopeless(road, moved(before), grip, car));
+  return { proof, ideal, path, ours: () => latest((before) => findWayOut(road, moved(before), { speed, grip, car }).savable) };
+}
+
 describe('the proof against an ideal car', () => {
   for (const [mph, grip, radius, angleDeg] of [
     [25, 0.12, 80, 90], [29, 0.12, 80, 90], [60, 0.8, 80, 90], [26, 0.43, 22, 86], [24, 0.14, 38, 86], [53, 0.21, 168, 63],
   ]) {
     it(`is never beaten, and is close: ${mph} mph, grip ${grip}, radius ${radius} m`, () => {
-      const lead = 120;
-      const road = makeCurve({ radius, angleDeg, lead, left: radius !== 38 });
+      const road = makeCurve({ radius, angleDeg, lead: 120, left: radius !== 38 });
       const speed = mph * 0.44704;
-      const at = (before: number): CarState => {
-        const start = startState(road, { speed, grip });
-        return { ...start, x: lead - before, s: lead - before };
-      };
-      /** Closest to the curve, in metres, that something still works. */
-      const latest = (works: (before: number) => boolean): number => {
-        let no = 0;
-        let yes = lead - 1;
-        while (yes - no > 0.25) {
-          const middle = (no + yes) / 2;
-          if (works(middle)) yes = middle;
-          else no = middle;
-        }
-        return yes;
-      };
-
-      let path: CarState[] = [];
-      const ideal = latest((before) => {
-        const found = idealWayOut(road, at(before), grip);
-        if (found) path = found;
-        return found !== null;
-      });
-      const proof = latest((before) => !isHopeless(road, at(before), grip));
-      const car = latest((before) => findWayOut(road, at(before), { speed, grip }).savable);
-
+      const { proof, ideal, ours, path } = duel(road, speed, grip);
       // The order has to be: our car gives up first, then the ideal car, and only then does the proof speak.
-      expect(car).toBeGreaterThan(ideal);
+      expect(ours()).toBeGreaterThan(ideal);
       expect(ideal).toBeGreaterThanOrEqual(proof - 0.25);
       expect((ideal - proof) / speed).toBeLessThan(0.5);
-      // This drive only just worked, so every moment along it is a hard one for the proof.
       expect(path.length).toBeGreaterThan(5);
       for (const moment of path) expect(isHopeless(road, moment, grip)).toBe(false);
     });
   }
+
+  // Grip under the slope, as in the last one, means the car can't even stand still.
+  for (const [mph, grip, radius, rise] of [
+    [29, 0.12, 80, -0.05], [29, 0.12, 80, 0.06], [45, 0.28, 80, -0.1], [60, 0.8, 60, -0.1], [30, 0.06, 100, -0.08],
+  ]) {
+    it(`is never beaten on a hill: ${mph} mph, grip ${grip}, radius ${radius} m, ${rise * 100}%`, () => {
+      const road = tilted(makeCurve({ radius, angleDeg: 80, lead: 160, left: true }), rise);
+      const speed = mph * 0.44704;
+      const { proof, ideal, path } = duel(road, speed, grip, undefined, 0.5);
+      expect(ideal).toBeGreaterThanOrEqual(proof - 0.5);
+      // A hill makes it vaguer, so it speaks up later, but still before the curve.
+      expect(proof).toBeGreaterThan(0.5);
+      for (const moment of path) expect(isHopeless(road, moment, grip)).toBe(false);
+    });
+  }
+
+  it('is never beaten where the hill changes on the way', () => {
+    const road = makeCurve({ radius: 70, angleDeg: 100, lead: 140, left: false });
+    road.z.forEach((_, i) => (road.z[i] = 5 * Math.sin(i / 45)));
+    const { proof, ideal, path } = duel(road, 12.5, 0.16, undefined, 0.5);
+    expect(ideal).toBeGreaterThanOrEqual(proof - 0.5);
+    for (const moment of path) expect(isHopeless(road, moment, 0.16)).toBe(false);
+  });
+
+  it('holds for a narrow car and a wide truck, each in its own room', () => {
+    const road = makeCurve({ radius: 80, angleDeg: 90, lead: 120, left: true });
+    const found = [STARTERS[0].spec, STARTERS[3].spec].map((car) => {
+      const { proof, ideal, ours } = duel(road, 12.5, 0.12, car);
+      expect(ours()).toBeGreaterThan(ideal);
+      expect(ideal).toBeGreaterThanOrEqual(proof - 0.25);
+      return proof;
+    });
+    expect(found[1]).toBeGreaterThan(found[0]);
+  });
 });

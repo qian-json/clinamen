@@ -1,9 +1,9 @@
-import { CAR } from './car';
 import { stateAt } from './drive';
 import { improve } from './improve';
+import { machineFor } from './machine';
 import { Random } from './random';
 import { centreRoom, trackOf, type Track } from './track';
-import type { CarState, Drive, Road } from './types';
+import type { CarSpec, CarState, Drive, Road } from './types';
 import { G } from './units';
 
 /**
@@ -32,6 +32,16 @@ import { G } from './units';
  * If every pair of spots in the lane scores more than that, no path visits the lane at both moments.
  * Any w1, w2, t1, t2 that pass are a valid proof, so we can search for them freely: a poor search can only
  * miss a proof, never invent one. Every rounding below goes against the claim.
+ *
+ * ON A HILL the road pulls the car along as well, so three things change:
+ * - Coasting means rolling under one steady pull, g0, so the circle is centred on x + v t + 1/2 g0 t². The real
+ *   pull changes along the road. Its biggest difference from g0, over all the road the car could have reached,
+ *   is added to the push. That holds for any g0. We take the middle of the pulls on that stretch.
+ * - Step 2 compares with a car that rolls freely downhill instead of one that keeps speed V. Where a drive is
+ *   faster than that, rolling freely down the same path needs no push along it and less sideways. So speeds
+ *   up to V² + 2 g x the drop ahead are allowed for, instead of V.
+ * - Holding still, or straight, across the pull takes up to the pull itself, so the push is never taken as less.
+ * The proof gets weaker on a hill with bends, never wrong.
  */
 interface Scene {
   track: Track;
@@ -40,6 +50,9 @@ interface Scene {
   vx: number;
   vy: number;
   speed: number;
+  /** The fastest it ever needs to go from here, and the most a hill can speed it up, m/s². The same speed and 0 on a flat road. */
+  top: number;
+  steepest: number;
   s: number;
   /** Strongest push the ideal car has, m/s². */
   push: number;
@@ -50,16 +63,29 @@ interface Scene {
   sag: number;
 }
 
-function sceneOf(track: Track, state: CarState, grip: number): Scene {
+function sceneOf(track: Track, state: CarState, grip: number, car?: CarSpec): Scene {
   const { road } = track;
+  const machine = machineFor(car);
   const cos = Math.cos(state.psi);
   const sin = Math.sin(state.psi);
   const speed2 = state.u * state.u + state.v * state.v;
   let tightest = 0;
   for (let i = 0; i < road.n; i++) tightest = Math.max(tightest, Math.abs(road.kappa[i]));
-  // A body turned slightly in a tight bend can sit a hair farther out than one that's straight: half the
-  // bend squared, worked out from `overLine`. The rest covers the moments between two time steps.
-  const room = centreRoom(road.lane) + 0.005 + 0.6 * tightest * tightest;
+  // A body turned slightly in a tight bend can sit a hair farther out than one that's straight: for the usual
+  // car half the bend squared, worked out from `overLine`. The rest covers the moments between two time steps.
+  const hair = (0.6 * (machine.width * Math.max(machine.nose, machine.tail) ** 2)) / (1.85 * 2.4 ** 2);
+  const room = centreRoom(road.lane, machine) + 0.005 + hair * tightest * tightest;
+  const stretch = 1 / Math.max(0.5, 1 - tightest * room);
+  let top2 = speed2;
+  let steepest = 0;
+  if (track.hilly) {
+    const last = Math.min(road.n - 1, Math.ceil(track.clearAt / road.ds) + 1);
+    for (let i = Math.max(0, Math.floor(state.s / road.ds) - 1); i <= last; i++) {
+      const pull = Math.hypot(track.pullX[i], track.pullY[i]);
+      steepest = Math.max(steepest, pull);
+      if (track.grade[i] < 0) top2 += 2 * pull * road.ds * (1 + tightest * room);
+    }
+  }
   return {
     track,
     x: state.x,
@@ -67,24 +93,71 @@ function sceneOf(track: Track, state: CarState, grip: number): Scene {
     vx: state.u * cos - state.v * sin,
     vy: state.u * sin + state.v * cos,
     speed: Math.sqrt(speed2),
+    top: Math.sqrt(top2),
+    steepest,
     s: state.s,
-    push: (grip * G + CAR.air * speed2) * 1.001,
+    push: (Math.max(grip * G, steepest) + machine.air * top2) * 1.001,
     room,
-    stretch: 1 / Math.max(0.5, 1 - tightest * room),
+    stretch,
     sag: (road.ds * road.ds * tightest) / 6 + 0.001,
   };
+}
+
+/** One steady pull that stands in for the hill up to time t, and how far off the real one can be. */
+interface Hill { x: number; y: number; off: number }
+const FLAT: Hill = { x: 0, y: 0, off: 0 };
+
+/** Most metres of road the car needs to have covered after t seconds. */
+const reachable = ({ speed, top, steepest, stretch }: Scene, t: number): number =>
+  Math.min(top * t, speed * t + 0.5 * steepest * t * t) * stretch;
+
+function hillUntil(scene: Scene, t: number): Hill {
+  const { road, hilly } = scene.track;
+  if (!hilly) return FLAT;
+  const first = Math.max(0, Math.floor(scene.s / road.ds) - 2);
+  let last = Math.min(road.n - 1, Math.ceil((scene.s + reachable(scene, t)) / road.ds) + 2);
+  let hill = hillOver(scene.track, first, last);
+  // Nobody has to back up, so at time t the car is further along than it ever was. The circle itself says how far
+  // along that can be, and a shorter stretch of road gives a steadier pull and so a smaller circle.
+  for (let again = 0; again < 2; again++) {
+    const cx = scene.x + scene.vx * t + 0.5 * hill.x * t * t;
+    const cy = scene.y + scene.vy * t + 0.5 * hill.y * t * t;
+    const near = 0.5 * (scene.push + hill.off) * t * t + scene.room + road.ds;
+    let i = last;
+    while (i > first && Math.hypot(road.x[i] - cx, road.y[i] - cy) > near) i--;
+    if (i + 2 >= last) break;
+    last = i + 2;
+    hill = hillOver(scene.track, first, last);
+  }
+  return hill;
+}
+
+/** The middle of all the pulls between two points on the road, and the most any of them is off from it. */
+function hillOver({ pullX, pullY }: Track, first: number, last: number): Hill {
+  let [lowX, highX, lowY, highY] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let i = first; i <= last; i++) {
+    lowX = Math.min(lowX, pullX[i]);
+    highX = Math.max(highX, pullX[i]);
+    lowY = Math.min(lowY, pullY[i]);
+    highY = Math.max(highY, pullY[i]);
+  }
+  const x = (lowX + highX) / 2;
+  const y = (lowY + highY) / 2;
+  let off = 0;
+  for (let i = first; i <= last; i++) off = Math.max(off, Math.hypot(pullX[i] - x, pullY[i] - y));
+  return { x, y, off: 1.001 * off };
 }
 
 /**
  * Lowest value of w.p over every spot in the lane the car could be in at time t, measured from where it
  * would have coasted. Infinity when there is no such spot, which is a proof all by itself.
  */
-function lowestInLane(scene: Scene, t: number, wx: number, wy: number): number {
+function lowestInLane(scene: Scene, hill: Hill, t: number, wx: number, wy: number): number {
   const { road, cos, sin } = scene.track;
-  const cx = scene.x + scene.vx * t;
-  const cy = scene.y + scene.vy * t;
-  const near = 0.5 * scene.push * t * t + scene.room + road.ds;
-  const along = scene.speed * t * scene.stretch + road.ds;
+  const cx = scene.x + scene.vx * t + 0.5 * hill.x * t * t;
+  const cy = scene.y + scene.vy * t + 0.5 * hill.y * t * t;
+  const near = 0.5 * (scene.push + hill.off) * t * t + scene.room + road.ds;
+  const along = reachable(scene, t) + road.ds;
   const first = Math.max(0, Math.floor((scene.s - along) / road.ds));
   const last = Math.min(road.n - 1, Math.ceil((scene.s + along) / road.ds));
   let lowest = Infinity;
@@ -119,23 +192,27 @@ function shortfall(scene: Scene, t1: number, w1x: number, w1y: number, t2: numbe
   const size2 = Math.sqrt(w2x * w2x + w2y * w2y);
   const total = size1 + size2;
   if (total < 1e-9) return Infinity;
-  const lane2 = lowestInLane(scene, t2, w2x, w2y);
-  const lane1 = size1 > 0 ? lowestInLane(scene, t1, w1x, w1y) : 0;
+  const hill = hillUntil(scene, t2);
+  const lane2 = lowestInLane(scene, hill, t2, w2x, w2y);
+  const lane1 = size1 > 0 ? lowestInLane(scene, hill, t1, w1x, w1y) : 0;
   if (lane1 === Infinity || lane2 === Infinity) return -1;
   const midX = w2x * (t2 - t1);
   const midY = w2y * (t2 - t1);
   const reach =
-    scene.push *
+    (scene.push + hill.off) *
     (lengthOver(w1x * t1 + w2x * t2, w1y * t1 + w2y * t2, midX, midY, t1) + lengthOver(midX, midY, 0, 0, t2 - t1));
   return (reach + scene.sag * total - lane1 - lane2) / total + 0.002;
 }
 
 /** True only when it's proven that no car with this grip could stay in the lane from here. */
-export function isHopeless(road: Road, state: CarState, grip: number): boolean {
+export function isHopeless(road: Road, state: CarState, grip: number, car?: CarSpec): boolean {
   const track = trackOf(road);
-  const scene = sceneOf(track, state, grip);
+  const scene = sceneOf(track, state, grip, car);
   if (scene.speed < 1) return false;
-  const latest = (track.clearAt - state.s - road.ds) / (scene.speed * scene.stretch);
+  const ahead = track.clearAt - state.s - road.ds;
+  let latest = ahead / (scene.top * scene.stretch);
+  // On a hill the car doesn't have its top speed from the start, so there's a bit more time.
+  while (track.hilly && reachable(scene, latest + 0.25) < ahead) latest += 0.25;
   if (latest < 0.3) return false;
 
   // One circle at a time first. Keep the most promising moments for the sharper version.
@@ -187,9 +264,10 @@ export function isHopeless(road: Road, state: CarState, grip: number): boolean {
 /** Unit direction from where the car would have coasted to the closest part of the lane. */
 function nearestSpot(scene: Scene, t: number): { x: number; y: number } {
   const { road } = scene.track;
-  const cx = scene.x + scene.vx * t;
-  const cy = scene.y + scene.vy * t;
-  const last = Math.min(road.n - 1, Math.ceil((scene.s + scene.speed * t * scene.stretch) / road.ds) + 1);
+  const hill = hillUntil(scene, t);
+  const cx = scene.x + scene.vx * t + 0.5 * hill.x * t * t;
+  const cy = scene.y + scene.vy * t + 0.5 * hill.y * t * t;
+  const last = Math.min(road.n - 1, Math.ceil((scene.s + reachable(scene, t)) / road.ds) + 1);
   let best = Infinity;
   let x = 1;
   let y = 0;
@@ -212,19 +290,19 @@ function nearestSpot(scene: Scene, t: number): { x: number; y: number } {
  * any later way out would also have been a way out earlier, so halving the gap works. From the frame
  * where the car has left the lane it's hopeless by definition. Null for a drive that never leaves.
  */
-export function hopelessFrame(road: Road, drive: Drive, grip: number, after = 0): number | null {
+export function hopelessFrame(road: Road, drive: Drive, grip: number, after = 0, car?: CarSpec): number | null {
   if (drive.leftLaneAt === null) return null;
   let no = after - 1;
   let yes = Math.min(drive.frames - 1, Math.ceil(drive.leftLaneAt / drive.dt - 1e-6));
   while (yes - no > 1) {
     const middle = (no + yes) >> 1;
-    if (isHopeless(road, stateAt(drive, middle), grip)) yes = middle;
+    if (isHopeless(road, stateAt(drive, middle), grip, car)) yes = middle;
     else no = middle;
   }
   return yes;
 }
 
-/** Where the ideal car could be after t seconds, for drawing: a circle around where it would coast. */
+/** Where the ideal car could be after t seconds on a flat road, for drawing: a circle around where it would coast. */
 export function idealReach(state: CarState, grip: number, t: number): { x: number; y: number; radius: number } {
   const cos = Math.cos(state.psi);
   const sin = Math.sin(state.psi);

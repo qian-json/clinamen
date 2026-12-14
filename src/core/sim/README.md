@@ -2,10 +2,71 @@
 
 Every number on screen comes from here. No browser code, no 3D code. It runs in a worker, in Node and in tests, and the same question always gets the same answer.
 
+## Where to slow down
+
 ```ts
-import { createSim, makeCurve, mphToMps, stateAt } from '../core/sim';
+import { createSim, gripOn, roughSlowDown, sensibleDriver, driveWith, startState, mphToMps } from '../core/sim';
 
 const sim = createSim();
+const setup = { speed: mphToMps(45), grip: gripOn('snow', 'winter'), surface: 'snow', car: mine.spec };
+show(roughSlowDown(road, setup));            // at once, while a knob turns
+const sign = await sim.slowDown(road, setup); // the full answer. null means a newer question replaced it
+if (sign?.kind === 'slow') {
+  // sign.start: start slowing here. sign.speed: be down to this when the curve begins. sign.tooLate: the last spot.
+  const goodRun = driveWith(road, startState(road, setup, sign.start - 40), setup, sensibleDriver(setup, sign));
+}
+```
+
+All spots are metres along the road, the same as `road.curve.start`.
+
+- **`start` can be below 0.** Then the stretch of road you have is too short: the place to start slowing is that many metres before it begins. `tooLate` can be below 0 for the same reason. Say "you'd already be slowing down here" rather than drawing a sign at 0.
+- **`fine`** means this speed already suits the curve. `speed` is the most that would.
+- **`unsure`** means no spot could be made to work, or only one more than 1.5 km away. It happens on a steep way down on ice, where wet ice can't hold a car at all.
+- **Ice at ordinary speeds often needs more road than there is.** On the 15 built-in roads the place to start is on the stretch we have for 12 of them at 25 mph, 8 at 35 and 1 at 45, because on the slickest ice even gentle earlier bends count. On snow it's 14 of 15 at 45.
+- **`tooLate` equal to `road.curve.start`** means this car would get round without slowing down at all, or that stamping on the brake still works right at the curve.
+- On a straight way to the curve the instant answer and the full one put `start` in the same place. On a winding road the full one can move it earlier, mostly on ice, because braking inside an earlier bend needs more room than the formula thinks.
+
+### How the spot is worked out
+
+A sensible driver, not a perfect one. `sensible.ts` has the numbers.
+
+**Speed for the curve.** Two limits, rounded off where they meet. What feels normal: a side push of 0.26 of your weight up to 20 mph, 0.23 at 27.5 and 0.19 from 35 up. Those are the ball-bank limits US curve signs are set with (16, 14 and 12 degrees [1, 2]). And what the tyres allow: 80% of the grip on the worst day this surface has. On a dry road the first one decides, on ice the second.
+
+**Where to start.** The earlier of two spots:
+
+- *A normal day.* 2.5 seconds to notice and get a foot on the brake, the time US road designers allow [3]. Then slowing at up to 10 ft/s² (3.05 m/s²), which is what US curve warning signs are placed for [2], or 60% of what the tyres and the hill allow when that's less.
+- *A bad day.* The road is as slippery as that surface gets (`least`), they act the whole 2.5 seconds late, and then stamp on the brake. They still have to be down to the curve's speed when it begins.
+
+As a check, the official rule for placing curve signs [2] gives 286 ft for slowing from 45 to 30 mph (our sum, from its 2.5 s and 10 ft/s²). Ours on a dry road is 301 ft, to 28.6 mph.
+
+For a change of only a few mph the 2.5 seconds shrink, down to nothing for no change, so a sign grows out of the curve instead of popping up 40 m away.
+
+The full answer then lets the simulated car drive the bad day, at that spot and at several before it, and moves the spot back if it doesn't stay in its lane. It also checks that this car holds the curve's speed in this very curve. `tooLate` is found the same way on a normal day: the last spot from which stamping on the brake still works.
+
+A sharper bend on the way to the curve counts too, for the tyres only. If it needs slowing for before you're slowing for the curve, the spot moves ahead of it, so on a winding road the answer can jump when a speed first makes an earlier bend matter. On a single curve it never jumps or turns back (`tests/simSlowDown.test.ts` turns every knob).
+
+### What moves it
+
+45 mph, flat curve of 80 m radius. Metres before the curve to start slowing, middle car of the five:
+
+| Tyres | Dry | Rain | Gravel | Snow | Ice |
+| --- | --- | --- | --- | --- | --- |
+| All-season | 92 | 100 | 104 | 145 | 342 |
+| Winter | 92 | 101 | 104 | 121 | 256 |
+| Worn | 92 | 117 | 106 | 165 | 374 |
+| *Speed for the curve, all-season* | 29 mph | 27 | 27 | 23 | 14 |
+
+| Speed | Dry | Rain | Gravel | Snow | Ice |
+| --- | --- | --- | --- | --- | --- |
+| 35 mph | 53 | 58 | 59 | 83 | 210 |
+| 45 mph | 92 | 100 | 104 | 145 | 342 |
+| 60 mph | 162 | 177 | 186 | 261 | 577 |
+
+**The car itself hardly matters.** From small car to pickup the spot moves 0 m on dry, rain, gravel and snow and 6 m out of 342 on ice. `tooLate` moves 1 to 3 m, because a wider body runs out of lane sooner. A heavy car needs more push to slow it but also presses its tyres down harder, and the two cancel. In AAA's wet tests a pickup on new tyres stopped in 198 ft and a family car in 209 [4]. What's under the car matters: worn tyres cost 17 m in rain, winter tyres save 86 m on ice. So put the weight on speed, road and tyres, in that order, and let the car change how it looks, how wide it is and how it drives.
+
+## The crash and the last chance
+
+```ts
 const road = makeCurve({ radius: 80, angleDeg: 90, lead: 40, left: true });
 const setup = { speed: mphToMps(29), grip: 0.12 };
 const drive = await sim.crash(road, setup);                       // null means a newer question replaced it
@@ -13,7 +74,9 @@ const answer = drive && (await sim.lastChance(road, drive, setup)); // t, way, h
 const fan = answer && (await sim.futures(road, stateAt(drive, 20), setup, 120, answer.ways));
 ```
 
-`way` starts at time `t` of the drive. `splice(drive, t / drive.dt, way)` joins the two. To let someone take over, use `takeWheel(road, stateAt(drive, frame), setup)` and call its `drive({ steer, brake, gas }, seconds)` every picture.
+For a drive someone made by hand, `lastChance(road, player.record(), setup)` finds when it became too late, and `stateAt(drive, answer.t / drive.dt).s` is where. It takes the car, the surface and the hills into account. That's the last chance of a perfect driver. `slowDown(...).tooLate` is the ordinary one's, and comes sooner.
+
+`way` starts at time `t` of the drive. `splice(drive, t / drive.dt, way)` joins the two. To let someone take over, use `takeWheel(road, stateAt(drive, frame), setup)` and call its `drive({ steer, brake, gas }, seconds)` every picture. Its `ending` says how it went: `cleared`, `stopped`, `left` or `spun`. Stopping before the curve counts as `saved`, so check for `cleared` before saying someone made it round. `holdSpeed(speed, now, grade)` gives the pedals that keep a speed, up and down hills.
 
 On a real road, ask `findCrash` first. At a high speed an earlier bend can throw the car off before it reaches the curve someone picked, and then the story is about that bend.
 
@@ -24,30 +87,61 @@ const drive = await sim.crash(road, setup, from);    // use this `road` for ever
 
 It only takes about a millisecond, so it can run on every slider move. `runUp(road, setup)` is just the starting spot for the road's own curve. `roughChance` answers faster while a slider moves.
 
+**If the worker doesn't answer.** When it can't start, or hasn't said anything 5 seconds after it was first needed, the same work moves to the page and the waiting questions get their answers there.
+
 **One clock.** Every time in a `Drive` or a `LastChance` counts from that drive's own first frame. Only `CarState.t` keeps counting across drives. So `lastChance(road, player.record(), setup)` counts from the moment the player took over, and `splice(drive, frame, player.record())` gives a drive that counts from the start of the crash. Both are fine to ask about.
 
 ## The car
 
-Both front wheels act as one and both rear wheels act as one. It moves and turns on a flat road in steps of 0.01 s.
+Both front wheels act as one and both rear wheels act as one. It moves in steps of 0.01 s.
 
 - **Grip is one budget.** A tyre carrying load N can push at most `grip x N` in total. If braking uses a share k, turning gets at most `sqrt(1 - k²)` of it.
 - **Sideways push** follows the magic formula, `sin(1.5 atan(y))`, where y grows with how far the tyre points away from where it's going. It peaks, then drops to about 71% once the tyre really slides. On ice the peak comes at about 4 degrees, on a dry road at about 8.
+- **Any car.** `Setup.car` sets the axle distances, weight split, height of the centre of mass, body size and air drag, worked out once per car in `machine.ts`. Turning inertia follows the axle distances. Every car is taken to have brakes and an engine to match its weight. Without a car it's the usual one, and the numbers are the same to the last digit as before cars could be chosen.
 - **Weight moves forward under braking**: `h / wheelbase x slowing`, so the front gains grip and the rear loses it.
 - **Anti-lock brakes** hold braking at 98% of the grip, which leaves about a fifth for steering. The pedal asks for a set slowing (full is 10 m/s²), so a foot that's normal on a dry road asks for far too much on ice.
 - **Hands and feet take time**: the front wheels turn at most 0.7 rad/s, and a pedal takes 0.2 s.
-- Air drag, rolling drag and engine braking are in. Past the shoulder, deeper and deeper snow pushes back on each axle.
+- Air drag, rolling drag and engine braking are in. Past the shoulder, deeper and deeper snow pushes back on each axle, or grass and dirt, which hold far less.
+- **Hills** pull the car along the road. The slope is read from the heights over 40 m and never taken as steeper than 10%.
 
 Each step moves the car exactly as a point under constant push would move. That keeps it from gaining energy, and it makes the proof below hold for the simulated car with no rounding to excuse.
 
+## Roads and tyres
+
+| | Grip | On a day like that | Why |
+| --- | --- | --- | --- |
+| Dry | 0.8 | 0.7 to 0.9 | Dry concrete measured 0.77 to 1.01 [5]. Finland's road-safety agency counts on 9 m/s², about 0.92 [6]. |
+| Rain | 0.55 | 0.4 to 0.65 | 12 sets of new all-season tyres on 1 mm of water: 209 ft from 60 mph for a car is 0.58, and 0.51 to 0.54 sideways [4]. |
+| Gravel | 0.5 | 0.4 to 0.6 | See below. Was 0.45. |
+| Snow | 0.28 | 0.2 to 0.35 | Packed snow at -6 °C: 0.35 braking, 0.38 cornering [7]. Another study: 0.10 to 0.30 on snow and ice together [8]. We stay under the first. |
+| Ice | 0.12 | 0.06 to 0.18 | 0.09 on bare ice at -6 °C [7], 0.06 to 0.13 worked out from stops on glare ice [9], 0.15 used by [6]. 0.12 is at the kind end of what was measured, which is why the sign plans for 0.06. |
+
+| Tyres, next to all-season | Dry | Rain | Gravel | Snow | Ice |
+| --- | --- | --- | --- | --- | --- |
+| Winter | 0.93 | 0.95 | 1 | 1.3 | 1.4 |
+| Worn to about 4/32 inch | 1 | 0.7 | 0.95 | 0.85 | 0.9 |
+
+- **Worn in rain** is well measured: 43% longer stops and a third less side grip [4]. Was 0.75.
+- **Winter on snow**: 35% shorter stops would be 1.54 [10]. In one small test new winter tyres stopped in 27 m and new all-seasons in 31 m, which is 1.15 [11]. 1.3 is between them.
+- **Winter on ice** is the least certain. One study found winter and all-season tyres "very similar" on smooth ice, and that temperature alone changes grip about twofold [8]. Two shop tests we only saw quoted came out at 1.5 and 1.9. With 1.4, winter tyres get 0.17, close to the 0.165 worked out from stops on a frozen lake. Was 1.3.
+- **Worn on snow**: all-seasons worn 75% stopped in over 34 m where new ones took 31 m, about 0.9 [11]. We take a bit less. Was 0.75, which was too harsh.
+- **Winter on dry and wet roads**: a test found they brake a bit worse than all-seasons [12]. 0.93 and 0.95 are our guesses at how much. So are the gravel column and worn tyres on ice.
+
+**Gravel** is more than a number. In NHTSA's tests of nine cars, loose gravel was the one surface where anti-lock brakes made stops longer, by 27% on average [13], and another study found the same every time [14]. A locked wheel piles up stones in front of it. NHTSA's locked-wheel stops on graded gravel came out at 0.59 to 0.66 (we only saw that quoted). Taking off the 27% leaves 0.46 to 0.52. So the model has 0.5, anti-lock brakes that reach 92% of it, tyres that slide 60% further before they push their hardest, and lose little by sliding on. The last two are our estimates.
+
+**Beside the road** there's snow in winter, as before, and otherwise grass and dirt with a steady drag of 1.2 m/s² and 25 to 50% less grip than the road. Those are estimates too. They only decide where a car that's already off ends up.
+
 ## The ordinary driver
 
-Looks about a second ahead and steers for the middle of the lane, as they learned on dry roads. Nobody tells them the grip. When the car turns less than the wheel promises and slips outward toward an edge that's close, for 0.35 s, they steer more, lift, and 0.3 s later stamp on the brake. They never slow down on purpose, because "what if you take it at this speed?" is the question.
+Looks about a second ahead and steers for the middle of the lane, as they learned on dry roads. Nobody tells them the grip. When the car turns less than the wheel promises and slips outward toward an edge that's close, for 0.35 s, they steer more, lift, and 0.3 s later stamp on the brake. They never slow down on purpose, because "what if you take it at this speed?" is the question. On a hill they use the pedals to hold their speed.
+
+`carefulDriver(grip)` is the same person when they know the road is slippery: they look further ahead, up to 1.6 s on ice, steer more softly and don't panic. The slowing-down answers use that one. The ordinary one starts to weave on the slickest ice in long curves, however slow they go.
 
 ## What "saved" means
 
-1. The whole 4.5 m by 1.85 m body stays in the lane the entire time. It may reach 0.15 m past the edge, about the width of a painted line.
+1. The whole body, 4.5 m by 1.85 m for the usual car, stays in the lane the entire time. It may reach 0.15 m past the edge, about the width of a painted line.
 2. It doesn't spin.
-3. It ends well: stopped, or past the curve in control.
+3. It ends well: stopped, or past the curve in control. On a hill the tyres must be able to hold it there.
 
 A way out is only reported after that full drive has been recorded and checked.
 
@@ -63,9 +157,11 @@ Plans also hold a little gas while braking, about 8% of the pedal on ice. That c
 
 To test the proof, we let the ideal car try to beat it. On 40 random curves it never did. Its own last chance came 0.15 s before the proof in the middle case and 1.1 s in the worst, on a wide, gentle curve. `tests/simBound.test.ts` repeats this on six curves. Most of the rest is real: a car can't change its push in an instant the way a point can.
 
+**The proof on a hill.** The pull of the hill is added to the circle: it's centred on where the car would roll, and grows by however much the pull can differ over the road it could reach. The car may also get faster than it is now, up to what the drop ahead can add. All of that only makes the proof more careful, so on a way down the gap between the two answers grows. At 28 mph on grip 0.14, 80 m radius: 0.2 s on the flat, 0.6 s at 2% down, 1.1 s at 4% and 2.1 s at 6%. The same ideal car attacks it on five hills and one that changes on the way, and hundreds of drives in five different cars have never beaten it.
+
 ## Where to brake
 
-Hand formula: `reaction x speed + (speed² - grip g R) / (2 x firmness x grip x g)`. `brakeBy` gives that next to the same distance found by search. The search needs less road, because it steers perfectly and uses the whole lane. A nine-speed map takes about 1.5 s on ice, so `brakeMap` has its own worker and never holds up a last chance.
+Hand formula: `reaction x speed + (speed² - grip g R) / (2 x firmness x grip x g)`. `brakeBy` gives that next to the same distance found by search. The search needs less road, because it steers perfectly and uses the whole lane. A nine-speed map takes about 1.5 s on ice, so `brakeMap` runs in another worker and never holds up a last chance. This is about the limit of the tyres. For where someone should slow down, use `slowDown`.
 
 ## Measured
 
@@ -94,8 +190,31 @@ Hand formula: `reaction x speed + (speed² - grip g R) / (2 x firmness x grip x 
 - On one M1 thread: a crash 0.2 ms, 120 futures 12 to 50 ms and up to 85 ms when stopping takes half a minute, a whole last chance 80 to 320 ms on the curve in the table. Random roads took 150 ms in the middle case, over 420 ms in the worst tenth, and 1.7 s at most. In Chrome on a busy machine the 29 mph answer took 400 to 560 ms.
 - On the 15 built-in roads at 30 to 55 mph, 27 of 369 crashes never had a way out. In all 27 the stored road starts too close to the curve to slow down in time.
 
+- `roughSlowDown` takes 0.1 to 0.5 ms. `slowDown` takes about 30 ms on dry, rain, gravel and snow, and 75 to 85 ms on ice. On the 15 built-in roads at 35 to 55 mph one in ten took over 66 ms, or 155 ms on ice, and the slowest 220 ms.
+
 ## What it leaves out
 
-Hills, banking, wind, changing grip along the road, left and right wheels on different surfaces, worn or winter tyres (that's what the grip slider stands for), stability control, oncoming cars. Real grip can't be known from a map. Call results the model's limit, never a safe speed.
+Banking, wind, changing grip along the road, left and right wheels on different surfaces, deep standing water, stability control, oncoming cars. Tyre size, all-wheel drive and how good a car's own tyres and brakes are: every car gets the same grip on the same road. Real grip can't be known from a map. Call results the model's limit, never a safe speed.
+
+A curve's bank isn't on any map we have, so every curve counts as flat. Most real ones are banked a little, which makes the speeds here a bit low on dry roads.
+
+## Sources
+
+All opened in December 2026. For 8, 13 and 14 only the abstract. 1, 5, 7 and 9 were read for the project's fact sheet.
+
+1. MUTCD 11th edition, 2023, section 2C.59: ball-bank limits for curve signs. https://mutcd.fhwa.dot.gov/pdfs/11th_Edition/Chapter2c.pdf
+2. Bonneson and others, Texas Transportation Institute report 0-5439-1, 2007. Table 2-6 turns ball-bank degrees into side push. Chapter 3: drivers were seen to accept up to about 0.35. Appendix B: curve signs are placed for 2.5 s and 10 ft/s². https://library.ctr.utexas.edu/hostedPDFs/tti/0-5439-1.pdf
+3. Stopping sight distance in the TxDOT Roadway Design Manual, 4.11.1: 2.5 s and 11.2 ft/s², which about 90% of drivers exceed and which keeps steering on wet roads. https://www.txdot.gov/manuals/des/rdw/chapter-4--basic-design-criteria/4-11-sight-distance/4-11-1-stopping-sight-distance.html
+4. AAA, All-Season Tire Testing, 2018. https://newsroom.aaa.com/wp-content/uploads/2019/06/Tire-Study-Report.pdf
+5. NCHRP Report 774, reprinting Moyer 1934. https://www.me.psu.edu/toboldlygo/Publications/Reports/nchrp_rpt_774.pdf
+6. Liikenneturva stopping distance calculator. https://extrat.liikenneturva.fi/pysahtymismatka-auto/en/
+7. Navin, Macnabb and Nicolletti, SAE 960652, 1996. https://saemobilus.sae.org/papers/vehicle-traction-experiments-snow-ice-960652
+8. Ice, ABS, and Temperature, SAE 940724, 1994. https://saemobilus.sae.org/content/940724
+9. National Safety Council tests of 1946 and 1947. https://onlinepubs.trb.org/onlinepubs/hrbproceedings/27/27-034.pdf
+10. Woodrooffe, University of Michigan SWT-2016-10, reporting a 2012 review. https://public.websites.umich.edu/~umtriswt/PDF/SWT-2016-10.pdf
+11. Kal Tire's test from 30 km/h, in AutoTrader.ca, 2016. https://www.autotrader.ca/editorial/car-tech/comparing-winter-tires-with-all-seasons-new-and-used/
+12. Tyre Reviews at Test World, republished by Wheel-Size. https://www.wheel-size.com/articles/testing-winter-summer-and-all-season-tires-different-temperatures/
+13. Forkenbrock, Flick and Garrott, SAE 1999-01-1287. https://saemobilus.sae.org/content/1999-01-1287
+14. Braking on Dry Pavement and Gravel With and Without ABS, SAE 2010-01-0066. https://saemobilus.sae.org/content/2010-01-0066
 
 Tests: `npx vitest run tests/sim`.

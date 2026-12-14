@@ -1,4 +1,4 @@
-import { CAR } from './car';
+import { USUAL, type Machine } from './machine';
 import { STRIDE, type Road } from './types';
 import { G } from './units';
 
@@ -6,8 +6,9 @@ import { G } from './units';
  * Where the car is on the road, and the one rule everything else is judged by.
  *
  * SAVED means all of this:
- * 1. The whole car body (a 4.5 m by 1.85 m rectangle) stays inside the lane the entire time. The body
- *    may reach LINE past the lane edge, about the width of a painted line, so a tyre may touch the line.
+ * 1. The whole car body (a rectangle, 4.5 m by 1.85 m for the usual car) stays inside the lane the entire
+ *    time. The body may reach LINE past the lane edge, about the width of a painted line, so a tyre may
+ *    touch the line.
  * 2. It doesn't spin.
  * 3. It ends well: the car stops, or it gets past the end of the curve in control (see `isClear`), or the
  *    recording ends with the car in control and slow enough for every bend still ahead (see `isSteady`).
@@ -15,7 +16,7 @@ import { G } from './units';
  */
 export const LINE = 0.15;
 
-/** Past the lane edge there's packed shoulder this wide, then snow that gets deeper over `ramp` metres. */
+/** Past the lane edge there's firm shoulder this wide, then snow or grass that gets deeper over `ramp` metres. */
 export const VERGE = { shoulder: 0.8, ramp: 2.2 } as const;
 
 /** Pointing this far away from where the car is going counts as a spin, radians. */
@@ -32,6 +33,13 @@ export interface Track {
   /** Highest speed squared that still leaves room to slow for everything ahead, for `paceGrip`. */
   pace: Float64Array;
   paceGrip: number;
+  /** False for a road whose heights are all zero. Then nothing below this line matters. */
+  hilly: boolean;
+  /** Rise per metre of road at each point, smoothed and capped. Positive is uphill. */
+  grade: Float64Array;
+  /** The pull of the hill at each point, m/s² east and north. */
+  pullX: Float64Array;
+  pullY: Float64Array;
 }
 
 const tracks = new WeakMap<Road, Track>();
@@ -40,18 +48,62 @@ export function trackOf(road: Road): Track {
   let track = tracks.get(road);
   if (!track) {
     const length = (road.n - 1) * road.ds;
+    const cos = road.psi.map(Math.cos);
+    const sin = road.psi.map(Math.sin);
+    const hilly = road.z.some((z) => z !== 0);
+    const grade = hilly ? gradeOf(road) : new Float64Array(road.n);
+    const pull = grade.map((rise) => (-G * rise) / Math.sqrt(1 + rise * rise));
     track = {
       road,
-      cos: road.psi.map(Math.cos),
-      sin: road.psi.map(Math.sin),
+      cos,
+      sin,
       length,
       clearAt: Math.min(road.curve.end + 10, length - 5),
       pace: new Float64Array(road.n),
       paceGrip: Number.NaN,
+      hilly,
+      grade,
+      pullX: pull.map((p, i) => p * cos[i]),
+      pullY: pull.map((p, i) => p * sin[i]),
     };
     tracks.set(road, track);
   }
   return track;
+}
+
+/** Heights are measured over this many metres each way. Closer together they say more about the map than the road. */
+const GRADE_REACH = 20;
+/** The steepest a road gets here, the same cap core/road puts on real heights. */
+const STEEPEST = 0.1;
+
+function gradeOf({ z, n, ds }: Road): Float64Array {
+  const reach = Math.max(1, Math.round(GRADE_REACH / ds));
+  return z.map((_, i) => {
+    const a = Math.max(0, i - reach);
+    const b = Math.min(n - 1, i + reach);
+    const rise = b > a ? (z[b] - z[a]) / ((b - a) * ds) : 0;
+    return Math.max(-STEEPEST, Math.min(STEEPEST, rise));
+  });
+}
+
+/** Rise per metre under the car. 0 on a flat road. */
+export const gradeAt = (track: Track, s: number): number => (track.hilly ? track.grade[nearestIndex(track.road, s)] : 0);
+
+/**
+ * Metres needed from `s` to get from one speed squared to another, when the tyres slow the car by `slow` m/s²
+ * and the hill helps or hurts. Past the end of the road the last slope carries on. Gives up after `most` metres.
+ */
+export function slowingRoom(track: Track, s: number, from2: number, to2: number, slow: number, most = 3000): number {
+  if (from2 <= to2) return 0;
+  if (!track.hilly) return Math.min(most, (from2 - to2) / (2 * slow));
+  const { ds } = track.road;
+  let speed2 = from2;
+  for (let metres = 0; metres < most; metres += ds) {
+    const loss = 2 * (slow + G * gradeAt(track, s + metres)) * ds;
+    if (speed2 - loss <= to2) return metres + (ds * (speed2 - to2)) / loss;
+    speed2 -= loss;
+  }
+  return most;
 }
 
 /**
@@ -103,27 +155,27 @@ export function project(road: Road, x: number, y: number, nearS: number): { s: n
  * How far the body sticks out past the line, metres. Negative means it's inside with that much to spare.
  * `n` is the offset of the centre of mass and `chi` is the angle between the car and the road.
  */
-export function overLine(n: number, chi: number, kappa: number, lane: number): number {
+export function overLine(n: number, chi: number, kappa: number, lane: number, machine: Machine = USUAL): number {
   const small = chi < 0.3 && chi > -0.3;
   const sin = small ? chi * (1 - (chi * chi) / 6) : Math.sin(chi);
   const cos = small ? 1 - (chi * chi) / 2 : Math.abs(Math.cos(chi));
   // Sideways position of the middle of the nose and of the tail. The road bends away by kappa d²/2.
-  const nose = n + CAR.nose * sin - 0.5 * kappa * CAR.nose * CAR.nose;
-  const tail = n - CAR.tail * sin - 0.5 * kappa * CAR.tail * CAR.tail;
+  const nose = n + machine.nose * sin - 0.5 * kappa * machine.nose * machine.nose;
+  const tail = n - machine.tail * sin - 0.5 * kappa * machine.tail * machine.tail;
   // The middle counts too: on the inside of a curve the doors are closest to the edge, not the bumpers.
   let left = nose > tail ? nose : tail;
   let right = nose > tail ? tail : nose;
   if (n > left) left = n;
   if (n < right) right = n;
-  return (left > -right ? left : -right) + (CAR.width / 2) * cos - lane / 2 - LINE;
+  return (left > -right ? left : -right) + (machine.width / 2) * cos - lane / 2 - LINE;
 }
 
 /** The most the centre of mass can be off the lane centre while the body still fits. Used by the proof. */
-export const centreRoom = (lane: number): number => lane / 2 + LINE - CAR.width / 2;
+export const centreRoom = (lane: number, machine: Machine = USUAL): number => lane / 2 + LINE - machine.width / 2;
 
-/** How deep one axle sits in the snow bank, 0 to 1, from its sideways offset. */
-export function snowDepth(offset: number, lane: number): number {
-  const past = Math.abs(offset) + CAR.width / 2 - lane / 2 - VERGE.shoulder;
+/** How deep one axle sits in the snow or grass beside the road, 0 to 1, from its sideways offset. */
+export function vergeDepth(offset: number, lane: number, machine: Machine): number {
+  const past = Math.abs(offset) + machine.width / 2 - lane / 2 - VERGE.shoulder;
   return past <= 0 ? 0 : Math.min(1, past / VERGE.ramp);
 }
 
@@ -140,7 +192,9 @@ export function usePace(track: Track, grip: number): Float64Array {
     for (let i = road.n - 1; i >= 0; i--) {
       const bend = Math.abs(road.kappa[i]);
       const hold = bend > 1e-6 ? (0.85 * grip * G) / bend : Infinity;
-      ahead = Math.min(hold, ahead + 1.5 * grip * G * road.ds);
+      // Downhill some of that slowing goes to holding the hill back.
+      const slow = track.hilly ? 1.5 * grip * G + 2 * G * track.grade[i] : 1.5 * grip * G;
+      ahead = Math.min(hold, Math.max(0, ahead + slow * road.ds));
       pace[i] = ahead;
     }
     track.paceGrip = grip;
@@ -152,7 +206,7 @@ export function usePace(track: Track, grip: number): Float64Array {
  * In control: pointing down the road, not sliding, slow enough for whatever bends come next, and able to
  * stop drifting sideways before the edge, allowing 0.6 s to react and a third of its grip to do it with.
  */
-export function isSteady(track: Track, c: Float64Array, chi: number, grip: number): boolean {
+export function isSteady(track: Track, c: Float64Array, chi: number, grip: number, machine: Machine = USUAL): boolean {
   const u = c[3];
   if (u < 0.5) return false;
   const slide = c[4] / u;
@@ -163,9 +217,9 @@ export function isSteady(track: Track, c: Float64Array, chi: number, grip: numbe
   const drift = u * (chi + slide);
   const away = Math.abs(drift);
   const reach = c[10] * Math.sign(drift) + 0.6 * away + (drift * drift) / (0.7 * grip * G);
-  return reach < centreRoom(track.road.lane) - 0.15;
+  return reach < centreRoom(track.road.lane, machine) - 0.15;
 }
 
 /** The curve is behind the car and it's still in control. */
-export const isClear = (track: Track, c: Float64Array, chi: number, grip: number): boolean =>
-  c[9] >= track.clearAt && isSteady(track, c, chi, grip);
+export const isClear = (track: Track, c: Float64Array, chi: number, grip: number, machine: Machine = USUAL): boolean =>
+  c[9] >= track.clearAt && isSteady(track, c, chi, grip, machine);

@@ -2,6 +2,7 @@ import { hopelessFrame } from './bound';
 import { packState } from './car';
 import { driveSeconds, run, stateAt } from './drive';
 import { improve } from './improve';
+import { machineFor, type Machine } from './machine';
 import { dreamUp, freePlanFrom, FREE_SIZE, LINE_SIZE, planHands, replayPlan, stretchFrom, tryPlan } from './plan';
 import { Random } from './random';
 import { locate, trackOf, type Track } from './track';
@@ -44,14 +45,16 @@ export interface Search {
 export function searchFrom(
   track: Track,
   state: CarState,
-  grip: number,
+  setup: Setup,
   budget: Budget,
   hint?: Plan,
   firmest?: number,
 ): Search {
+  const { grip } = setup;
+  const machine = machineFor(setup.car, setup.surface);
   const start = packState(state, new Float64Array(STRIDE));
   const chi = locate(track, start);
-  const stretch = stretchFrom(track, start, grip, firmest);
+  const stretch = stretchFrom(track, start, grip, machine, firmest);
   const random = new Random(1);
   const found: Search = {
     plan: { kind: 'line', numbers: new Float64Array(LINE_SIZE), stretch },
@@ -62,11 +65,11 @@ export function searchFrom(
 
   const judge = (kind: Plan['kind'], numbers: Float64Array): number => {
     found.tried++;
-    let cost = tryPlan(track, start, chi, kind, numbers, stretch, grip, true);
-    if (cost <= 0.02) cost = tryPlan(track, start, chi, kind, numbers, stretch, grip, false);
+    let cost = tryPlan(track, start, chi, kind, numbers, stretch, grip, machine, true);
+    if (cost <= 0.02) cost = tryPlan(track, start, chi, kind, numbers, stretch, grip, machine, false);
     let way: Drive | null = null;
     if (cost <= 0) {
-      way = replayPlan(track.road, state, { speed: state.u, grip }, { kind, numbers, stretch });
+      way = replayPlan(track.road, state, setup, { kind, numbers, stretch });
       if (!way.saved) {
         way = null;
         cost = 0.01;
@@ -105,7 +108,7 @@ export function searchFrom(
 
   // 3. Let go of the line and improve what the tyres do, moment by moment.
   if (budget.free > 0) {
-    const guess = found.plan.kind === 'free' ? found.plan.numbers : asFree(track, state, found.plan, grip, stretch);
+    const guess = found.plan.kind === 'free' ? found.plan.numbers : asFree(track, state, found.plan, setup, machine, stretch);
     improve(free, guess, FREE_SPREAD, budget.free, random);
   }
   return found;
@@ -114,19 +117,17 @@ export function searchFrom(
 const LINE_SPREAD = Float64Array.of(0.35, 0.45, 0.45, 0.45, 0.45, 0.3, 0.3, 0.3, 0.3, 0.3, 0.2, 0.15, 0.3, 0.1);
 const FREE_SPREAD = new Float64Array(FREE_SIZE).fill(0.18).fill(0.1, FREE_SIZE - 1);
 
-function asFree(track: Track, state: CarState, plan: Plan, grip: number, stretch: Stretch): Float64Array {
-  const copy = freePlanFrom(planHands(track, plan, grip), stretch.seconds, grip);
-  run(track.road, state, { speed: 0, grip }, copy.hands, { seconds: stretch.seconds + 0.1 });
+function asFree(track: Track, state: CarState, plan: Plan, setup: Setup, machine: Machine, stretch: Stretch): Float64Array {
+  const copy = freePlanFrom(planHands(track, plan, setup.grip, machine), stretch.seconds, setup.grip, machine);
+  run(track.road, state, setup, copy.hands, { seconds: stretch.seconds + 0.1 });
   return copy.numbers;
 }
 
 /** Is there a way out from here? */
 export function findWayOut(road: Road, state: CarState, setup: Setup, budget: Budget = FULL): Chance {
-  const { way, plan, tried } = searchFrom(trackOf(road), state, setup.grip, budget);
+  const { way, plan, tried } = searchFrom(trackOf(road), state, setup, budget);
   return way ? { t: state.t, savable: true, way, plan, tried } : { t: state.t, savable: false, way, tried };
 }
-
-export { futures } from './futures';
 
 /**
  * The last moment of a drive that still had a way out, and the moment it became provably hopeless.
@@ -156,7 +157,7 @@ export function* lastChanceInSteps(
 ): Generator<void, LastChance, void> {
   const track = trackOf(road);
   const curveAt = timeAt(drive, road.curve.start);
-  const hopeless = hopelessFrame(road, drive, setup.grip);
+  const hopeless = hopelessFrame(road, drive, setup.grip, 0, setup.car);
   if (hopeless === null) {
     return { t: driveSeconds(drive), way: null, hopelessFrom: null, curveAt, leavesAt: null, ways: [], tried: 0 };
   }
@@ -166,7 +167,7 @@ export function* lastChanceInSteps(
   let tried = 0;
   const ways: KnownWay[] = [];
   const works = (frame: number, effort: Budget): boolean => {
-    const found = searchFrom(track, stateAt(drive, frame), setup.grip, effort, ways.at(-1)?.plan);
+    const found = searchFrom(track, stateAt(drive, frame), setup, effort, ways.at(-1)?.plan);
     tried += found.tried;
     if (!found.way) return false;
     if (frame > good) {

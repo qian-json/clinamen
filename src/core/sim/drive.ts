@@ -1,5 +1,6 @@
-import { advance, CAR, DT, engineForce, isStopped, packState } from './car';
-import { isClear, isSpinning, isSteady, locate, nearestIndex, overLine, snowDepth, trackOf, type Track } from './track';
+import { advance, CAR, DT, engineForce, isStanding, isStopped, packState } from './car';
+import { machineFor, USUAL, type Machine } from './machine';
+import { gradeAt, isClear, isSpinning, isSteady, locate, nearestIndex, overLine, trackOf, vergeDepth, type Track } from './track';
 import { F, STRIDE, type CarState, type Drive, type Road, type Setup } from './types';
 import { G } from './units';
 
@@ -31,6 +32,8 @@ export const FRAME_STEPS = 2;
 /** A car at the start of the road, in the middle of its lane, already doing the chosen speed. */
 export function startState(road: Road, setup: Setup, from = 0): CarState {
   const i = nearestIndex(road, from);
+  const machine = machineFor(setup.car, setup.surface);
+  const pedals = holdSpeed(setup.speed, setup.speed, gradeAt(trackOf(road), i * road.ds), machine);
   return {
     t: 0,
     x: road.x[i],
@@ -39,19 +42,32 @@ export function startState(road: Road, setup: Setup, from = 0): CarState {
     u: setup.speed,
     v: 0,
     r: road.kappa[i] * setup.speed,
-    steer: road.kappa[i] * CAR.wheelbase,
-    brake: 0,
-    gas: cruiseGas(setup.speed),
+    steer: road.kappa[i] * machine.wheelbase,
+    brake: pedals.brake,
+    gas: pedals.gas,
     s: i * road.ds,
     n: 0,
   };
 }
 
 /** Gas pedal that just cancels rolling and air drag, so the car neither gains nor loses speed. */
-export function cruiseGas(speed: number): number {
+export function cruiseGas(speed: number, machine: Machine = USUAL): number {
   const engine = engineForce(speed) / CAR.mass;
-  const need = CAR.rolling * G + CAR.air * speed * speed;
+  const need = CAR.rolling * G + machine.air * speed * speed;
   return Math.min(1, (need + CAR.coast) / (engine + CAR.coast));
+}
+
+/**
+ * Pedals of someone who means to keep a speed and is doing `now`. Only a hill can make them brake: on a flat
+ * road easing off the gas is enough. `grade` is the rise per metre under the car. `change` is for someone who
+ * means to speed up or slow down as they go, m/s².
+ */
+export function holdSpeed(speed: number, now: number, grade: number, machine: Machine = USUAL, change = 0): { gas: number; brake: number } {
+  const gas = cruiseGas(speed, machine) + 0.25 * (speed - now);
+  if (grade === 0 && change === 0) return { gas: Math.max(0, gas), brake: 0 };
+  const engine = engineForce(speed) / CAR.mass + CAR.coast;
+  const wanted = gas + (G * grade + change) / engine;
+  return wanted >= 0 ? { gas: Math.min(1, wanted), brake: 0 } : { gas: 0, brake: Math.min(1, (-wanted * engine) / CAR.fullBrake) };
 }
 
 /**
@@ -77,6 +93,7 @@ export class Ride {
     start: CarState,
     private readonly grip: number,
     private readonly dt: number,
+    private readonly machine: Machine = USUAL,
   ) {
     this.c = packState(start, new Float64Array(STRIDE));
     this.chi = locate(track, this.c);
@@ -84,7 +101,7 @@ export class Ride {
   }
 
   move(ask: Ask): void {
-    moveOn(this.track, this.c, this.chi, ask.steer, ask.brake, ask.gas, this.grip, this.dt);
+    moveOn(this.track, this.c, this.chi, ask.steer, ask.brake, ask.gas, this.grip, this.dt, this.machine);
     this.chi = locate(this.track, this.c);
     this.steps++;
     this.look();
@@ -93,16 +110,16 @@ export class Ride {
   /** Has the drive gone well so far, and would it count as saved if it ended here? */
   get saved(): boolean {
     if (this.leftLaneAt !== null || this.spun) return false;
-    return this.stopped || this.clearAt < Infinity || isSteady(this.track, this.c, this.chi, this.grip);
+    return this.stopped || this.clearAt < Infinity || isSteady(this.track, this.c, this.chi, this.grip, this.machine);
   }
 
   private look(): void {
-    const { track, c, chi } = this;
-    if (this.leftLaneAt === null && overTheLine(track, c, chi) > 0) this.leftLaneAt = this.steps * this.dt;
+    const { track, c, chi, grip, machine } = this;
+    if (this.leftLaneAt === null && overTheLine(track, c, chi, machine) > 0) this.leftLaneAt = this.steps * this.dt;
     if (!this.spun && isSpinning(c)) this.spun = true;
-    this.stopped = isStopped(c);
+    this.stopped = isAtRest(track, c, grip, machine);
     if (this.stopped) c[F.u] = c[F.v] = c[F.r] = 0;
-    if (this.clearAt === Infinity && isClear(track, c, chi, this.grip)) this.clearAt = this.steps;
+    if (this.clearAt === Infinity && isClear(track, c, chi, grip, machine)) this.clearAt = this.steps;
   }
 }
 
@@ -112,7 +129,7 @@ export class Ride {
  */
 export function run(road: Road, start: CarState, setup: Setup, hands: Hands, options: RunOptions): Drive {
   const { seconds, every = FRAME_STEPS, afterClear = Infinity, dt = DT } = options;
-  const ride = new Ride(trackOf(road), start, setup.grip, dt);
+  const ride = new Ride(trackOf(road), start, setup.grip, dt, machineFor(setup.car, setup.surface));
   const { c, track } = ride;
   const steps = Math.ceil(seconds / dt);
   const rollOn = afterClear / dt;
@@ -140,7 +157,7 @@ export function run(road: Road, start: CarState, setup: Setup, hands: Hands, opt
   };
 }
 
-/** One time step including the snow bank, if the car is in it. */
+/** One time step, including the hill and whatever is beside the road if the car is in it. */
 export function moveOn(
   track: Track,
   c: Float64Array,
@@ -150,20 +167,28 @@ export function moveOn(
   gas: number,
   grip: number,
   dt: number,
+  machine: Machine = USUAL,
 ): void {
   const { lane } = track.road;
-  if (Math.abs(c[F.n]) < lane / 2 - CAR.width / 2) {
-    advance(c, steer, brake, gas, grip, dt, 0, 0);
+  const i = track.hilly ? nearestIndex(track.road, c[F.s]) : 0;
+  const pullX = track.hilly ? track.pullX[i] : 0;
+  const pullY = track.hilly ? track.pullY[i] : 0;
+  if (Math.abs(c[F.n]) < lane / 2 - machine.width / 2) {
+    advance(c, steer, brake, gas, grip, dt, 0, 0, machine, pullX, pullY);
     return;
   }
   const sin = Math.sin(chi);
-  const front = snowDepth(c[F.n] + CAR.toFront * sin, lane);
-  const rear = snowDepth(c[F.n] - CAR.toRear * sin, lane);
-  advance(c, steer, brake, gas, grip, dt, front, rear);
+  const front = vergeDepth(c[F.n] + machine.toFront * sin, lane, machine);
+  const rear = vergeDepth(c[F.n] - machine.toRear * sin, lane, machine);
+  advance(c, steer, brake, gas, grip, dt, front, rear, machine, pullX, pullY);
 }
 
-export const overTheLine = (track: Track, c: Float64Array, chi: number): number =>
-  overLine(c[F.n], chi, track.road.kappa[nearestIndex(track.road, c[F.s])], track.road.lane);
+export const overTheLine = (track: Track, c: Float64Array, chi: number, machine: Machine = USUAL): number =>
+  overLine(c[F.n], chi, track.road.kappa[nearestIndex(track.road, c[F.s])], track.road.lane, machine);
+
+/** True once the car has come to rest and would stay there. */
+export const isAtRest = (track: Track, c: Float64Array, grip: number, machine: Machine): boolean =>
+  track.hilly ? isStanding(c, grip, G * gradeAt(track, c[F.s]), machine) : isStopped(c);
 
 /** The car at one frame of a drive, ready to drive on from. */
 export function stateAt(drive: Drive, frame: number, startTime = 0): CarState {

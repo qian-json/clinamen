@@ -1,7 +1,8 @@
-import { advance, CAR, DT, engineForce, FRONT_SLIP, isStopped, peakSlip, REAR_SLIP } from './car';
-import { cruiseGas, overTheLine, run, type Ask, type Hands } from './drive';
+import { advance, CAR, DT, engineForce, FRONT_SLIP, peakSlip, REAR_SLIP } from './car';
+import { cruiseGas, isAtRest, overTheLine, run, type Ask, type Hands } from './drive';
+import { machineFor, USUAL, type Machine } from './machine';
 import type { Random } from './random';
-import { isClear, isSpinning, isSteady, locate, nearestIndex, trackOf, usePace, type Track } from './track';
+import { isClear, isSpinning, isSteady, locate, nearestIndex, slowingRoom, trackOf, usePace, type Track } from './track';
 import { STRIDE, type CarState, type Drive, type Plan, type Road, type Setup, type Stretch } from './types';
 import { G } from './units';
 
@@ -33,13 +34,19 @@ export const FREE_SIZE = 2 * MOMENTS + 1;
 /** The driver checks the road and adjusts this often, seconds. */
 const REACT = 0.04;
 
+/** Metres and seconds of downhill braking a plan will still cover. */
+const LONGEST_STOP = 1000;
+const SLOWEST_STOP = 90;
+
 /** From here to the end of the curve, or to where hard braking would have stopped the car. */
-export function stretchFrom(track: Track, c: Float64Array, grip: number, firmest: number = CAR.abs): Stretch {
+export function stretchFrom(track: Track, c: Float64Array, grip: number, machine: Machine, firmest: number = machine.abs): Stretch {
   const speed2 = c[3] * c[3] + c[4] * c[4];
-  const stopping = speed2 / (2 * 0.87 * firmest * grip * G);
+  const full = firmest * grip * G;
+  // Going downhill it takes longer, and on ice it may take the rest of the road.
+  const stopping = track.hilly ? slowingRoom(track, c[9], speed2, 0, 0.87 * full, LONGEST_STOP) : speed2 / (2 * 0.87 * firmest * grip * G);
   const toClear = track.clearAt - c[9];
   const length = Math.max(12, toClear > 0 ? Math.min(stopping, toClear) : stopping);
-  const seconds = Math.max(1, Math.sqrt(speed2) / (firmest * grip * G));
+  const seconds = Math.max(1, track.hilly ? Math.min(SLOWEST_STOP, (2 * 0.87 * stopping) / Math.max(1, Math.sqrt(speed2))) : Math.sqrt(speed2) / full);
   return { from: c[9], length, seconds, n: c[10], firmest };
 }
 
@@ -71,8 +78,8 @@ const steadyGas = (share: number, u: number): number =>
 const usualGas = (grip: number): number => Math.min(1, 0.15 / grip);
 
 /** Steering angle that gives the front tyres a chosen slip, whatever the car is doing. */
-function steerFor(c: Float64Array, u: number, slip: number): number {
-  const travel = (c[4] + CAR.toFront * c[5]) / u;
+function steerFor(c: Float64Array, u: number, slip: number, machine: Machine): number {
+  const travel = (c[4] + machine.toFront * c[5]) / u;
   return travel - (travel * travel * travel) / 3 + slip;
 }
 
@@ -83,6 +90,7 @@ function followLine(
   c: Float64Array,
   chi: number,
   grip: number,
+  machine: Machine,
   pace: Float64Array,
   ask: Ask,
 ): void {
@@ -115,7 +123,7 @@ function followLine(
   const least = limit(p[10], 1);
   const spare = Math.sqrt(1 - firm * firm);
   const share = limit(push / budget, least > spare ? least : spare);
-  const left = CAR.abs * Math.sqrt(1 - share * share);
+  const left = machine.abs * Math.sqrt(1 - share * share);
   const slow = firm > left ? left : firm;
 
   // The rear tyres only push once the body points into the bend, and on ice that swing takes most of a
@@ -123,22 +131,22 @@ function followLine(
   const early = p[12] > 0 ? p[12] : 0;
   const later = nearestIndex(road, s + (0.15 + early) * u);
   const soon = limit((push + (road.kappa[later] - road.kappa[ahead]) * speed2) / budget, 1);
-  const lean = CAR.toRear * road.kappa[later] - (slipFor(soon) * peakSlip(grip) * REAR_SLIP) / PEAK;
+  const lean = machine.toRear * road.kappa[later] - (slipFor(soon) * peakSlip(grip, machine) * REAR_SLIP) / PEAK;
   const swing = (share * budget) / u - 2 * (lean - c[4] / u) - c[5];
   const front = limit(share / Math.sqrt(1 - slow * slow) + (10 * swing) / budget, 1);
 
-  ask.steer = steerFor(c, u, (slipFor(front) * peakSlip(grip) * FRONT_SLIP) / PEAK);
+  ask.steer = steerFor(c, u, (slipFor(front) * peakSlip(grip, machine) * FRONT_SLIP) / PEAK, machine);
   ask.brake = pedalFor(slow, grip);
-  ask.gas = brake <= 0 ? cruiseGas(u) : steadyGas(p[13], u);
+  ask.gas = brake <= 0 ? cruiseGas(u, machine) : steadyGas(p[13], u);
 }
 
-function followFree(p: Float64Array, stretch: Stretch, c: Float64Array, grip: number, time: number, ask: Ask): void {
+function followFree(p: Float64Array, stretch: Stretch, c: Float64Array, grip: number, machine: Machine, time: number, ask: Ask): void {
   const x = (time / stretch.seconds) * (MOMENTS - 1);
   const k = x < MOMENTS - 1 ? Math.floor(x) : MOMENTS - 2;
   const f = x < MOMENTS - 1 ? x - k : 1;
   const push = limit(p[k] + (p[k + 1] - p[k]) * f, 1);
   const slow = limit(p[MOMENTS + k] + (p[MOMENTS + k + 1] - p[MOMENTS + k]) * f, stretch.firmest);
-  ask.steer = steerFor(c, c[3] > 1 ? c[3] : 1, push * peakSlip(grip) * FRONT_SLIP);
+  ask.steer = steerFor(c, c[3] > 1 ? c[3] : 1, push * peakSlip(grip, machine) * FRONT_SLIP, machine);
   ask.brake = pedalFor(slow, grip);
   ask.gas = steadyGas(p[2 * MOMENTS], c[3]);
 }
@@ -158,18 +166,19 @@ function follow(
   c: Float64Array,
   chi: number,
   grip: number,
+  machine: Machine,
   pace: Float64Array,
   time: number,
   ask: Ask,
 ): void {
-  if (isOver(kind, stretch, c, time)) followLine(WIND_DOWN, stretch, track, c, chi, grip, pace, ask);
-  else if (kind === 'line') followLine(numbers, stretch, track, c, chi, grip, pace, ask);
-  else followFree(numbers, stretch, c, grip, time, ask);
+  if (isOver(kind, stretch, c, time)) followLine(WIND_DOWN, stretch, track, c, chi, grip, machine, pace, ask);
+  else if (kind === 'line') followLine(numbers, stretch, track, c, chi, grip, machine, pace, ask);
+  else followFree(numbers, stretch, c, grip, machine, time, ask);
 }
 
 /** Slow enough for the rest of the road and not sliding: from here on it's an ordinary drive. */
-const isSettled = (track: Track, c: Float64Array, chi: number, grip: number, pace: Float64Array): boolean =>
-  c[3] * c[3] < 0.6 * pace[nearestIndex(track.road, c[9])] && isSteady(track, c, chi, grip);
+const isSettled = (track: Track, c: Float64Array, chi: number, grip: number, machine: Machine, pace: Float64Array): boolean =>
+  c[3] * c[3] < 0.6 * pace[nearestIndex(track.road, c[9])] && isSteady(track, c, chi, grip, machine);
 
 /** Ease back to the middle of the lane once the hard part is over. */
 const CALM = Float64Array.of(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0.7, 0.2, 1);
@@ -180,7 +189,7 @@ const isTurn = (time: number, dt: number): boolean => Math.round(time / dt) % Ma
  * Hands that follow a plan, for recording it with `run`. Once the car is safely slow they stop early and
  * just drive, unless `stubborn` is set: then they see the plan through first, however silly it is.
  */
-export function planHands(track: Track, plan: Plan, grip: number, stubborn = false): Hands {
+export function planHands(track: Track, plan: Plan, grip: number, machine: Machine = USUAL, stubborn = false): Hands {
   const pace = usePace(track, grip);
   let calm: Stretch | null = null;
   return (c, chi, time, dt, ask) => {
@@ -192,17 +201,17 @@ export function planHands(track: Track, plan: Plan, grip: number, stubborn = fal
       return;
     }
     const busy = stubborn && !isOver(plan.kind, plan.stretch, c, time);
-    if (!calm && !busy && (isSettled(track, c, chi, grip, pace) || isClear(track, c, chi, grip))) {
+    if (!calm && !busy && (isSettled(track, c, chi, grip, machine, pace) || isClear(track, c, chi, grip, machine))) {
       calm = { from: c[9], length: Math.max(20, 3 * c[3]) * POINTS, seconds: 1, n: c[10], firmest: 0.7 };
     }
     if (calm) {
-      followLine(CALM, calm, track, c, chi, grip, pace, ask);
+      followLine(CALM, calm, track, c, chi, grip, machine, pace, ask);
       if (c[3] * c[3] > 0.7 * pace[nearestIndex(track.road, c[9])]) {
         ask.gas = steadyGas(1, c[3]);
         ask.brake = pedalFor(0.7, grip);
       }
     } else {
-      follow(plan.kind, plan.numbers, plan.stretch, track, c, chi, grip, pace, time, ask);
+      follow(plan.kind, plan.numbers, plan.stretch, track, c, chi, grip, machine, pace, time, ask);
     }
   };
 }
@@ -210,7 +219,8 @@ export function planHands(track: Track, plan: Plan, grip: number, stubborn = fal
 /** Drive a plan and record it, rolling on for a few seconds once it's through the curve. */
 export function replayPlan(road: Road, start: CarState, setup: Setup, plan: Plan): Drive {
   const seconds = longest(plan.stretch);
-  return run(road, start, setup, planHands(trackOf(road), plan, setup.grip), { seconds, afterClear: 3 });
+  const machine = machineFor(setup.car, setup.surface);
+  return run(road, start, setup, planHands(trackOf(road), plan, setup.grip, machine), { seconds, afterClear: 3 });
 }
 
 /**
@@ -234,15 +244,15 @@ export function dreamUp(p: Float64Array, inside: number, grip: number, random: R
 }
 
 /** Write down what a drive does with its tyres, as a free plan to improve on. */
-export function freePlanFrom(hands: Hands, seconds: number, grip: number): { hands: Hands; numbers: Float64Array } {
+export function freePlanFrom(hands: Hands, seconds: number, grip: number, machine: Machine): { hands: Hands; numbers: Float64Array } {
   const numbers = new Float64Array(FREE_SIZE);
   numbers[2 * MOMENTS] = usualGas(grip);
   let next = 0;
   const watched: Hands = (c, chi, time, dt, ask) => {
     hands(c, chi, time, dt, ask);
     while (next < MOMENTS && time >= (next / (MOMENTS - 1)) * seconds) {
-      const travel = (c[4] + CAR.toFront * c[5]) / Math.max(c[3], 1);
-      numbers[next] = limit((ask.steer - travel) / (peakSlip(grip) * FRONT_SLIP), 1.2);
+      const travel = (c[4] + machine.toFront * c[5]) / Math.max(c[3], 1);
+      numbers[next] = limit((ask.steer - travel) / (peakSlip(grip, machine) * FRONT_SLIP), 1.2);
       numbers[MOMENTS + next] = limit(((ask.brake * CAR.fullBrake) / G + CAR.rolling) / grip, 1);
       next++;
     }
@@ -272,8 +282,10 @@ export function tryPlan(
   numbers: Float64Array,
   stretch: Stretch,
   grip: number,
+  machine: Machine,
   coarse: boolean,
 ): number {
+  const { hilly, pullX, pullY, road } = track;
   const dt = coarse ? 2 * DT : DT;
   const react = Math.round(REACT / dt);
   const maxSteps = longest(stretch) / dt;
@@ -286,7 +298,7 @@ export function tryPlan(
     const turn = k % react === 0;
     // The quick version only looks at the lane when the driver does, every 0.04 s.
     if (turn || !coarse) {
-      const over = overTheLine(track, car, chi);
+      const over = overTheLine(track, car, chi, machine);
       if (over > worst) worst = over;
       if (over > GIVE_UP || isSpinning(car)) {
         const left = Math.max(0, 1 - (car[9] - stretch.from) / stretch.length);
@@ -294,10 +306,11 @@ export function tryPlan(
       }
     }
     if (turn) {
-      if (isStopped(car) || isSettled(track, car, chi, grip, pace) || isClear(track, car, chi, grip)) return worst;
-      follow(kind, numbers, stretch, track, car, chi, grip, pace, k * dt, wish);
+      if (isAtRest(track, car, grip, machine) || isSettled(track, car, chi, grip, machine, pace) || isClear(track, car, chi, grip, machine)) return worst;
+      follow(kind, numbers, stretch, track, car, chi, grip, machine, pace, k * dt, wish);
     }
-    advance(car, wish.steer, wish.brake, wish.gas, grip, dt, 0, 0);
+    const i = hilly ? nearestIndex(road, car[9]) : 0;
+    advance(car, wish.steer, wish.brake, wish.gas, grip, dt, 0, 0, machine, hilly ? pullX[i] : 0, hilly ? pullY[i] : 0);
     chi = locate(track, car);
   }
   return Math.max(worst, 0.01);

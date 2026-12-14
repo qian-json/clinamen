@@ -1,6 +1,7 @@
 import { DT, packState } from './car';
 import { run, type Hands } from './drive';
 import { ordinaryDriver } from './driver';
+import { machineFor } from './machine';
 import { dreamUp, LINE_SIZE, planHands, stretchFrom } from './plan';
 import { Random } from './random';
 import { locate, trackOf } from './track';
@@ -23,9 +24,10 @@ const EXACT = { ...TRAIL, dt: DT, every: 6 };
  */
 export function futures(road: Road, state: CarState, setup: Setup, count: number, known: readonly KnownWay[] = []): Drive[] {
   const track = trackOf(road);
+  const machine = machineFor(setup.car, setup.surface);
   const start = packState(state, new Float64Array(STRIDE));
   locate(track, start);
-  const stretch = stretchFrom(track, start, setup.grip);
+  const stretch = stretchFrom(track, start, setup.grip, machine);
   const random = new Random(99);
   const inside = road.curve.left ? 1 : -1;
   const followers = known.length > 0 ? Math.round(count * 0.4) : 0;
@@ -47,7 +49,7 @@ export function futures(road: Road, state: CarState, setup: Setup, count: number
       const numbers = new Float64Array(LINE_SIZE);
       if (i < attempts) dreamUp(numbers, inside, setup.grip, random);
       else stray(numbers, i - attempts, count - attempts, random);
-      hands = planHands(track, { kind: 'line', numbers, stretch }, setup.grip, i >= attempts);
+      hands = planHands(track, { kind: 'line', numbers, stretch }, setup.grip, machine, i >= attempts);
     }
     const pace = i < followers && i < known.length ? EXACT : TRAIL;
     drives.push(run(road, state, setup, hands, { ...pace, seconds }));
@@ -58,13 +60,14 @@ export function futures(road: Road, state: CarState, setup: Setup, count: number
 /** Carry on like the ordinary driver for a while, then follow a plan from wherever that leads. */
 function waitThen(road: Road, setup: Setup, wait: number, plan: Plan): Hands {
   const track = trackOf(road);
-  const before = ordinaryDriver(road, setup.speed);
+  const machine = machineFor(setup.car, setup.surface);
+  const before = ordinaryDriver(road, setup.speed, setup.car);
   let after: Hands | null = null;
   let since = 0;
   return (c, chi, time, dt, ask) => {
     if (!after) {
       if (time < wait - dt / 2) return before(c, chi, time, dt, ask);
-      after = planHands(track, { ...plan, stretch: stretchFrom(track, c, setup.grip) }, setup.grip);
+      after = planHands(track, { ...plan, stretch: stretchFrom(track, c, setup.grip, machine) }, setup.grip, machine);
       since = time;
     }
     after(c, chi, time - since, dt, ask);

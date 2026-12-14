@@ -1,26 +1,30 @@
-import { STRIDE, type Drive, type Road } from '../src/core/sim/types';
+import { STRIDE, type CarSpec, type Drive, type Road } from '../src/core/sim/types';
 
-/** The body of the car, checked the slow and obvious way. */
-const CORNERS = [
-  [2.1, 0.925],
-  [2.1, -0.925],
-  [-2.4, 0.925],
-  [-2.4, -0.925],
-  [0, 0.925],
-  [0, -0.925],
-];
+/** Spots on the edge of the car's body, worked out the slow and obvious way. */
+function cornersOf(car?: CarSpec): number[][] {
+  const side = (car?.width ?? 1.85) / 2;
+  const nose = car ? car.wheelbase * (1 - car.frontShare) + (car.length - car.wheelbase) / 2 : 2.1;
+  const tail = car ? car.length - nose : 2.4;
+  return [nose, -tail, 0].flatMap((along) => [[along, side], [along, -side]]);
+}
+
+/** The same road going steadily up or down, by this many metres per metre. */
+export function tilted(road: Road, rise: number): Road {
+  return { ...road, z: road.z.map((_, i) => i * road.ds * rise) };
+}
 
 /**
  * Farthest any part of the body gets from the lane centre line over a whole drive, metres. Shares no
  * code with the engine: plain distances from points on the body to the line between road points.
  */
-export function widestReach(road: Road, drive: Drive): number {
+export function widestReach(road: Road, drive: Drive, car?: CarSpec): number {
+  const corners = cornersOf(car);
   let widest = 0;
   const end = road.n - 1;
   for (let k = 0; k < drive.frames; k++) {
     const [x, y, psi] = drive.data.subarray(k * STRIDE);
     const near = Math.floor(drive.data[k * STRIDE + 9] / road.ds);
-    for (const [along, across] of CORNERS) {
+    for (const [along, across] of corners) {
       const px = x + along * Math.cos(psi) - across * Math.sin(psi);
       const py = y + along * Math.sin(psi) + across * Math.cos(psi);
       const before = (px - road.x[0]) * Math.cos(road.psi[0]) + (py - road.y[0]) * Math.sin(road.psi[0]) < 0;

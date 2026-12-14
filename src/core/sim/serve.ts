@@ -3,11 +3,13 @@ import { startState } from './drive';
 import { driveWith, ordinaryDriver } from './driver';
 import { futures } from './futures';
 import { findWayOut, lastChance, lastChanceInSteps, ROUGH } from './search';
-import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup } from './types';
+import { slowDownInSteps } from './slowDown';
+import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup, SlowDown } from './types';
 
 /** Every question the worker can answer: what goes in and what comes back. */
 export interface Questions {
   crash: { ask: { setup: Setup; from: number }; answer: Drive };
+  slowDown: { ask: { setup: Setup }; answer: SlowDown };
   lastChance: { ask: { drive: Drive; setup: Setup }; answer: LastChance };
   roughChance: { ask: { drive: Drive; setup: Setup }; answer: LastChance };
   findWayOut: { ask: { state: CarState; setup: Setup }; answer: Chance };
@@ -22,7 +24,7 @@ export type ToWorker =
   | { type: 'forget'; roadId: number }
   | { type: 'drop'; id: number };
 
-export type FromWorker = { id: number; answer: Questions[Kind]['answer'] | null } | { id: number; error: string };
+export type FromWorker = { hello: true } | { id: number; answer: Questions[Kind]['answer'] | null } | { id: number; error: string };
 
 /** The bits of a worker or a message port that we use. */
 export interface Port {
@@ -44,6 +46,8 @@ export function serve(port: Port): void {
     else if (data.type === 'drop') dropped.add(data.id);
     else void reply(data);
   };
+  // Says the code has loaded, so whoever is waiting knows an answer is coming, however slow.
+  port.postMessage({ hello: true } satisfies FromWorker);
 
   async function reply({ id, kind, roadId, ask }: Extract<ToWorker, { type: 'ask' }>): Promise<void> {
     try {
@@ -63,6 +67,10 @@ function* steps(road: Road, kind: Kind, ask: unknown): Generator<void, Questions
     case 'crash': {
       const { setup, from } = ask as Questions['crash']['ask'];
       return driveWith(road, startState(road, setup, from), setup, ordinaryDriver);
+    }
+    case 'slowDown': {
+      const { setup } = ask as Questions['slowDown']['ask'];
+      return yield* slowDownInSteps(road, setup);
     }
     case 'lastChance': {
       const { drive, setup } = ask as Questions['lastChance']['ask'];
@@ -102,13 +110,17 @@ async function finish<T>(job: Generator<void, T, void>, isDropped: () => boolean
 }
 
 /** Let waiting messages in. A message to ourselves comes back faster than a timer would. */
-const turns = new MessageChannel();
+let turns: MessageChannel | null = null;
 const waiting: (() => void)[] = [];
-turns.port1.onmessage = () => waiting.shift()?.();
 function nextTurn(): Promise<void> {
+  if (!turns) {
+    turns = new MessageChannel();
+    turns.port1.onmessage = () => waiting.shift()?.();
+  }
+  const { port2 } = turns;
   return new Promise((resolve) => {
     waiting.push(resolve);
-    turns.port2.postMessage(0);
+    port2.postMessage(0);
   });
 }
 
@@ -117,5 +129,6 @@ function buffersIn(answer: Questions[Kind]['answer'] | null): Transferable[] {
   if (!answer) return [];
   if (Array.isArray(answer)) return answer.flatMap((item) => ('data' in item ? [item.data.buffer] : []));
   if ('data' in answer) return [answer.data.buffer];
+  if (!('way' in answer)) return [];
   return answer.way ? [answer.way.data.buffer] : [];
 }

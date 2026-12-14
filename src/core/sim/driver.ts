@@ -1,28 +1,41 @@
-import { CAR } from './car';
-import { cruiseGas, run, type Ask, type Hands } from './drive';
+import { holdSpeed, run, type Ask, type Hands } from './drive';
+import { machineFor } from './machine';
 import { roadLength } from './road';
-import { centreRoom, nearestIndex } from './track';
-import { F, STRIDE, type CarState, type Drive, type Road, type Setup } from './types';
+import { centreRoom, gradeAt, nearestIndex, trackOf } from './track';
+import { F, STRIDE, type CarSpec, type CarState, type Drive, type Road, type Setup } from './types';
 import { G } from './units';
 
-/** Makes a fresh driver for one drive on one road. `speed` is the speed they mean to keep. */
-export type Driver = (road: Road, speed: number) => Hands;
+/** Makes a fresh driver for one drive on one road. `speed` is the speed they mean to keep. They know their own car. */
+export type Driver = (road: Road, speed: number, car?: CarSpec) => Hands;
 
 /**
  * An ordinary person at the wheel. They are never told the grip, so on ice they do just what works on a
  * dry road:
- * - hold their speed and look about a second ahead, steering toward where the lane goes
+ * - hold their speed, up and down hills too, and look about a second ahead, steering toward where the lane goes
  * - when the car doesn't turn the way the wheel says it should, take a moment to notice, then steer more
  * - then lift off the gas and stamp on the brake
  */
-export const ordinaryDriver: Driver = (road, speed) => {
+export const ordinaryDriver: Driver = (road, speed, car) => steersFor(road, speed, car, LOOK, true);
+
+/**
+ * The same person when they know what the road is like. The slipperier it is, the further ahead they look and the
+ * softer they steer, because small corrections are all an icy road allows. They don't panic. `grip` is what they expect.
+ */
+export const carefulDriver = (grip: number): Driver => (road, speed, car) => {
+  const slippery = Math.max(0, Math.min(1, (0.35 - grip) / 0.25));
+  return steersFor(road, speed, car, LOOK + (LOOK_ON_ICE - LOOK) * slippery, false);
+};
+
+function steersFor(road: Road, speed: number, car: CarSpec | undefined, seconds: number, startles: boolean): Hands {
+  const track = trackOf(road);
+  const machine = machineFor(car);
   let wanted = Number.NaN;
   let wrongFor = 0;
   let alarmedFor = 0;
 
   return (c: Float64Array, chi: number, _time: number, dt: number, ask: Ask) => {
     const u = Math.max(c[F.u], 1);
-    const look = Math.max(7, 0.95 * u);
+    const look = Math.max(7, seconds * u);
     const drift = chi + c[F.v] / u;
 
     // Where the lane will be at the look-ahead point, against where the car is heading. They also feel
@@ -31,7 +44,7 @@ export const ordinaryDriver: Driver = (road, speed) => {
     const miss = c[F.n] + look * drift + 0.5 * look * look * swing - sideways(road, c[F.s], look);
     const bend = (-2 * miss) / (look * look);
     // Years of dry roads have taught them how much wheel a bend needs.
-    const learned = CAR.wheelbase + 0.0011 * u * u;
+    const learned = machine.wheelbase + 0.0011 * u * u;
     const aim = bend * learned * (alarmedFor > 0 ? 1.7 : 1);
     if (Number.isNaN(wanted)) wanted = c[F.steer];
     wanted += ((aim - wanted) * dt) / HANDS;
@@ -42,16 +55,21 @@ export const ordinaryDriver: Driver = (road, speed) => {
     const promised = (u * Math.abs(c[F.steer])) / learned;
     const missing = promised - c[F.r] * side;
     const outside = -c[F.n] * side;
-    const edgeClose = outside > 0.3 && centreRoom(road.lane) - outside < EDGE_CLOSE * u * -drift * side;
-    const feelsWrong = edgeClose && missing * u > 0.04 * G && missing > 0.25 * promised;
+    const edgeClose = outside > 0.3 && centreRoom(road.lane, machine) - outside < EDGE_CLOSE * u * -drift * side;
+    const feelsWrong = startles && edgeClose && missing * u > 0.04 * G && missing > 0.25 * promised;
     wrongFor = feelsWrong ? wrongFor + dt : Math.max(0, wrongFor - dt);
     if (wrongFor > NOTICE || alarmedFor > 0) alarmedFor += dt;
 
     ask.steer = clamp(wanted, 0.5);
-    ask.gas = alarmedFor > 0 ? 0 : Math.max(0, cruiseGas(speed) + 0.25 * (speed - c[F.u]));
-    ask.brake = alarmedFor > FOOT_MOVES ? PANIC_BRAKE : 0;
+    const pedals = holdSpeed(speed, c[F.u], gradeAt(track, c[F.s]), machine);
+    ask.gas = alarmedFor > 0 ? 0 : pedals.gas;
+    ask.brake = alarmedFor > FOOT_MOVES ? PANIC_BRAKE : pedals.brake;
   };
-};
+}
+
+/** How far ahead they look, seconds. */
+const LOOK = 0.95;
+const LOOK_ON_ICE = 1.6;
 
 /** Delay between seeing and the hands moving, seconds. */
 const HANDS = 0.18;
@@ -79,7 +97,7 @@ function sideways(road: Road, s: number, distance: number): number {
 
 /** Let a driver drive this road from a given moment. */
 export function driveWith(road: Road, start: CarState, setup: Setup, driver: Driver, seconds = enoughTime(road, start, setup)): Drive {
-  return run(road, start, setup, driver(road, setup.speed), { seconds });
+  return run(road, start, setup, driver(road, setup.speed, setup.car), { seconds });
 }
 
 /** Long enough to reach the end of the road at the chosen speed, with some to spare. */

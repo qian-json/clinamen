@@ -2,6 +2,7 @@ import { startState } from './drive';
 import { driveWith, ordinaryDriver } from './driver';
 import { brakingDistance, curveSpeedLimit } from './formulas';
 import { findCurves } from './road';
+import { nearestIndex, trackOf } from './track';
 import { F, STRIDE, type Drive, type Road, type Setup } from './types';
 import { G } from './units';
 
@@ -12,7 +13,7 @@ import { G } from './units';
  */
 export function runUp(road: Road, setup: Setup, quietSeconds = 2.5): number {
   const { speed, grip } = setup;
-  const braking = brakingDistance(speed, curveSpeedLimit(road.curve.radius, grip), grip);
+  const braking = brakingDistance(speed, curveSpeedLimit(road.curve.radius, grip), Math.max(0.3 * grip, grip - steepestDown(road)));
   const wanted = Math.max(0, road.curve.start - braking - quietSeconds * speed);
   // Half the grip is plenty to spare for an ordinary driver.
   const gentle = (0.5 * grip * G) / (speed * speed);
@@ -27,6 +28,15 @@ export function runUp(road: Road, setup: Setup, quietSeconds = 2.5): number {
     }
   }
   return best;
+}
+
+/** Steepest way down on the stretch before the curve, as a share of the weight it takes to hold back. 0 on a flat road. */
+function steepestDown(road: Road): number {
+  const { hilly, grade } = trackOf(road);
+  if (!hilly) return 0;
+  let most = 0;
+  for (let s = Math.max(0, road.curve.start - 300); s < road.curve.start; s += 10) most = Math.max(most, -grade[nearestIndex(road, s)]);
+  return most;
 }
 
 /** Hardest bend between two spots on a road, as 1 / radius. */

@@ -5,6 +5,9 @@ import { driveWith, ordinaryDriver } from '../src/core/sim/driver';
 import { makeCurve } from '../src/core/sim/road';
 import { lastChance } from '../src/core/sim/search';
 import { serve, type Port } from '../src/core/sim/serve';
+import { slowDown } from '../src/core/sim/slowDown';
+import type { Setup } from '../src/core/sim/types';
+import { STARTERS } from '../src/core/cars';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });
@@ -71,16 +74,45 @@ describe('the worker client', () => {
     expect(await sim.crash(roads[0], setup)).not.toBeNull();
   });
 
-  it('starts a fresh worker after one fails', async () => {
-    let opened = 0;
-    sim = createSim(() => {
-      if (opened++ > 0) return start();
-      const broken = { onmessage: null, onerror: () => {}, postMessage: () => setTimeout(() => broken.onerror()) };
-      return broken;
-    });
-    await expect(sim.crash(road, setup)).rejects.toThrow('could not run');
-    expect(await sim.crash(road, setup)).not.toBeNull();
-    expect(opened).toBe(2);
+  it('answers on the page when the worker fails, never starts or never says a word', async () => {
+    const silent = { onmessage: null, postMessage: () => {}, terminate: vi.fn() };
+    const broken = { onmessage: null, onerror: () => {}, postMessage: () => setTimeout(() => broken.onerror()) };
+    const refused = () => {
+      throw new Error('Workers are not allowed here.');
+    };
+    for (const worker of [() => silent, () => broken, refused]) {
+      const opened = vi.fn(worker);
+      sim = createSim(opened, 40);
+      const waiting = [sim.crash(road, setup), sim.slowDown(road, setup)];
+      const [drive, sign] = await Promise.all(waiting);
+      expect(drive).toEqual(driveWith(road, startState(road, setup), setup, ordinaryDriver));
+      expect(sign).toEqual(slowDown(road, setup));
+      // One try for each of the two sorts of question. From then on it doesn't wait for a worker again.
+      expect(await sim.crash(road, setup)).not.toBeNull();
+      expect(opened).toHaveBeenCalledTimes(2);
+      sim.dispose();
+    }
+    expect(silent.terminate).toHaveBeenCalled();
+  });
+
+  it('gives a slow worker its time once it has said hello', async () => {
+    const worker = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: vi.fn(), terminate: vi.fn() };
+    sim = createSim(() => worker, 30);
+    const asked = sim.crash(road, setup);
+    worker.onmessage!({ data: { hello: true } } as MessageEvent);
+    await new Promise((next) => setTimeout(next, 120));
+    expect(worker.terminate).not.toHaveBeenCalled();
+    sim.dispose();
+    expect(await asked).toBeNull();
+  });
+
+  it('says where to slow down, the same as asking directly', async () => {
+    sim = createSim(start);
+    const asked: Setup = { speed: 20, grip: 0.28, surface: 'snow', car: STARTERS[2].spec };
+    expect(await sim.slowDown(road, asked)).toEqual(slowDown(road, asked));
+    const drag = await Promise.all([18, 19, 20].map((speed) => sim.slowDown(road, { ...asked, speed })));
+    expect(drag[1]).toBeNull();
+    expect(drag[2]!.kind).toBe('slow');
   });
 
   it('answers a last chance without waiting for a brake map', async () => {

@@ -1,8 +1,11 @@
+import { CAR, USUAL, type Machine } from './machine';
 import { F, STRIDE, type CarState } from './types';
 import { G } from './units';
 
+export { CAR };
+
 /**
- * The car. A flat "single-track" model: both front wheels act as one and both rear wheels act as one.
+ * The car. A "single-track" model: both front wheels act as one and both rear wheels act as one.
  * Weight moves to the front when braking, and every tyre shares one grip budget between slowing down
  * and turning. README.md has the equations in plain words.
  *
@@ -11,44 +14,6 @@ import { G } from './units';
  * - The step moves the car exactly as a point with constant acceleration would move, so a simulated
  *   drive is a legal path for an "ideal car", with no rounding to excuse.
  */
-export const CAR = {
-  mass: 1500,
-  /** Turning inertia divided by mass, m². */
-  spinRadius2: 1.667,
-  /** Centre of mass to front axle and rear axle. */
-  toFront: 1.2,
-  toRear: 1.5,
-  wheelbase: 2.7,
-  /** Height of the centre of mass. Decides how much weight moves forward under braking. */
-  height: 0.55,
-  width: 1.85,
-  /** Centre of mass to the nose and to the tail. */
-  nose: 2.1,
-  tail: 2.4,
-
-  /** Biggest front wheel angle, and how fast hands can turn it (about 600 degrees a second at the steering wheel). */
-  maxSteer: 0.55,
-  steerRate: 0.7,
-  /** Seconds from no pedal to full pedal. */
-  pedalTime: 0.2,
-
-  /** What a full brake pedal asks for, m/s². More than any road can give, so full pedal always means anti-lock. */
-  fullBrake: 10,
-  /**
-   * Anti-lock brakes and traction control: at most this share of a tyre's grip goes to slowing down or
-   * speeding up. What is left sideways is sqrt(1 - 0.98²), about a fifth.
-   */
-  abs: 0.98,
-  /** Front wheel drive: strongest push and engine power. */
-  driveForce: 4500,
-  drivePower: 100_000,
-  /** Slowing from the engine when the foot is off the gas, m/s². */
-  coast: 0.3,
-  /** Rolling resistance as a share of weight. */
-  rolling: 0.012,
-  /** Air drag, m/s² per (m/s)². */
-  air: 0.000264,
-} as const;
 
 /** The fixed time step every drive uses, seconds. */
 export const DT = 0.01;
@@ -61,20 +26,14 @@ const ROOT3 = Math.sqrt(3);
 const SLOW = 2.5;
 /** Brakes fade in over this much speed, so the car settles to a stop without shaking, m/s. */
 const SETTLE = 0.15;
-/** Deep snow: a steady push, m/s², plus the cost of ploughing, m/s² per (m/s)². */
-const SNOW_PUSH = 3;
-const SNOW_PLOUGH = 0.07;
-
-/** Car numbers turned into shares of its weight once, to keep divisions out of the step. */
+/** Pedals as shares of the car's weight, to keep divisions out of the step. */
 const BRAKE_SHARE = CAR.fullBrake / G;
 const COAST_SHARE = CAR.coast / G;
-const FRONT_AT_REST = CAR.toRear / CAR.wheelbase;
-const TIP = CAR.height / CAR.wheelbase;
 
 const clamp = (value: number, low: number, high: number): number => (value < low ? low : value > high ? high : value);
 
-/** Slip (tangent of the slip angle) where a tyre pushes hardest. Slippery roads peak sooner. */
-export const peakSlip = (grip: number): number => 0.055 + 0.105 * grip;
+/** Slip (tangent of the slip angle) where a tyre pushes hardest. Slippery roads peak sooner, loose ones later. */
+export const peakSlip = (grip: number, machine: Machine = USUAL): number => (0.055 + 0.105 * grip) * machine.slide;
 /** The front needs a bit more slip than the rear, so the front lets go first, as in most road cars. */
 export const FRONT_SLIP = 1.1;
 export const REAR_SLIP = 0.95;
@@ -94,6 +53,16 @@ export function tyreCurve(across: number, along = 1): number {
 const CURVE_2 = 2 * (Math.SQRT1_2 + 1.5 - 4 / ROOT3);
 const CURVE_3 = 4 * (1.5 - Math.SQRT1_2 - 4 / (3 * ROOT3));
 
+/** The same, on ground where a tyre that slides past its best still holds most of it. */
+function looseCurve(across: number, along: number, flat: number): number {
+  const share = tyreCurve(across, along);
+  if (Math.abs(across) <= ROOT3 * along) return share;
+  return share > 0 ? share + (1 - share) * flat : share - (1 + share) * flat;
+}
+
+const sideways = (across: number, along: number, flat: number): number =>
+  flat > 0 ? looseCurve(across, along, flat) : tyreCurve(across, along);
+
 /** Strongest push from the engine at a speed, N. */
 export const engineForce = (u: number): number => {
   const fromPower = u > 1 ? CAR.drivePower / u : CAR.drivePower;
@@ -104,8 +73,8 @@ export const engineForce = (u: number): number => {
  * Move a car forward by one time step, in place.
  *
  * `c` holds one frame in the order of F. `steerTarget`, `brake` and `gas` are what the driver asks for;
- * hands and feet take time to get there. `snowFront` and `snowRear` say how deep each axle sits in the
- * snow bank, 0 to 1.
+ * hands and feet take time to get there. `offFront` and `offRear` say how deep each axle sits in whatever is
+ * beside the road, 0 to 1. `pullX` and `pullY` are the pull of a hill, m/s² east and north.
  */
 export function advance(
   c: Float64Array,
@@ -114,9 +83,13 @@ export function advance(
   gas: number,
   grip: number,
   dt: number,
-  snowFront: number,
-  snowRear: number,
+  offFront: number,
+  offRear: number,
+  machine: Machine = USUAL,
+  pullX = 0,
+  pullY = 0,
 ): void {
+  const { toFront, toRear, abs, flat } = machine;
   const turn = CAR.steerRate * dt;
   const press = dt / CAR.pedalTime;
   const steer = clamp(c[6] + clamp(steerTarget - c[6], -turn, turn), -CAR.maxSteer, CAR.maxSteer);
@@ -138,58 +111,65 @@ export function advance(
   const push = engine - (1 - gasNow) * COAST_SHARE * clamp(u * (1 / 3), 0, 1);
 
   // Braking tips weight onto the front axle.
-  const limit = CAR.abs * grip;
+  const limit = abs * grip;
   const tip = clamp((slow < limit ? slow : limit) - push, -limit, limit);
-  const loadFront = FRONT_AT_REST + TIP * tip;
+  const loadFront = machine.frontAtRest + machine.tip * tip;
   const loadRear = 1 - loadFront;
   const perGrip = 1 / grip;
-  const curve = ROOT3 / peakSlip(grip);
+  const curve = ROOT3 / peakSlip(grip, machine);
+  const isOff = offFront > 0 || offRear > 0;
+  const keepFront = isOff ? 1 - machine.vergeSlip * offFront : 1;
+  const keepRear = isOff ? 1 - machine.vergeSlip * offRear : 1;
 
   // Front tyres, worked out along and across the turned wheel.
-  const sideFront = v + CAR.toFront * r;
+  const sideFront = v + toFront * r;
   const alongF = u * cosD + sideFront * sinD;
   const acrossF = sideFront * cosD - u * sinD;
   const shareF = clamp(
-    (push / loadFront - slow * clamp(alongF * (1 / SETTLE), -1, 1)) * perGrip,
-    -CAR.abs,
-    CAR.abs,
+    (push / loadFront - slow * clamp(alongF * (1 / SETTLE), -1, 1)) * (perGrip / keepFront),
+    -abs,
+    abs,
   );
-  const holdFront = grip * loadFront;
+  const holdFront = grip * loadFront * keepFront;
   const wheelX = holdFront * shareF;
   const wheelY =
     holdFront * Math.sqrt(1 - shareF * shareF) *
-    tyreCurve(-acrossF * curve * (1 / FRONT_SLIP), Math.sqrt(alongF * alongF + SLOW * SLOW));
+    sideways(-acrossF * curve * (1 / FRONT_SLIP), Math.sqrt(alongF * alongF + SLOW * SLOW), flat);
   const frontX = wheelX * cosD - wheelY * sinD;
   const frontY = wheelX * sinD + wheelY * cosD;
 
   // Rear tyres.
-  const sideRear = v - CAR.toRear * r;
-  const shareR = clamp(-slow * clamp(u * (1 / SETTLE), -1, 1) * perGrip, -CAR.abs, CAR.abs);
-  const holdRear = grip * loadRear;
+  const sideRear = v - toRear * r;
+  const shareR = clamp(-slow * clamp(u * (1 / SETTLE), -1, 1) * (perGrip / keepRear), -abs, abs);
+  const holdRear = grip * loadRear * keepRear;
   const rearX = holdRear * shareR;
   const rearY =
     holdRear * Math.sqrt(1 - shareR * shareR) *
-    tyreCurve(-sideRear * curve * (1 / REAR_SLIP), Math.sqrt(u * u + SLOW * SLOW));
+    sideways(-sideRear * curve * (1 / REAR_SLIP), Math.sqrt(u * u + SLOW * SLOW), flat);
 
-  const drag = CAR.air * Math.sqrt(u * u + v * v);
+  const drag = machine.air * Math.sqrt(u * u + v * v);
   let ax = G * (frontX + rearX) - drag * u;
   let ay = G * (frontY + rearY) - drag * v;
-  let spin = (G / CAR.spinRadius2) * (CAR.toFront * frontY - CAR.toRear * rearY);
+  let spin = (G / machine.spinRadius2) * (toFront * frontY - toRear * rearY);
 
-  if (snowFront > 0 || snowRear > 0) {
-    // Snow pushes back against whichever way each axle is moving, so the car swings as it digs in.
+  if (isOff) {
+    // Snow or grass pushes back against whichever way each axle is moving, so the car swings as it digs in.
+    const { vergePush, vergePlough } = machine;
     const speedF = Math.sqrt(u * u + sideFront * sideFront);
     const speedR = Math.sqrt(u * u + sideRear * sideRear);
-    const holdF = (loadFront * snowFront * (SNOW_PUSH + SNOW_PLOUGH * speedF * speedF)) / (speedF + SETTLE);
-    const holdR = (loadRear * snowRear * (SNOW_PUSH + SNOW_PLOUGH * speedR * speedR)) / (speedR + SETTLE);
+    const holdF = (loadFront * offFront * (vergePush + vergePlough * speedF * speedF)) / (speedF + SETTLE);
+    const holdR = (loadRear * offRear * (vergePush + vergePlough * speedR * speedR)) / (speedR + SETTLE);
     ax -= (holdF + holdR) * u;
     ay -= holdF * sideFront + holdR * sideRear;
-    spin -= (CAR.toFront * holdF * sideFront - CAR.toRear * holdR * sideRear) / CAR.spinRadius2;
+    spin -= (toFront * holdF * sideFront - toRear * holdR * sideRear) / machine.spinRadius2;
   }
 
-  // Position moves with the average of the old and new velocity.
   const cosP = Math.cos(psi);
   const sinP = Math.sin(psi);
+  ax += pullX * cosP + pullY * sinP;
+  ay += pullY * cosP - pullX * sinP;
+
+  // Position moves with the average of the old and new velocity.
   const midU = u + 0.5 * dt * ax;
   const midV = v + 0.5 * dt * ay;
   c[0] += dt * (midU * cosP - midV * sinP);
@@ -217,6 +197,15 @@ export function advance(
 /** True once the car has come to rest with no foot on the gas. */
 export const isStopped = (c: Float64Array): boolean =>
   c[3] * c[3] + c[4] * c[4] < STOPPED * STOPPED && Math.abs(c[5]) < STOPPED && c[8] < 0.01;
+
+/**
+ * The same on a hill, where brakes that only just hold let the model creep. If the tyres could hold the car
+ * there, it's standing, because anyone would put a foot on the brake. If they couldn't, as on wet ice on a
+ * steep hill, it never counts as stopped.
+ */
+export const isStanding = (c: Float64Array, grip: number, pull: number, machine: Machine): boolean =>
+  c[3] * c[3] + c[4] * c[4] < CREEP * CREEP && Math.abs(c[5]) < CREEP && 0.95 * machine.abs * grip * G > Math.abs(pull);
+const CREEP = 0.2;
 
 /** Write a state into a frame. */
 export function packState(state: CarState, c: Float64Array = new Float64Array(STRIDE)): Float64Array {
@@ -264,9 +253,10 @@ export function step(
   gas: number,
   grip: number,
   dt: number = DT,
+  machine: Machine = USUAL,
 ): void {
   const c = packState(state, scratch);
-  advance(c, steerTarget, brake, gas, grip, dt, 0, 0);
+  advance(c, steerTarget, brake, gas, grip, dt, 0, 0, machine);
   unpackState(c, state);
   state.t += dt;
 }

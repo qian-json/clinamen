@@ -1,16 +1,18 @@
-import { CAR } from './car';
 import { startState } from './drive';
 import { brakingDistance, curveSpeedLimit } from './formulas';
 import { extendBack } from './road';
+import { machineFor } from './machine';
 import { searchFrom, type Budget } from './search';
 import { trackOf } from './track';
-import type { Road } from './types';
+import type { Road, Setup } from './types';
 
 export interface BrakeOptions {
   /** How firmly this driver brakes, as a share of the grip there is. 1 is everything the tyres have. */
   firmness?: number;
   /** Seconds between deciding to brake and the brakes coming on. */
   reaction?: number;
+  car?: Setup['car'];
+  surface?: Setup['surface'];
 }
 
 /** Where braking has to start for one curve, measured back from where the curve begins. */
@@ -33,7 +35,7 @@ const EFFORT: Budget = { ideas: 48, line: 150, free: 0 };
 
 /** Latest point, in metres before the curve, to decide to brake. Both numbers are limits, not advice. */
 export function brakeBy(road: Road, speed: number, grip: number, options: BrakeOptions = {}): BrakeBy {
-  const { firmness = 0.6, reaction = 1 } = options;
+  const { firmness = 0.6, reaction = 1, car, surface } = options;
   const limit = curveSpeedLimit(road.curve.radius, grip);
   const reacting = speed * reaction;
   const braking = brakingDistance(speed, limit, grip * firmness);
@@ -43,10 +45,11 @@ export function brakeBy(road: Road, speed: number, grip: number, options: BrakeO
   const farthest = 10 + 1.1 * brakingDistance(speed, 0, grip * firmness);
   const approach = extendBack(road, Math.max(0, farthest + 5 - road.curve.start));
   const track = trackOf(approach);
-  const firmest = Math.min(CAR.abs, firmness);
+  const firmest = Math.min(machineFor(car, surface).abs, firmness);
   const works = (distance: number): boolean => {
-    const start = startState(approach, { speed, grip }, approach.curve.start - distance);
-    return searchFrom(track, start, grip, EFFORT, undefined, firmest).way !== null;
+    const setup = { speed, grip, car, surface };
+    const start = startState(approach, setup, approach.curve.start - distance);
+    return searchFrom(track, start, setup, EFFORT, undefined, firmest).way !== null;
   };
 
   let searched: number | null = null;
