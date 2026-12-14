@@ -17,7 +17,7 @@ import { G } from './units';
 export const LINE = 0.15;
 
 /** Past the lane edge there's firm shoulder this wide, then snow or grass that gets deeper over `ramp` metres. */
-export const VERGE = { shoulder: 0.8, ramp: 2.2 } as const;
+const VERGE = { shoulder: 0.8, ramp: 2.2 } as const;
 
 /** Pointing this far away from where the car is going counts as a spin, radians. */
 const SPIN = 0.6;
@@ -46,33 +46,35 @@ const tracks = new WeakMap<Road, Track>();
 
 export function trackOf(road: Road): Track {
   let track = tracks.get(road);
-  if (!track) {
-    const length = (road.n - 1) * road.ds;
-    const cos = road.psi.map(Math.cos);
-    const sin = road.psi.map(Math.sin);
-    const hilly = road.z.some((z) => z !== 0);
-    const grade = hilly ? gradeOf(road) : new Float64Array(road.n);
-    const pull = grade.map((rise) => (-G * rise) / Math.sqrt(1 + rise * rise));
-    track = {
-      road,
-      cos,
-      sin,
-      length,
-      clearAt: Math.min(road.curve.end + 10, length - 5),
-      pace: new Float64Array(road.n),
-      paceGrip: Number.NaN,
-      hilly,
-      grade,
-      pullX: pull.map((p, i) => p * cos[i]),
-      pullY: pull.map((p, i) => p * sin[i]),
-    };
-    tracks.set(road, track);
-  }
+  if (!track) tracks.set(road, (track = trackWith(road, road.z.some((z) => z !== 0) ? gradeOf(road) : null)));
   return track;
 }
 
-/** Heights are measured over this many metres each way. Closer together they say more about the map than the road. */
-const GRADE_REACH = 20;
+function trackWith(road: Road, grade: Float64Array | null): Track {
+  const length = (road.n - 1) * road.ds;
+  const cos = road.psi.map(Math.cos);
+  const sin = road.psi.map(Math.sin);
+  const pull = (grade ?? road.z).map((rise) => (grade ? (-G * rise) / Math.sqrt(1 + rise * rise) : 0));
+  return {
+    road,
+    cos,
+    sin,
+    length,
+    clearAt: Math.min(road.curve.end + 10, length - 5),
+    pace: new Float64Array(road.n),
+    paceGrip: Number.NaN,
+    hilly: grade !== null,
+    grade: grade ?? new Float64Array(road.n),
+    pullX: pull.map((p, i) => p * cos[i]),
+    pullY: pull.map((p, i) => p * sin[i]),
+  };
+}
+
+/**
+ * Heights come from surveys with a point every 10 to 30 m, a few metres off, and partly of the ground beside the road.
+ * So a slope is taken over this many metres each way. Anything shorter says more about the survey than the road.
+ */
+const GRADE_REACH = 60;
 /** The steepest a road gets here, the same cap core/road puts on real heights. */
 const STEEPEST = 0.1;
 
@@ -84,6 +86,23 @@ function gradeOf({ z, n, ds }: Road): Float64Array {
     const rise = b > a ? (z[b] - z[a]) / ((b - a) * ds) : 0;
     return Math.max(-STEEPEST, Math.min(STEEPEST, rise));
   });
+}
+
+const cautious = new WeakMap<Road, Road>();
+
+/**
+ * The same road for planning on: every way down counts, and every climb is taken as level. A climb helps a car slow
+ * down, but the heights aren't good enough to bet a shorter warning on it.
+ */
+export function withoutClimbs(road: Road): Road {
+  const track = trackOf(road);
+  if (!track.hilly) return road;
+  let plain = cautious.get(road);
+  if (!plain) {
+    cautious.set(road, (plain = { ...road }));
+    tracks.set(plain, trackWith(plain, track.grade.map((rise) => Math.min(0, rise))));
+  }
+  return plain;
 }
 
 /** Rise per metre under the car. 0 on a flat road. */

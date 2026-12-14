@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isHopeless } from '../src/core/sim/bound';
-import { startState } from '../src/core/sim/drive';
+import { hopeless, hopelessFrame, isHopeless } from '../src/core/sim/bound';
+import { startState, stateAt } from '../src/core/sim/drive';
+import { driveWith, ordinaryDriver, type Driver } from '../src/core/sim/driver';
 import { improve } from '../src/core/sim/improve';
 import { Random } from '../src/core/sim/random';
 import { makeCurve, roadLength } from '../src/core/sim/road';
 import { findWayOut } from '../src/core/sim/search';
 import { machineFor } from '../src/core/sim/machine';
 import { centreRoom, project, trackOf } from '../src/core/sim/track';
-import type { CarSpec, CarState, Road } from '../src/core/sim/types';
+import { F, STRIDE, type CarSpec, type CarState, type Drive, type Road, type Setup } from '../src/core/sim/types';
 import { STARTERS } from '../src/core/cars';
 import { tilted } from './simHelpers';
 
@@ -162,5 +163,63 @@ describe('the proof against an ideal car', () => {
       return proof;
     });
     expect(found[1]).toBeGreaterThan(found[0]);
+  });
+});
+
+describe('the moment it became hopeless', () => {
+  const road = makeCurve({ radius: 80, angleDeg: 90, lead: 260, left: true });
+
+  /** The ordinary driver, with a tug at the wheel for a second when they get to a spot. */
+  const tugged = (push: number): Driver => (on, speed, car) => {
+    const steady = ordinaryDriver(on, speed, car);
+    let since = 0;
+    return (c, chi, time, dt, ask) => {
+      steady(c, chi, time, dt, ask);
+      if (c[F.s] < 25 || since > 1) return;
+      since += dt;
+      ask.steer += push;
+    };
+  };
+
+  const placeOf = (drive: Drive, frame: number): number => drive.data[frame * STRIDE + F.s];
+  const isOut = (drive: Drive, frame: number): boolean => Math.abs(stateAt(drive, frame).n) > 1.15;
+
+  /** The smallest tug to one side that puts a wheel well over the line long before the curve, from where they recover. */
+  function swerve(setup: Setup, side: number): { drive: Drive; back: number } {
+    for (let push = 0.002; push < 0.08; push += 0.001) {
+      const drive = driveWith(road, startState(road, setup), setup, tugged(side * push));
+      const before = Array.from({ length: drive.frames }, (_, k) => k).filter((k) => placeOf(drive, k) < 220);
+      const over = before.filter((k) => isOut(drive, k));
+      if (over.length > 5 && !isOut(drive, before[before.length - 1])) return { drive, back: over[over.length - 1] };
+    }
+    throw new Error('No tug did it.');
+  }
+
+  for (const [grip, speed, side] of [[0.28, 19, 1], [0.28, 19, -1], [0.55, 26, 1], [0.8, 30, -1], [0.2, 16, 1]]) {
+    it(`counts only from after the car last came back: grip ${grip}, tugged ${side > 0 ? 'left' : 'right'}`, () => {
+      const setup = { speed, grip };
+      const { drive, back } = swerve(setup, side);
+      // The old way of halving the gap would land anywhere before this. Now it has to be on the last stretch.
+      const frame = hopelessFrame(road, drive, grip)!;
+      expect(frame).toBeGreaterThan(back);
+      const plain = driveWith(road, startState(road, setup), setup, ordinaryDriver);
+      expect(Math.abs(placeOf(drive, frame) - placeOf(plain, hopelessFrame(road, plain, grip)!))).toBeLessThan(25);
+
+      // Proven at every moment from there until it's out for good, and not yet just before.
+      let exit = frame;
+      while (!isOut(drive, exit)) exit++;
+      for (let k = frame; k < exit; k += 2) expect(isHopeless(road, stateAt(drive, k), grip)).toBe(true);
+      expect(isHopeless(road, stateAt(drive, frame - 1), grip)).toBe(false);
+      expect(hopeless(road, drive, setup)).toEqual({ t: frame * drive.dt, s: placeOf(drive, frame) });
+      // It makes no difference whether a drive remembers the first time it was out or the last.
+      expect(hopelessFrame(road, { ...drive, leftLaneAt: exit * drive.dt }, grip)).toBe(frame);
+    });
+  }
+
+  it('says nothing about a drive that swerved and made it', () => {
+    const setup = { speed: 20, grip: 0.8 };
+    const { drive } = swerve(setup, 1);
+    expect(drive.leftLaneAt).not.toBeNull();
+    expect(hopeless(road, drive, setup)).toEqual({ t: null, s: null });
   });
 });

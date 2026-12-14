@@ -2,7 +2,7 @@ import { holdSpeed, run, type Ask, type Hands } from './drive';
 import { machineFor } from './machine';
 import { roadLength } from './road';
 import { centreRoom, gradeAt, nearestIndex, trackOf } from './track';
-import { F, STRIDE, type CarSpec, type CarState, type Drive, type Road, type Setup } from './types';
+import { F, type CarSpec, type CarState, type Drive, type Road, type Setup } from './types';
 import { G } from './units';
 
 /** Makes a fresh driver for one drive on one road. `speed` is the speed they mean to keep. They know their own car. */
@@ -103,23 +103,3 @@ export function driveWith(road: Road, start: CarState, setup: Setup, driver: Dri
 /** Long enough to reach the end of the road at the chosen speed, with some to spare. */
 const enoughTime = (road: Road, start: CarState, setup: Setup): number =>
   Math.min(240, 10 + (1.3 * (roadLength(road) - start.s)) / Math.max(setup.speed, 1));
-
-/**
- * Follow a recorded drive up to a moment, then let someone else take over. With a way out as `next`, this
- * is the whole "saved" story as one drive. Both need the same time between frames.
- */
-export function splice(before: Drive, frame: number, next: Drive): Drive {
-  const keep = Math.max(0, Math.min(before.frames, frame));
-  const data = new Float32Array((keep + next.frames) * STRIDE);
-  data.set(before.data.subarray(0, keep * STRIDE));
-  data.set(next.data, keep * STRIDE);
-  const later = next.leftLaneAt === null ? null : keep * before.dt + next.leftLaneAt;
-  const alreadyOut = before.leftLaneAt !== null && before.leftLaneAt < keep * before.dt;
-  return {
-    dt: next.dt,
-    frames: keep + next.frames,
-    data,
-    leftLaneAt: alreadyOut ? before.leftLaneAt : later,
-    saved: next.saved && !alreadyOut,
-  };
-}

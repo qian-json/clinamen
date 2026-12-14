@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { advance, CAR, DT, packState, step, tyreCurve } from '../src/core/sim/car';
+import { advance, CAR, DT, packState, tyreCurve } from '../src/core/sim/car';
 import { cruiseGas, run, startState } from '../src/core/sim/drive';
-import { brakingDistance, curveSpeedLimit } from '../src/core/sim/formulas';
 import { planHands } from '../src/core/sim/plan';
 import { Random } from '../src/core/sim/random';
 import { makeCurve } from '../src/core/sim/road';
 import { trackOf } from '../src/core/sim/track';
 import { F, STRIDE, type CarState } from '../src/core/sim/types';
 import { G } from '../src/core/sim/units';
+import { brakingDistance, curveSpeedLimit } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });
@@ -59,12 +59,12 @@ describe('stopping', () => {
   }
 
   it('settles to a complete stop and stays there', () => {
-    const state = rolling(10);
-    for (let k = 0; k < 2500; k++) step(state, 0.1, 1, 0, 0.3);
-    const x = state.x;
-    for (let k = 0; k < 500; k++) step(state, 0.1, 1, 0, 0.3);
-    expect(Math.hypot(state.u, state.v)).toBeLessThan(1e-6);
-    expect(Math.abs(state.x - x)).toBeLessThan(1e-6);
+    const c = packState(rolling(10));
+    for (let k = 0; k < 2500; k++) advance(c, 0.1, 1, 0, 0.3, DT, 0, 0);
+    const x = c[F.x];
+    for (let k = 0; k < 500; k++) advance(c, 0.1, 1, 0, 0.3, DT, 0, 0);
+    expect(Math.hypot(c[F.u], c[F.v])).toBeLessThan(1e-6);
+    expect(Math.abs(c[F.x] - x)).toBeLessThan(1e-6);
   });
 });
 

@@ -19,7 +19,7 @@ export { CAR };
 export const DT = 0.01;
 
 /** Below this speed, m/s, the car counts as stopped. */
-export const STOPPED = 0.05;
+const STOPPED = 0.05;
 
 const ROOT3 = Math.sqrt(3);
 /** Keeps slip angles finite when the car is barely moving, m/s. */
@@ -238,25 +238,4 @@ export function unpackState(c: Float64Array, state: CarState): void {
   state.gas = c[F.gas];
   state.s = c[F.s];
   state.n = c[F.n];
-}
-
-const scratch = new Float64Array(STRIDE);
-
-/**
- * One step for a single car held as an object, with no road around it. `s` and `n` are left alone, because
- * only the road knows them. To drive on a road, use `takeWheel`.
- */
-export function step(
-  state: CarState,
-  steerTarget: number,
-  brake: number,
-  gas: number,
-  grip: number,
-  dt: number = DT,
-  machine: Machine = USUAL,
-): void {
-  const c = packState(state, scratch);
-  advance(c, steerTarget, brake, gas, grip, dt, 0, 0, machine);
-  unpackState(c, state);
-  state.t += dt;
 }

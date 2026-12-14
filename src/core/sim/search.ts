@@ -6,7 +6,7 @@ import { machineFor, type Machine } from './machine';
 import { dreamUp, freePlanFrom, FREE_SIZE, LINE_SIZE, planHands, replayPlan, stretchFrom, tryPlan } from './plan';
 import { Random } from './random';
 import { locate, trackOf, type Track } from './track';
-import { F, STRIDE, type CarState, type Chance, type Drive, type KnownWay, type LastChance, type Plan, type Road, type Setup, type Stretch } from './types';
+import { F, STRIDE, type CarState, type Chance, type Drive, type LastChance, type Plan, type Road, type Setup, type Stretch } from './types';
 
 /** How hard to look: number of drives to try at each stage before giving up on a moment. */
 export interface Budget {
@@ -16,18 +16,11 @@ export interface Budget {
   line: number;
   /** Tries spent improving the best one as a free plan. */
   free: number;
-  /** For a whole drive: how many extra ways out to find before the last chance, for `futures` to show. */
-  extraWays?: number;
 }
 
-export const FULL: Budget = { ideas: 64, line: 350, free: 500, extraWays: 5 };
+export const FULL: Budget = { ideas: 64, line: 350, free: 500 };
 /** For narrowing down, where a miss gets a second look later. */
 export const QUICK: Budget = { ideas: 32, line: 120, free: 0 };
-/** For following a slider: about half the work or less, and usually within 0.1 s of the full answer. */
-export const ROUGH: Budget = { ideas: 24, line: 80, free: 200 };
-/** For checking the claims, when time doesn't matter. */
-export const DEEP: Budget = { ideas: 400, line: 4000, free: 8000, extraWays: 5 };
-
 export interface Search {
   /** The best plan, and the recorded drive when it stays in the lane. */
   plan: Plan;
@@ -42,7 +35,7 @@ export interface Search {
  * Stops at the first one that works. "Works" is only ever said about a full recorded drive that stayed in
  * the lane from start to finish, never about the quick version used for comparing plans.
  */
-export function searchFrom(
+function searchFrom(
   track: Track,
   state: CarState,
   setup: Setup,
@@ -138,7 +131,7 @@ export function findWayOut(road: Road, state: CarState, setup: Setup, budget: Bu
  * looks harder at later moments, and only stops when the next two it tries both come up empty. The answer
  * can therefore be a little too early, never too late: a way out was really found at `t`, and it's in `way`.
  *
- * For a drive that never leaves the lane there's nothing to save: `t` is the end of the drive.
+ * For a drive that never leaves the lane for good there's nothing to save: `t` is the end of the drive.
  */
 export function lastChance(road: Road, drive: Drive, setup: Setup, budget: Budget = FULL): LastChance {
   const steps = lastChanceInSteps(road, drive, setup, budget);
@@ -159,22 +152,22 @@ export function* lastChanceInSteps(
   const curveAt = timeAt(drive, road.curve.start);
   const hopeless = hopelessFrame(road, drive, setup.grip, 0, setup.car);
   if (hopeless === null) {
-    return { t: driveSeconds(drive), way: null, hopelessFrom: null, curveAt, leavesAt: null, ways: [], tried: 0 };
+    return { t: driveSeconds(drive), way: null, hopelessFrom: null, curveAt, leavesAt: null, tried: 0 };
   }
 
   let good = -1;
   let way: Drive | null = null;
   let tried = 0;
-  const ways: KnownWay[] = [];
+  let hint: Plan | undefined;
   const works = (frame: number, effort: Budget): boolean => {
-    const found = searchFrom(track, stateAt(drive, frame), setup, effort, ways.at(-1)?.plan);
+    const found = searchFrom(track, stateAt(drive, frame), setup, effort, hint);
     tried += found.tried;
     if (!found.way) return false;
     if (frame > good) {
       good = frame;
       way = found.way;
     }
-    ways.push({ t: frame * drive.dt, plan: found.plan });
+    hint = found.plan;
     return true;
   };
 
@@ -198,27 +191,17 @@ export function* lastChanceInSteps(
         step = 2;
       }
     }
-    // A few ways out spread evenly over the time before, so a fan of futures has something to show.
-    const extra = budget.extraWays ?? 0;
-    for (let i = 1; i <= extra; i++) {
-      yield;
-      works(Math.round((good * i) / (extra + 1)), GLANCE);
-    }
-    ways.sort((a, b) => a.t - b.t);
   }
 
   return {
     t: way ? good * drive.dt : null,
     way,
-    ways,
     hopelessFrom: hopeless * drive.dt,
     curveAt,
     leavesAt: drive.leftLaneAt,
     tried,
   };
 }
-
-const GLANCE: Budget = { ideas: 24, line: 60, free: 0 };
 
 /** When the drive gets to a spot on the road. If it never does, when it would have at its first speed. */
 function timeAt(drive: Drive, s: number): number {

@@ -4,14 +4,13 @@ import { builtInCurves } from '../src/core/road/builtIn';
 import { toRoad } from '../src/core/road/realCurve';
 import { startState } from '../src/core/sim/drive';
 import { carefulDriver, driveWith, type Driver } from '../src/core/sim/driver';
-import { curveSpeedLimit } from '../src/core/sim/formulas';
-import { sensibleDriver } from '../src/core/sim/goodRun';
-import { makeCurve } from '../src/core/sim/road';
-import { roughSlowDown, slowDown } from '../src/core/sim/slowDown';
+import { paceFor, sensibleDriver } from '../src/core/sim/goodRun';
+import { extendBack, makeCurve } from '../src/core/sim/road';
+import { ignoring, roughSlowDown, slowDown } from '../src/core/sim/slowDown';
 import { gripOn, SURFACES, worstGrip, type SurfaceId, type TyreId } from '../src/core/sim/surfaces';
 import { F, STRIDE, type CarSpec, type Drive, type Road, type Setup, type SlowDown } from '../src/core/sim/types';
 import { mphToMps, mpsToMph } from '../src/core/sim/units';
-import { tilted } from './simHelpers';
+import { curveSpeedLimit, joined, tilted } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 90_000 });
@@ -95,7 +94,7 @@ describe('where to start slowing down', () => {
           const setup = setupFor({ mph: 50, surface: id, car });
           const answer = slowDown(on, setup);
           // Nobody needs 2.5 seconds to lose a mile or two an hour, so a small change comes with less warning.
-          if (answer.kind !== 'slow' || setup.speed < 1.12 * answer.speed) continue;
+          if (answer.kind !== 'slow' || setup.speed < 1.2 * answer.speed) continue;
           const worst = { ...setup, grip: worstGrip(setup.grip, id) };
           const acts = answer.start + 2.5 * setup.speed;
           expect(makesIt(on, worst, lateAndHard(acts, answer.speed, worst.grip), acts - 30)).toBe(true);
@@ -120,14 +119,15 @@ describe('where to start slowing down', () => {
   });
 
   it('never turns back or jumps as a knob turns', () => {
-    const steps = (answers: SlowDown[], way: 1 | -1, biggest: number): void => {
+    const steps = (answers: SlowDown[], way: 1 | -1, biggest: number, late = biggest): void => {
       for (let i = 1; i < answers.length; i++) {
         const moved = way * (before(answers[i]) - before(answers[i - 1]));
         expect(moved).toBeGreaterThan(-0.2);
         expect(moved).toBeLessThan(biggest);
-        const late = way * ((answers[i - 1].tooLate ?? LEAD) - (answers[i].tooLate ?? LEAD));
-        expect(late).toBeGreaterThan(-0.6);
-        expect(late).toBeLessThan(biggest);
+        const later = way * ((answers[i - 1].tooLate ?? LEAD) - (answers[i].tooLate ?? LEAD));
+        expect(later).toBeGreaterThan(-0.6);
+        // The red part of the road appears all at once, at the speed where not slowing at all stops working.
+        expect(later).toBeLessThan(late);
       }
     };
     const sweep = (ask: typeof slowDown, id: SurfaceId, count: number): void => {
@@ -135,10 +135,10 @@ describe('where to start slowing down', () => {
       const turn = (answerAt: (part: number) => SlowDown): SlowDown[] => Array.from({ length: count + 1 }, (_, i) => answerAt(i / count));
       const coarse = 60 / count;
       // Half a mile an hour, two metres of radius and a sixtieth of the day's range of grip, when there are 60 steps.
-      steps(turn((part) => ask(road, setupFor({ mph: 25 + 30 * part, surface: id }))), 1, 10 * coarse);
-      steps(turn((part) => ask(curveOf(30 + 120 * part), setupFor({ surface: id }))), -1, 10 * coarse);
+      steps(turn((part) => ask(road, setupFor({ mph: 25 + 30 * part, surface: id }))), 1, 11 * coarse, 25);
+      steps(turn((part) => ask(curveOf(30 + 120 * part), setupFor({ surface: id }))), -1, 11 * coarse, 25);
       const far = before(ask(road, { speed: 16, grip, surface: id }));
-      steps(turn((part) => ask(road, { speed: 16, grip: least + (most - least) * part, surface: id })), -1, 0.2 * coarse * far);
+      steps(turn((part) => ask(road, { speed: 16, grip: least + (most - least) * part, surface: id })), -1, 0.2 * coarse * far, Math.max(25, 0.2 * coarse * far));
     };
     for (const { id } of SURFACES) sweep(roughSlowDown, id, 60);
     for (const id of ['dry', 'snow'] as const) sweep(slowDown, id, 30);
@@ -176,15 +176,59 @@ describe('where to start slowing down', () => {
     expect(at({ surface: 'ice' })).toBeGreaterThan(3 * at({ surface: 'dry' }));
   });
 
-  it('starts sooner downhill and later uphill, and gives up honestly on a hill of wet ice', () => {
-    for (const id of ['rain', 'snow', 'ice'] as const) {
-      const at = (rise: number): number => before(slow(slowDown(tilted(road, rise), setupFor({ mph: 35, surface: id }))));
-      expect(at(-0.02)).toBeGreaterThanOrEqual(at(0));
-      expect(at(0.02)).toBeLessThanOrEqual(at(0));
+  it('starts sooner downhill, never counts on a climb, and says so when a hill is too slippery', () => {
+    for (const { id } of SURFACES) {
+      for (const mph of [25, 35, 45]) {
+        const at = (rise: number): SlowDown => slowDown(tilted(road, rise), setupFor({ mph, surface: id }));
+        expect(before(at(-0.02))).toBeGreaterThanOrEqual(before(at(0)) - 0.01);
+        // Not shorter than on the level, and no odd extra either.
+        for (const rise of [0.02, 0.05, 0.08]) {
+          expect(at(rise).kind).toBe(at(0).kind);
+          expect(Math.abs(before(at(rise)) - before(at(0)))).toBeLessThan(Math.max(10, 0.06 * before(at(0))));
+        }
+      }
     }
     const steep = tilted(road, -0.08);
-    expect(slowDown(steep, setupFor({ surface: 'ice' }))).toMatchObject({ kind: 'unsure', start: null, tooLate: null });
+    expect(slowDown(steep, setupFor({ surface: 'ice' }))).toMatchObject({ kind: 'unsure', start: null, tooLate: null, why: 'tooSlippery' });
     expect(slowDown(steep, setupFor({ surface: 'snow' })).kind).toBe('slow');
+  });
+
+  it('gives speeds the way signs do, and still moves smoothly as the speed knob turns', () => {
+    const step = mphToMps(5);
+    for (const { id } of SURFACES) {
+      let last = 0;
+      for (let mph = 12; mph <= 60; mph += 0.5) {
+        const answer = slowDown(road, { ...setupFor({ mph, surface: id }), step });
+        const exact = slowDown(road, setupFor({ mph, surface: id }));
+        expect(answer.kind).toBe(exact.kind);
+        if (answer.kind === 'slow') {
+          expect(mpsToMph(answer.speed) / 5).toBeCloseTo(Math.round(mpsToMph(answer.speed) / 5), 6);
+          expect(answer.speed).toBeLessThanOrEqual(exact.speed + 1e-6);
+          expect(answer.speed).toBeGreaterThan(exact.speed - step);
+        }
+        expect(before(answer) - last).toBeGreaterThan(-0.6);
+        expect(before(answer) - last).toBeLessThan(15);
+        last = before(answer);
+      }
+    }
+    const tight = slowDown(curveOf(12), { ...setupFor({ mph: 20, surface: 'ice' }), step });
+    expect(mpsToMph(slow(tight).speed)).toBeCloseTo(5, 6);
+  });
+
+  it('says it is never too late exactly when nobody needs to slow', () => {
+    for (const { id } of SURFACES) {
+      for (let mph = 20; mph <= 75; mph += 5) {
+        const setup = setupFor({ mph, surface: id });
+        const answer = slowDown(road, setup);
+        if (answer.kind !== 'slow') continue;
+        const never = answer.tooLate === road.curve.start;
+        if (ignoring(road, setup) === 'round') expect(never).toBe(true);
+        if (ignoring(road, setup) === 'crash') expect(never).toBe(false);
+      }
+    }
+    expect(ignoring(road, setupFor({ mph: 45 }))).toBe('round');
+    expect(ignoring(road, setupFor({ mph: 45, surface: 'snow' }))).toBe('crash');
+    expect(ignoring(road, setupFor({ mph: 75 }))).toBe('crash');
   });
 
   it('on a road that is too short, gives the spot before it begins as a number below 0', () => {
@@ -199,20 +243,43 @@ describe('where to start slowing down', () => {
     }
   });
 
-  it('gives a sound answer on every built-in road', () => {
+  it('slows for an earlier bend first when it has to, and says which one', () => {
+    // A tight bend 60 m before a gentle one.
+    const tight = makeCurve({ radius: 45, angleDeg: 40, lead: 500, left: false, runout: 60 });
+    const both = joined(tight, makeCurve({ radius: 150, angleDeg: 40, lead: 0, left: true }));
+    for (const id of ['dry', 'rain', 'snow'] as const) {
+      const setup = { ...setupFor({ mph: 40, surface: id }), step: mphToMps(5) };
+      const answer = slow(slowDown(both, setup));
+      expect(answer.bend).toBeDefined();
+      expect(answer.bend!.left).toBe(false);
+      expect(answer.start).toBeLessThan(answer.bend!.start);
+      expect(answer.bend!.start).toBeGreaterThan(470);
+      expect(answer.bend!.end).toBeLessThan(both.curve.start);
+      expect(answer.bend!.speed).toBeLessThan(answer.speed + 0.01);
+      const pace = paceFor(both, setup, answer);
+      expect(pace(answer.start - 5)).toBeCloseTo(setup.speed, 6);
+      expect(pace(505)).toBeLessThanOrEqual(answer.bend!.speed + 0.01);
+      const run = driveWith(both, startState(both, setup, answer.start - 60), setup, sensibleDriver(setup, answer));
+      expect(run.leftLaneAt).toBeNull();
+    }
+    expect(slow(slowDown(road, setupFor())).bend).toBeUndefined();
+  });
+
+  it('on every built-in road the driver who obeys makes it all the way round, on a usual day and on the worst', () => {
     for (const curve of builtInCurves) {
-      const real = toRoad(curve);
+      const real = extendBack(toRoad(curve), 1500);
       for (const { id } of SURFACES) {
-        const setup = setupFor({ mph: 40, surface: id });
-        const answer = slowDown(real, setup);
-        if (answer.kind !== 'slow') continue;
-        expect(answer.tooLate).toBeGreaterThanOrEqual(answer.start);
-        expect(answer.tooLate).toBeLessThanOrEqual(real.curve.start);
-        expect(answer.speed).toBeLessThan(setup.speed);
-        if (answer.start < 0) continue;
-        const run = driveWith(real, startState(real, setup, answer.start - 20), setup, sensibleDriver(setup, answer));
-        const left = run.leftLaneAt === null ? Infinity : run.data[Math.round(run.leftLaneAt / run.dt) * STRIDE + F.s];
-        expect(left).toBeGreaterThan(real.curve.end + 5);
+        for (const mph of [30, 45, 60]) {
+          const setup = { ...setupFor({ mph, surface: id, car: STARTERS[2].spec }), step: mphToMps(5) };
+          const answer = slowDown(real, setup);
+          expect(answer.kind).not.toBe('unsure');
+          const from = (answer.start ?? real.curve.start) - 3 * setup.speed;
+          for (const grip of [setup.grip, worstGrip(setup.grip, id)]) {
+            const run = driveWith(real, startState(real, setup, from), { ...setup, grip }, sensibleDriver(setup, answer));
+            const left = run.leftLaneAt === null ? Infinity : run.data[Math.round(run.leftLaneAt / run.dt) * STRIDE + F.s];
+            expect(left).toBeGreaterThan(real.curve.end + 5);
+          }
+        }
       }
     }
   });

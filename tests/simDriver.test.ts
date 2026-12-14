@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { builtInCurves } from '../src/core/road/builtIn';
+import { toRoad } from '../src/core/road/realCurve';
 import { run, startState, stateAt } from '../src/core/sim/drive';
 import { driveWith, ordinaryDriver } from '../src/core/sim/driver';
-import { curveSpeedLimit } from '../src/core/sim/formulas';
 import { Random } from '../src/core/sim/random';
-import { makeCurve, roadFromPoints } from '../src/core/sim/road';
+import { makeCurve } from '../src/core/sim/road';
 import { F, STRIDE, type Drive } from '../src/core/sim/types';
 import { mphToMps } from '../src/core/sim/units';
-import { widestReach, windingPoints } from './simHelpers';
+import { curveSpeedLimit, widestReach } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });
@@ -113,10 +114,10 @@ describe('the ordinary driver', () => {
     expect(Math.abs(fine.leftLaneAt! - drive(29, 0.12).leftLaneAt!)).toBeLessThan(0.05);
   });
 
-  it('gets down winding roads when slow enough, and the lane check agrees with plain geometry', () => {
+  it('gets down real winding roads when slow enough, and the lane check agrees with plain geometry', () => {
     const random = new Random(21);
-    for (let i = 0; i < 12; i++) {
-      const road = roadFromPoints(windingPoints(() => random.next()));
+    for (const curve of builtInCurves) {
+      const road = toRoad(curve);
       const grip = 0.12 + 0.6 * random.next();
       const tightest = 1 / Math.max(...road.kappa.map(Math.abs));
       const setup = { speed: Math.min(25, 0.8 * curveSpeedLimit(tightest, grip)), grip };

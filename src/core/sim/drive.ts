@@ -83,6 +83,8 @@ export class Ride {
   steps = 0;
   /** Seconds after this ride began, or null while the car is still in its lane. */
   leftLaneAt: number | null = null;
+  /** How far the body is over the line right now, metres. Below zero it's inside, with that much to spare. */
+  over = -Infinity;
   spun = false;
   stopped = false;
   /** Step at which the car was past the curve and in control, or Infinity. */
@@ -115,7 +117,8 @@ export class Ride {
 
   private look(): void {
     const { track, c, chi, grip, machine } = this;
-    if (this.leftLaneAt === null && overTheLine(track, c, chi, machine) > 0) this.leftLaneAt = this.steps * this.dt;
+    this.over = overTheLine(track, c, chi, machine);
+    if (this.leftLaneAt === null && this.over > 0) this.leftLaneAt = this.steps * this.dt;
     if (!this.spun && isSpinning(c)) this.spun = true;
     this.stopped = isAtRest(track, c, grip, machine);
     if (this.stopped) c[F.u] = c[F.v] = c[F.r] = 0;
@@ -158,7 +161,7 @@ export function run(road: Road, start: CarState, setup: Setup, hands: Hands, opt
 }
 
 /** One time step, including the hill and whatever is beside the road if the car is in it. */
-export function moveOn(
+function moveOn(
   track: Track,
   c: Float64Array,
   chi: number,

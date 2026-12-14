@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { hopeless } from '../src/core/sim/bound';
 import { run, startState, stateAt } from '../src/core/sim/drive';
-import { driveWith, ordinaryDriver, splice } from '../src/core/sim/driver';
+import { driveWith, ordinaryDriver } from '../src/core/sim/driver';
 import { takeWheel } from '../src/core/sim/player';
 import { makeCurve } from '../src/core/sim/road';
 import { lastChance, QUICK } from '../src/core/sim/search';
@@ -62,31 +63,21 @@ describe('taking the wheel', () => {
     expect(round.ending).toBe('cleared');
   });
 
-  it('keeps one clock: a drive counts from its own start, and joining two adds up', () => {
+  it('keeps one clock: a drive counts from the moment someone took the wheel', () => {
     const crash = driveWith(road, start, setup, ordinaryDriver);
-    const frame = 50;
-    const player = takeWheel(road, stateAt(crash, frame), setup);
+    const player = takeWheel(road, stateAt(crash, 50), setup);
     for (let i = 0; i < 900 && !player.over; i++) player.drive({ steer: 0.02, brake: 0, gas: 0.05 }, 1 / 60);
     const own = player.record();
     expect(player.outcome).toBe('lost');
     const after = own.leftLaneAt!;
-    const at = (t: number) => project(road, own.data[Math.round(t / own.dt) * STRIDE], own.data[Math.round(t / own.dt) * STRIDE + 1], 80).n;
-    expect(Math.abs(at(after))).toBeGreaterThan(0.5);
-    const whole = splice(crash, frame, own);
-    expect(whole.leftLaneAt).toBeCloseTo(after + frame * crash.dt, 5);
+    const at = Math.round(after / own.dt) * STRIDE;
+    expect(Math.abs(project(road, own.data[at], own.data[at + 1], 80).n)).toBeGreaterThan(0.5);
 
-    // "When was MY last chance?" has the same answer either way of asking, shifted by the time before.
+    // "When was it too late for me?" counts from there as well.
     const mine = lastChance(road, own, setup, QUICK);
-    const all = lastChance(road, whole, setup, QUICK);
     expect(mine.leavesAt).toBe(after);
     expect(mine.hopelessFrom).toBeLessThanOrEqual(after + own.dt);
-    expect(all.hopelessFrom! - mine.hopelessFrom!).toBeCloseTo(frame * crash.dt, 5);
-
-    // Taking over after the car is already out can't undo it.
-    const late = Math.round(crash.leftLaneAt! / crash.dt) + 20;
-    const tooLate = splice(crash, late, takeWheel(road, stateAt(crash, late), setup).record());
-    expect(tooLate.leftLaneAt).toBe(crash.leftLaneAt);
-    expect(tooLate.saved).toBe(false);
+    expect(hopeless(road, own, setup).t).toBe(mine.hopelessFrom);
   });
 
   it('does not race ahead after a long pause', () => {

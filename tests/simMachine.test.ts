@@ -3,14 +3,13 @@ import { STARTERS } from '../src/core/cars';
 import { advance, CAR, DT, packState, peakSlip } from '../src/core/sim/car';
 import { run, startState, stateAt } from '../src/core/sim/drive';
 import { driveWith, ordinaryDriver } from '../src/core/sim/driver';
-import { curveSpeedLimit } from '../src/core/sim/formulas';
 import { machineFor, USUAL, type Machine } from '../src/core/sim/machine';
 import { makeCurve } from '../src/core/sim/road';
 import { lastChance } from '../src/core/sim/search';
 import { gripOn, SURFACES, worstGrip } from '../src/core/sim/surfaces';
 import { F, STRIDE, type CarSpec, type CarState, type Setup } from '../src/core/sim/types';
 import { mphToMps } from '../src/core/sim/units';
-import { widestReach } from './simHelpers';
+import { curveSpeedLimit, widestReach } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });

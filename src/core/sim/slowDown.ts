@@ -1,12 +1,15 @@
-import { CAR, DT } from './car';
-import { holdSpeed, Ride, startState, type Ask, type Hands } from './drive';
-import { carefulDriver, type Driver } from './driver';
+import { DT } from './car';
+import { holdSpeed, Ride, startState, type Ask } from './drive';
+import { carefulDriver, ordinaryDriver, type Driver } from './driver';
+import { sensibleDriver } from './goodRun';
 import { machineFor, type Machine } from './machine';
 import { extendBack } from './road';
-import { approachTo, curveSpeed, easily, gentleGas, hard, lateLean, NOTICE, pedalRoom, sensibleLean, slowFrom, spare, straightOn, type Approach } from './sensible';
+import {
+  bendAhead, bendAround, CALM, curveSpeed, easily, gentleGas, hard, limitsBefore, NOTICE, onSign, pedalRoom, pedalsFor, READY, slowFrom, spare, straightOn,
+} from './sensible';
 import { worstGrip } from './surfaces';
-import { gradeAt, nearestIndex, trackOf, type Track } from './track';
-import { F, type Road, type Setup, type SlowDown } from './types';
+import { gradeAt, nearestIndex, trackOf, withoutClimbs, type Track } from './track';
+import { F, type EarlierBend, type Ending, type Road, type Setup, type SlowDown } from './types';
 import { G } from './units';
 
 /**
@@ -15,57 +18,94 @@ import { G } from './units';
  * The formulas in sensible.ts give an answer straight away. It's the earlier of two spots:
  * - a normal day: they notice, then brake the way people usually brake
  * - a bad day: the road is as slippery as that surface gets, they act 2.5 seconds after the spot, and then stamp on it
- * The full answer lets the simulated car drive the bad day and moves the spot back if it needs more room than that.
+ * Both count every bend and every way down between the spot and the curve. The full answer then lets the simulated car
+ * drive it, and asks for more care where it doesn't stay in its lane.
  */
 
 /** Nobody needs the whole 2.5 seconds to lose one mile an hour. It grows to that over this much extra speed, as a share. */
-const SMALL = 0.12;
+const SMALL = 0.2;
 
 /** Below this, m/s, it isn't a speed for a curve any more. Only a steep hill of wet ice asks for it. */
 const CRAWL = 2;
 
+/** How careful to be: the share of the usual speed in bends, and of the braking a bad day allows. */
+interface Care {
+  bends: number;
+  brakes: number;
+}
+const USUAL_CARE: Care = { bends: 1, brakes: 0.85 };
+
+/** What the formulas make of it, with the working the simulation needs to check it. */
 interface Formula {
-  kind: SlowDown['kind'];
-  /** Speed for the curve. */
-  speed: number;
+  answer: SlowDown;
   /** Metres covered before the late driver acts. */
   late: number;
-  /** Where the spots are for a normal day, and where the bad-day driver and the hard-braking one have to act. */
-  normal: number;
-  bad: number;
-  last: number;
-  approach: Approach;
-}
-
-function formulaFor(track: Track, setup: Setup, machine: Machine, curve = curveSpeed(track, setup)): Formula {
-  const { speed, grip } = setup;
-  const { start } = track.road.curve;
-  const approach = approachTo(track, curve, sensibleLean(setup));
-  const nothing = { speed: Number.isFinite(curve) ? curve : speed, late: 0, normal: start, bad: start, last: start, approach };
-  if (curve < CRAWL) return { kind: 'unsure', ...nothing };
-  if (speed <= curve) return { kind: 'fine', ...nothing };
-  const late = NOTICE * speed * smooth((speed / curve - 1) / SMALL);
-  const pedal = pedalRoom(speed) * smooth((speed / curve - 1) / SMALL);
-  const normal = slowFrom(track, approach, speed, easily(setup, machine));
-  const bad = slowFrom(track, approach, speed, hard(worstGrip(grip, setup.surface), machine));
-  const last = slowFrom(track, approachTo(track, curve, lateLean(setup)), speed, hard(grip, machine));
-  if (normal === null || bad === null || last === null) return { kind: 'unsure', ...nothing };
-  return { kind: 'slow', speed: curve, late, normal: normal - late, bad: bad - pedal, last: Math.min(start, last - pedal + straightOn(track, machine)), approach };
+  most: Float64Array;
 }
 
 const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-const answer = (kind: 'fine' | 'unsure', speed: number): SlowDown => ({ kind, speed, start: null, tooLate: null });
+function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_CARE): Formula {
+  const { speed, grip } = setup;
+  const { start } = track.road.curve;
+  const limit = curveSpeed(track, setup, care.bends);
+  const curve = speed > limit ? Math.min(speed, onSign(limit, setup.step)) : speed;
+  const most = limitsBefore(track, setup, curve, care.bends);
+  const say = (answer: SlowDown, late = 0): Formula => ({ answer, late, most });
+  // What a sign would say, but never less than someone does who's fine already.
+  const shown = Number.isFinite(limit) ? Math.max(onSign(limit, setup.step), Math.min(limit, speed)) : speed;
+  const unsure = say({ kind: 'unsure', speed: shown, start: null, tooLate: null, why: 'tooSlippery' });
+  if (limit < CRAWL) return unsure;
 
-/** The answer by formula alone, in well under a millisecond, for while a knob turns. */
-export function roughSlowDown(road: Road, setup: Setup): SlowDown {
-  const found = formulaFor(trackOf(road), setup, machineFor(setup.car, setup.surface));
-  if (found.kind !== 'slow') return answer(found.kind, found.speed);
-  const start = Math.min(found.normal, found.bad - found.late);
-  return { kind: 'slow', speed: found.speed, start, tooLate: Math.max(start, found.last) };
+  const calm = CALM * speed;
+  const worst = hard(worstGrip(grip, setup.surface), machine, care.brakes);
+  // How far they come down, and so how much warning they need, depends on the slowest thing that's in the way.
+  const last = slowFrom(track, most, speed, worst, calm + NOTICE * speed);
+  if (!last) return unsure;
+  if (last.because === null && speed <= limit) return say({ kind: 'fine', speed: shown, start: null, tooLate: null });
+
+  // A sign rounds its speed down, so at first it asks for a bit more than it needs to. The distance grows in smoothly.
+  const part = smooth((speed / Math.min(limit, last.because === null ? Infinity : Math.sqrt(most[last.because])) - 1) / SMALL);
+  const late = NOTICE * speed * part;
+  const ready = (pedalRoom(speed) + READY * curve) * part;
+  const eased = last.because === null && part < 1 ? most.slice().fill((limit + (curve - limit) * part) ** 2, nearestIndex(track.road, start)) : most;
+  const bad = slowFrom(track, eased, speed, worst, calm + late + ready);
+  const normal = slowFrom(track, eased, speed, easily(setup, machine), calm + late + ready);
+  if (!bad || !normal) return unsure;
+  const by = normal.at - READY * curve * part < bad.at - ready ? normal : bad;
+  const from = Math.min(normal.at - READY * curve * part, bad.at - ready) - late;
+  const bend: EarlierBend | null = by.because === null ? null : bendAround(track, most, by.because, speed);
+  const tooLate = holdsOn(track.road, setup, from) ? start : Math.max(from, lastStamp(track, setup, machine, curve));
+  return say({ kind: 'slow', speed: curve, start: from, tooLate, ...(bend ? { bend } : {}), care: care.bends }, late);
 }
 
-/** The full answer: the same formulas, with the parts that matter driven by the simulated car. */
+/** About where stamping on the brake stops working, on a normal day. */
+function lastStamp(track: Track, setup: Setup, machine: Machine, curve: number): number {
+  const { speed, grip } = setup;
+  // Someone this late uses nearly all the grip in an earlier bend, not the share a sensible driver would.
+  const stamped = slowFrom(track, limitsBefore(track, { ...setup, step: undefined, grip: 1.3 * grip }, curve), speed, hard(grip, machine));
+  if (!stamped) return -Infinity;
+  return Math.min(track.road.curve.start, stamped.at - pedalRoom(speed) + (stamped.because === null ? straightOn(track, machine) : 0));
+}
+
+/**
+ * Would they stay in their lane without slowing at all? It's only worth driving when the curve leaves any doubt, so this
+ * stays quick enough for the instant answer.
+ */
+function holdsOn(road: Road, setup: Setup, start: number): boolean {
+  if (setup.speed ** 2 > 1.1 * setup.grip * G * road.curve.radius) return false;
+  let sharpest = 0;
+  const first = nearestIndex(road, start - CALM * setup.speed);
+  for (let i = first; i <= nearestIndex(road, road.curve.end); i++) sharpest = Math.max(sharpest, Math.abs(road.kappa[i]));
+  if (setup.speed ** 2 * sharpest < 0.65 * setup.grip * G) return true;
+  return ignoring(road, setup, start - CALM * setup.speed) === 'round';
+}
+
+/** The answer by formula alone, in well under a millisecond, for while a knob turns. */
+export const roughSlowDown = (road: Road, setup: Setup): SlowDown =>
+  formulaFor(trackOf(withoutClimbs(road)), setup, machineFor(setup.car, setup.surface)).answer;
+
+/** The full answer: the same formulas, driven by the simulated car. */
 export function slowDown(road: Road, setup: Setup): SlowDown {
   const steps = slowDownInSteps(road, setup);
   for (;;) {
@@ -74,34 +114,72 @@ export function slowDown(road: Road, setup: Setup): SlowDown {
   }
 }
 
+/** Times to try again with more care before saying nothing worked. */
+const TRIES = 14;
+
 /** The same work in small pieces, so a worker can read its messages in between. */
 export function* slowDownInSteps(short: Road, setup: Setup): Generator<void, SlowDown, void> {
   const machine = machineFor(setup.car, setup.surface);
   const bad: Setup = { ...setup, grip: worstGrip(setup.grip, setup.surface) };
+  const care = { ...USUAL_CARE };
+  let first: SlowDown | null = null;
 
-  // 1. A speed that holds in this very curve, with its bumps and tight spots, on a bad day.
-  const formula = curveSpeed(trackOf(short), setup);
-  const curve = Number.isFinite(formula) ? speedThatHolds(short, bad, formula) : formula;
-  if (curve === null) return answer('unsure', formula);
-  const first = formulaFor(trackOf(short), setup, machine, curve);
-  if (first.kind !== 'slow') return answer(first.kind, first.speed);
+  for (let tries = 0; tries < TRIES; tries++) {
+    const formula = formulaFor(trackOf(withoutClimbs(short)), setup, machine, care);
+    const { answer } = formula;
+    first ??= answer;
+    if (answer.kind === 'unsure') return answer;
+    const from = (answer.start ?? short.curve.start) - CALM * setup.speed;
+    // On a road too short for the answer, look at the same road with a longer straight in front.
+    const extra = Math.max(0, Math.ceil((SPARE - from) / 50) * 50);
+    const real = longer(short, extra);
+    const road = withoutClimbs(real);
+    // Climbs don't shorten an answer, but it has to work with them too.
+    const grounds = road === real ? [road] : [road, real];
+    const moved = extra === 0 ? answer : moveSpots(answer, extra);
 
-  // 2. On a road too short for the answer, look at the same road with a longer straight in front.
-  const earliest = Math.min(first.normal, first.bad - first.late);
-  const extra = Math.max(0, Math.ceil((SPARE - earliest) / 50) * 50);
-  const road = longer(short, extra);
-  const { approach, late, normal, last, bad: badSpot } = extra ? formulaFor(trackOf(road), setup, machine, curve) : first;
-  const stamps = (day: Setup) => (spot: number): boolean => stays(road, day, stampsAt(spot, approach, day, machine), spot);
-
-  const acted = yield* lastThat(stamps(bad), badSpot, road.curve.start);
-  if (acted === null) return answer('unsure', curve);
-  const start = Math.min(normal, badSpot - late, acted - late);
-  const tooLate = (yield* lastThat(stamps(setup), last, road.curve.start)) ?? start;
-  return { kind: 'slow', speed: curve, start: start - extra, tooLate: Math.max(start, tooLate) - extra };
+    yield;
+    const follows = (day: Setup): boolean => grounds.every((on) => stays(on, day, sensibleDriver(setup, moved), from + extra, ELBOW));
+    if (!follows(bad) || !follows(setup)) {
+      care.bends *= 0.97;
+      care.brakes *= 0.96;
+      continue;
+    }
+    if (moved.kind === 'fine') return answer;
+    yield;
+    const { most } = extra === 0 ? formula : formulaFor(trackOf(road), setup, machine, care);
+    const aim = lowestAhead(most, nearestIndex(road, road.curve.start - READY * answer.speed), answer.speed);
+    const stamps = (day: Setup) => (spot: number): boolean => stays(road, day, stampsAt(spot, aim, day, machine), spot - setup.speed, day === bad ? ELBOW : 0);
+    if (!stamps(bad)(moved.start + formula.late)) {
+      care.brakes *= 0.95;
+      // More road didn't help, so it's the speed in the bends.
+      if (tries > 2) care.bends *= 0.97;
+      continue;
+    }
+    const never = answer.kind === 'slow' && answer.tooLate === short.curve.start && holdsOn(road, setup, moved.start);
+    const tooLate = never ? road.curve.start : yield* lastThat(stamps(setup), moved.tooLate, road.curve.start, moved.start);
+    return moveSpots({ ...moved, tooLate }, -extra);
+  }
+  return { kind: 'unsure', speed: first!.speed, start: null, tooLate: null, why: 'notFound' };
 }
 
-/** Metres of road in front of the formula's spot, for the search to try earlier ones. */
-const SPARE = 250;
+/** Lane to spare in every check, metres, so an answer doesn't hang on exactly where a drive began. */
+const ELBOW = 0.12;
+
+/** The same answer with every spot moved along, for a road with that many metres more in front, or fewer when it's negative. */
+export function moveSpots<T extends SlowDown>(answer: T, by: number): T {
+  if (answer.kind !== 'slow') return answer;
+  const { bend } = answer;
+  return {
+    ...answer,
+    start: answer.start + by,
+    tooLate: answer.tooLate + by,
+    ...(bend ? { bend: { ...bend, start: bend.start + by, end: bend.end + by } } : {}),
+  };
+}
+
+/** Metres of road to keep in front of where a drive begins. */
+const SPARE = 20;
 
 const longerRoads = new WeakMap<Road, Map<number, Road>>();
 
@@ -115,47 +193,76 @@ function longer(road: Road, extra: number): Road {
   return found;
 }
 
+/** At each point, the lowest speed squared from there to the curve: what someone slowing down aims for. */
+function lowestAhead(most: Float64Array, first: number, curve: number): Float64Array {
+  const aim = most.slice().fill(curve * curve, first);
+  for (let i = first - 1; i >= 0; i--) aim[i] = Math.min(aim[i], aim[i + 1]);
+  return aim;
+}
+
 /**
  * Holds their speed to a spot, then stamps on the brake until they're slow enough for what's ahead. In a bend on the
  * way they ease off as much as the bend needs. In the curve itself they're too late for that, and keep stamping.
  */
-const stampsAt = (spot: number, { aim }: Approach, day: Setup, machine: Machine): Driver => (road, speed, car) => {
+const stampsAt = (spot: number, aim: Float64Array, day: Setup, machine: Machine): Driver => (road, speed, car) => {
   const track = trackOf(road);
   const steady = carefulDriver(day.grip)(road, speed, car);
   let braking = true;
   return (c, chi, time, dt, ask) => {
     steady(c, chi, time, dt, ask);
-    const grade = gradeAt(track, c[F.s]);
-    if (c[F.s] < spot) return void Object.assign(ask, holdSpeed(speed, c[F.u], grade, machine));
-    const wanted = Math.sqrt(aim[nearestIndex(road, c[F.s])]);
-    braking = c[F.u] > wanted + (braking ? 0 : 0.3);
+    const s = c[F.s];
+    const u = c[F.u];
+    const grade = gradeAt(track, s);
+    if (s < spot) return void Object.assign(ask, holdSpeed(speed, u, grade, machine));
+    const bend = bendAhead(track, c, 0.3);
+    const wanted = Math.min(speed, Math.sqrt(aim[nearestIndex(road, s)]));
+    braking = u > wanted + (braking ? 0 : 0.3);
     if (!braking) {
-      Object.assign(ask, holdSpeed(wanted, c[F.u], grade, machine));
-      ask.gas = Math.min(ask.gas, gentleGas(day.grip, c[F.u]));
+      const change = Math.max(-Math.max(0.05, hard(day.grip, machine)(grade, u * u, bend)), Math.min(0.5, 1.2 * (wanted - u)));
+      Object.assign(ask, pedalsFor(change, u, grade, machine));
+      ask.gas = Math.min(ask.gas, gentleGas(day.grip, u, bend));
       return;
     }
     ask.gas = 0;
     ask.brake = 1;
-    if (c[F.s] >= road.curve.start - 1) return;
-    const bend = Math.max(Math.abs(road.kappa[nearestIndex(road, c[F.s])]), Math.abs(road.kappa[nearestIndex(road, c[F.s] + 0.3 * c[F.u])]));
-    if (bend < 1e-4 || c[F.s] + 0.3 * c[F.u] >= road.curve.start) return;
-    const share = machine.abs * spare(day.grip, c[F.u] * c[F.u], bend);
-    ask.brake = Math.max(0, ((share * day.grip - CAR.rolling) * G) / CAR.fullBrake);
+    if (bend < 1e-4 || s + 0.3 * u >= road.curve.start) return;
+    const share = machine.abs * spare(day.grip, u * u, bend);
+    Object.assign(ask, pedalsFor(-share * day.grip * G, u, 0, machine));
   };
 };
 
-/** Does the car stay in its lane until the curve is done? Nothing is kept, and it stops as soon as that's clear. */
-function stays(road: Road, setup: Setup, driver: Driver, spot: number): boolean {
-  // A steady second on the way there changes nothing, so begin just before it gets interesting.
-  const from = Math.max(0, Math.min(spot, road.curve.start) - setup.speed);
-  const ride = new Ride(trackOf(road), startState(road, setup, from), setup.grip, STEP, machineFor(setup.car, setup.surface));
-  const hands: Hands = driver(road, setup.speed, setup.car);
+/** Seconds before the curve where someone who ignores the sign sets off, when nobody says where. */
+const SETS_OFF = 5.5;
+
+/**
+ * What becomes of someone who holds this speed and never slows down on purpose, from a spot on the road to the end of its
+ * curve. They're the ordinary driver: they steer, and only when it goes wrong do they grab more wheel and the brake. On
+ * the same road and speed as a real drive, it says how that drive would have ended on another surface.
+ */
+export function ignoring(road: Road, setup: Setup, from = road.curve.start - SETS_OFF * setup.speed): Ending {
+  const machine = machineFor(setup.car, setup.surface);
+  const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, DT, machine);
+  const hands = ordinaryDriver(road, setup.speed, setup.car);
   const ask: Ask = { steer: ride.c[F.steer], brake: 0, gas: 0 };
-  const end = Math.min(road.curve.end + PAST, (road.n - 2) * road.ds);
+  const end = storyEnds(road);
+  for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += DT) {
+    hands(ride.c, ride.chi, time, DT, ask);
+    ride.move(ask);
+    if (ride.spun || Math.abs(ride.c[F.n]) > road.lane / 2) return 'crash';
+  }
+  return ride.leftLaneAt === null ? 'round' : 'wide';
+}
+
+/** Does the car stay in its lane until the curve is done? Nothing is kept, and it stops as soon as that's clear. */
+function stays(road: Road, setup: Setup, driver: Driver, from: number, spare = 0): boolean {
+  const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, STEP, machineFor(setup.car, setup.surface));
+  const hands = driver(road, setup.speed, setup.car);
+  const ask: Ask = { steer: ride.c[F.steer], brake: 0, gas: 0 };
+  const end = storyEnds(road);
   for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += STEP) {
     hands(ride.c, ride.chi, time, STEP, ask);
     ride.move(ask);
-    if (ride.leftLaneAt !== null) return false;
+    if (ride.over > -spare) return false;
     // On a slippery climb the car may not make it up. It's standing in its lane, and that's all that's asked here.
     if (ride.c[F.u] < CREEPING) return true;
     if (ride.spun) return false;
@@ -165,51 +272,35 @@ function stays(road: Road, setup: Setup, driver: Driver, spot: number): boolean 
 /** Double time steps. Twice as quick, and the spots move by less than CLOSE. */
 const STEP = 2 * DT;
 const CREEPING = 0.3;
-/** Metres past the curve where its story ends, and the longest drive worth checking, seconds. */
-const PAST = 10;
+/** The longest drive worth checking, seconds. */
 const LONGEST = 240;
 
-/** Keeps a steady speed, or lets it drop when a climb asks for more than the tyres have. */
-const steadyOn = (grip: number): Driver => (road, speed, car) => {
-  const steady = carefulDriver(grip)(road, speed, car);
-  return (c, chi, time, dt, ask) => {
-    steady(c, chi, time, dt, ask);
-    ask.gas = Math.min(ask.gas, gentleGas(grip, c[F.u]));
-  };
-};
-
-/** The curve's speed by formula, or a bit less when this car doesn't hold it. Null when even much less isn't enough. */
-function speedThatHolds(road: Road, setup: Setup, speed: number): number | null {
-  const holds = (share: number): boolean => stays(road, { ...setup, speed: share * speed }, steadyOn(setup.grip), Math.max(0, road.curve.start - 10));
-  if (holds(1)) return speed;
-  let [good, bad] = [0.6, 1];
-  if (!holds(good)) return null;
-  while (bad - good > 0.01) {
-    const middle = (good + bad) / 2;
-    if (holds(middle)) good = middle;
-    else bad = middle;
-  }
-  return 0.99 * good * speed;
+/** A few metres past the curve, or where the next bend takes over when that comes first. */
+function storyEnds({ curve, kappa, n, ds }: Road): number {
+  const last = Math.min(n - 2, Math.round((curve.end + PAST) / ds));
+  let i = Math.min(last, Math.round(curve.end / ds));
+  while (i < last && Math.abs(kappa[i + 1]) * curve.radius < 1) i++;
+  return i * ds;
 }
+const PAST = 10;
 
 /**
- * The last spot that passes, when earlier spots pass and later ones don't. Starts from where the formula puts it,
+ * The last spot that passes between `first`, which is known to, and `final`. Starts from where the formula puts it,
  * feels outward, then halves the gap. A spot can also pass by luck, so a few earlier ones have to pass as well.
  */
-function* lastThat(passes: (spot: number) => boolean, guess: number, final: number): Generator<void, number | null, void> {
+function* lastThat(passes: (spot: number) => boolean, guess: number, final: number, first: number): Generator<void, number, void> {
   let good = -Infinity;
   let bad = Infinity;
-  let at = Math.max(0, Math.min(final, guess));
+  let at = Math.max(first, Math.min(final, guess));
   for (let step = 3; good === -Infinity || bad === Infinity; step *= 2) {
     yield;
-    if (passes(at)) {
+    if (at <= first || passes(at)) {
       good = at;
       if (at >= final) break;
       at = Math.min(final, at + step);
     } else {
-      if (at <= 0) return null;
       bad = at;
-      at = Math.max(0, at - step);
+      at = Math.max(first, at - step);
     }
   }
   while (bad < Infinity && bad - good > CLOSE) {
@@ -220,8 +311,8 @@ function* lastThat(passes: (spot: number) => boolean, guess: number, final: numb
   }
   for (const sooner of SOONER) {
     const spot = good - sooner;
-    if (spot <= 0) break;
-    if (!passes(spot)) return yield* lastThat(passes, spot - SOONER[0], spot);
+    if (spot <= first) break;
+    if (!passes(spot)) return yield* lastThat(passes, spot - SOONER[0], spot, first);
   }
   return good;
 }

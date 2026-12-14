@@ -4,7 +4,6 @@ import { isHopeless } from '../src/core/sim/bound';
 import { advance, CAR, DT, packState } from '../src/core/sim/car';
 import { run, startState, stateAt } from '../src/core/sim/drive';
 import { driveWith, ordinaryDriver } from '../src/core/sim/driver';
-import { futures } from '../src/core/sim/futures';
 import { USUAL } from '../src/core/sim/machine';
 import { takeWheel } from '../src/core/sim/player';
 import { Random } from '../src/core/sim/random';
@@ -12,7 +11,7 @@ import { extendBack, makeCurve } from '../src/core/sim/road';
 import { findWayOut, lastChance } from '../src/core/sim/search';
 import { gradeAt, slowingRoom, trackOf } from '../src/core/sim/track';
 import { F, STRIDE, type Road } from '../src/core/sim/types';
-import { tilted, widestReach } from './simHelpers';
+import { attempts, tilted, widestReach } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
 vi.setConfig({ testTimeout: 60_000 });
@@ -106,7 +105,7 @@ describe('hills', () => {
       const start = startState(road, setup, 30 + 28 * random.next());
       const hopeless = isHopeless(road, start, grip, car);
       if (hopeless) proofs++;
-      for (const drive of futures(road, start, setup, 16)) {
+      for (const drive of attempts(road, start, setup, 16)) {
         if (!drive.saved) continue;
         made++;
         expect(hopeless).toBe(false);

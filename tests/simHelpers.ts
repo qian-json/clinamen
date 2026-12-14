@@ -1,4 +1,10 @@
-import { STRIDE, type CarSpec, type Drive, type Road } from '../src/core/sim/types';
+import { packState } from '../src/core/sim/car';
+import { run } from '../src/core/sim/drive';
+import { machineFor } from '../src/core/sim/machine';
+import { dreamUp, LINE_SIZE, planHands, stretchFrom } from '../src/core/sim/plan';
+import { Random } from '../src/core/sim/random';
+import { trackOf } from '../src/core/sim/track';
+import { STRIDE, type CarSpec, type CarState, type Drive, type Road, type Setup } from '../src/core/sim/types';
 
 /** Spots on the edge of the car's body, worked out the slow and obvious way. */
 function cornersOf(car?: CarSpec): number[][] {
@@ -6,6 +12,24 @@ function cornersOf(car?: CarSpec): number[][] {
   const nose = car ? car.wheelbase * (1 - car.frontShare) + (car.length - car.wheelbase) / 2 : 2.1;
   const tail = car ? car.length - nose : 2.4;
   return [nose, -tail, 0].flatMap((along) => [[along, side], [along, -side]]);
+}
+
+/** Two roads in a row, about the curve of the second. */
+export function joined(first: Road, next: Road): Road {
+  const last = first.n - 1;
+  const [cos, sin] = [Math.cos(first.psi[last]), Math.sin(first.psi[last])];
+  const add = (key: 'x' | 'y' | 'psi' | 'kappa' | 'z', change: (i: number) => number): Float64Array =>
+    Float64Array.from([...first[key].slice(0, last), ...next[key].map((_, i) => change(i))]);
+  return {
+    ...next,
+    n: last + next.n,
+    x: add('x', (i) => first.x[last] + next.x[i] * cos - next.y[i] * sin),
+    y: add('y', (i) => first.y[last] + next.x[i] * sin + next.y[i] * cos),
+    psi: add('psi', (i) => first.psi[last] + next.psi[i]),
+    kappa: add('kappa', (i) => next.kappa[i]),
+    z: add('z', () => 0),
+    curve: { ...next.curve, start: next.curve.start + last, end: next.curve.end + last },
+  };
 }
 
 /** The same road going steadily up or down, by this many metres per metre. */
@@ -43,20 +67,22 @@ export function widestReach(road: Road, drive: Drive, car?: CarSpec): number {
   return widest;
 }
 
-/** Points along a winding road, with some of the wobble real map points have. */
-export function windingPoints(next: () => number, count = 24): { x: number; y: number }[] {
-  const points = [];
-  let x = 0;
-  let y = 0;
-  let heading = next() * 6;
-  let bend = 0;
-  for (let i = 0; i < count; i++) {
-    points.push({ x: x + next() - 0.5, y: y + next() - 0.5 });
-    const gap = 10 + 18 * next();
-    bend = Math.max(-1 / 35, Math.min(1 / 35, 0.75 * bend + 0.018 * (next() - 0.5) * 2));
-    heading += bend * gap;
-    x += gap * Math.cos(heading);
-    y += gap * Math.sin(heading);
-  }
-  return points;
+/** Highest steady speed around a curve, m/s: grip g has to supply v² / radius. */
+export const curveSpeedLimit = (radius: number, grip: number): number => Math.sqrt(grip * 9.81 * radius);
+
+/** Metres to slow from v0 to v1 using all the grip. */
+export const brakingDistance = (v0: number, v1: number, grip: number): number => (v0 * v0 - v1 * v1) / (2 * grip * 9.81);
+
+/** Many different good tries from one moment: brake, then use the lane, each in its own way. */
+export function attempts(road: Road, start: CarState, setup: Setup, count: number): Drive[] {
+  const track = trackOf(road);
+  const machine = machineFor(setup.car, setup.surface);
+  const stretch = stretchFrom(track, packState(start), setup.grip, machine);
+  const random = new Random(99);
+  return Array.from({ length: count }, () => {
+    const numbers = new Float64Array(LINE_SIZE);
+    dreamUp(numbers, road.curve.left ? 1 : -1, setup.grip, random);
+    const hands = planHands(track, { kind: 'line', numbers, stretch }, setup.grip, machine);
+    return run(road, start, setup, hands, { seconds: Math.max(20, 8 + 1.2 * stretch.seconds), afterClear: 0.5 });
+  });
 }

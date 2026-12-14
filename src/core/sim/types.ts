@@ -88,17 +88,55 @@ export interface Setup {
   car?: CarSpec;
   /** What the road is made of, for the things grip alone doesn't say. Paved and firm when left out. */
   surface?: SurfaceId;
+  /**
+   * Speeds on a sign come in steps of this, m/s, rounded down: `mphToMps(5)` or `kmhToMps(10)`. Every answer is worked
+   * out for the rounded speed. Exact speeds when left out.
+   */
+  step?: number;
+}
+
+/**
+ * What becomes of someone who never slows down on purpose: `round` the curve and in their lane all the way, round it but
+ * `wide`, with a wheel over the line, or a `crash`, with half the car out of the lane or sliding sideways.
+ */
+export type Ending = 'round' | 'wide' | 'crash';
+
+/** A bend on the way to the curve that has to be slowed for first. */
+export interface EarlierBend {
+  /** The part of it that the chosen speed is too fast for, in metres along the road. */
+  start: number;
+  end: number;
+  left: boolean;
+  /** What to be down to when it begins, m/s. */
+  speed: number;
 }
 
 /**
  * Where to slow down for the road's curve, in metres along the road. `start` is where an ordinary driver should begin to
  * ease off, `speed` is what to be down to when the curve begins, m/s, and `tooLate` is the last spot from which that
- * driver still makes it. `fine` means this speed is already right for the curve. `unsure` means nothing we tried was solid.
+ * driver still makes it. `tooLate` is the curve's own start when they'd stay in their lane without slowing at all.
+ *
+ * On a winding road an earlier bend can be the reason to start where they do. Then `bend` is that one, and `start` is
+ * before it. `speed` is still the speed for our own curve, which can be higher than `bend.speed`, and even the speed
+ * they came with, when only the bend is too tight for that.
+ *
+ * `fine` means this speed is already right for the curve and for the road just before it. `unsure` has a reason:
+ * - `tooSlippery`: on a bad day the tyres can't slow the car enough in 1.5 km, as on a steep way down on ice. That's an
+ *   answer: there's no speed or spot to suggest here.
+ * - `notFound`: something should work, but the simulated car kept leaving its lane in everything we tried.
  */
 export type SlowDown =
   | { kind: 'fine'; speed: number; start: null; tooLate: null }
-  | { kind: 'slow'; speed: number; start: number; tooLate: number }
-  | { kind: 'unsure'; speed: number; start: null; tooLate: null };
+  | {
+      kind: 'slow';
+      speed: number;
+      start: number;
+      tooLate: number;
+      bend?: EarlierBend;
+      /** How much of the usual speed for a bend this road allows, up to 1. `paceFor` and `sensibleDriver` need it. */
+      care: number;
+    }
+  | { kind: 'unsure'; speed: number; start: null; tooLate: null; why: 'tooSlippery' | 'notFound' };
 
 /**
  * One way to handle the road ahead, as a short list of numbers. plan.ts says what they mean. Everything
@@ -123,10 +161,12 @@ export interface Stretch {
   firmest: number;
 }
 
-/** Do nothing special until `t`, then follow this plan, and the car stays in its lane. */
-export interface KnownWay {
-  t: number;
-  plan: Plan;
+/** From when on it's proven that nobody could have kept the car in its lane. Both null when it never left for good. */
+export interface Hopeless {
+  /** Seconds from the drive's first frame. */
+  t: number | null;
+  /** Where that was, in metres along the road. */
+  s: number | null;
 }
 
 /** What the search found about one moment. */
@@ -150,8 +190,6 @@ export interface LastChance {
   t: number | null;
   /** The way out found at that moment. */
   way: Drive | null;
-  /** Every way out found while looking, from early to late. Hand these to `futures`. */
-  ways: KnownWay[];
   /**
    * From this moment on, even an ideal car with the same grip could not stay in the lane.
    * The true last chance is somewhere between `t` and here. Null when not worked out.

@@ -5,26 +5,28 @@ Every number on screen comes from here. No browser code, no 3D code. It runs in 
 ## Where to slow down
 
 ```ts
-import { createSim, gripOn, roughSlowDown, sensibleDriver, driveWith, startState, mphToMps } from '../core/sim';
+import { createSim, gripOn, mphToMps, paceFor, roughSlowDown } from '../core/sim';
 
 const sim = createSim();
-const setup = { speed: mphToMps(45), grip: gripOn('snow', 'winter'), surface: 'snow', car: mine.spec };
-show(roughSlowDown(road, setup));            // at once, while a knob turns
+const setup = { speed: mphToMps(45), grip: gripOn('snow', 'winter'), surface: 'snow', car: mine.spec, step: mphToMps(5) };
+show(roughSlowDown(road, setup));             // at once, while a knob turns
 const sign = await sim.slowDown(road, setup); // the full answer. null means a newer question replaced it
 if (sign?.kind === 'slow') {
   // sign.start: start slowing here. sign.speed: be down to this when the curve begins. sign.tooLate: the last spot.
-  const goodRun = driveWith(road, startState(road, setup, sign.start - 40), setup, sensibleDriver(setup, sign));
+  const speedAt = paceFor(road, setup, sign);  // what to be doing at any spot, bends on the way included
 }
 ```
 
-All spots are metres along the road, the same as `road.curve.start`.
+Use the road's real shape and hills. All spots are metres along the road, the same as `road.curve.start`.
 
-- **`start` can be below 0.** Then the stretch of road you have is too short: the place to start slowing is that many metres before it begins. `tooLate` can be below 0 for the same reason. Say "you'd already be slowing down here" rather than drawing a sign at 0.
-- **`fine`** means this speed already suits the curve. `speed` is the most that would.
-- **`unsure`** means no spot could be made to work, or only one more than 1.5 km away. It happens on a steep way down on ice, where wet ice can't hold a car at all.
-- **Ice at ordinary speeds often needs more road than there is.** On the 15 built-in roads the place to start is on the stretch we have for 12 of them at 25 mph, 8 at 35 and 1 at 45, because on the slickest ice even gentle earlier bends count. On snow it's 14 of 15 at 45.
-- **`tooLate` equal to `road.curve.start`** means this car would get round without slowing down at all, or that stamping on the brake still works right at the curve.
-- On a straight way to the curve the instant answer and the full one put `start` in the same place. On a winding road the full one can move it earlier, mostly on ice, because braking inside an earlier bend needs more room than the formula thinks.
+- **`bend`** is there when an earlier bend is the reason `start` is where it is. `start` is before that bend, `bend.start` and `bend.end` say where your speed is too much for it, and `bend.speed` is what to be down to when it begins. `speed` is still for our own curve, and can be higher than `bend.speed`.
+- **`start` can be below 0.** Then the stretch of road you have is too short: the place to start slowing is that many metres before it begins. `tooLate` can be below 0 for the same reason.
+- **`tooLate` equal to `road.curve.start`** means they'd stay in their lane without slowing at all.
+- **`fine`** means this speed already suits the curve and the last seconds before it. `speed` is what a sign would say, never less than they're doing.
+- **`unsure`** says why. `tooSlippery` is an answer: on a bad day the tyres can't slow the car enough within 1.5 km, as on a steep way down on ice, so there's no speed or spot to suggest. `notFound` means we tried and the simulated car kept leaving its lane.
+- **`setup.step`** rounds every speed on a sign down to its steps, at least one step, and the whole answer is worked out for the rounded speed. `start` still moves smoothly as the speed they come with changes.
+
+`sim.ignoring(road, setups, from)` says how it ends for someone who holds their speed and only steers, once for each setup: `round`, `wide` (a wheel over the line) or `crash` (half the car out of its lane, or sliding sideways). Give it one setup for each surface, with the same speed, and the `from` of the real drive.
 
 ### How the spot is worked out
 
@@ -35,61 +37,65 @@ A sensible driver, not a perfect one. `sensible.ts` has the numbers.
 **Where to start.** The earlier of two spots:
 
 - *A normal day.* 2.5 seconds to notice and get a foot on the brake, the time US road designers allow [3]. Then slowing at up to 10 ft/s² (3.05 m/s²), which is what US curve warning signs are placed for [2], or 60% of what the tyres and the hill allow when that's less.
-- *A bad day.* The road is as slippery as that surface gets (`least`), they act the whole 2.5 seconds late, and then stamp on the brake. They still have to be down to the curve's speed when it begins.
+- *A bad day.* The road is as slippery as that surface gets (`least`), they act the whole 2.5 seconds late, and then stamp on the brake. They still have to be down to the curve's speed half a second before it begins, with 85% of what the brakes could do.
 
-As a check, the official rule for placing curve signs [2] gives 286 ft for slowing from 45 to 30 mph (our sum, from its 2.5 s and 10 ft/s²). Ours on a dry road is 301 ft, to 28.6 mph.
+As a check, the official rule for placing curve signs [2] gives 286 ft for slowing from 45 to 30 mph (our sum, from its 2.5 s and 10 ft/s²). Ours on a dry road is 321 ft, to 28.6 mph, done half a second before the curve.
 
 For a change of only a few mph the 2.5 seconds shrink, down to nothing for no change, so a sign grows out of the curve instead of popping up 40 m away.
 
-The full answer then lets the simulated car drive the bad day, at that spot and at several before it, and moves the spot back if it doesn't stay in its lane. It also checks that this car holds the curve's speed in this very curve. `tooLate` is found the same way on a normal day: the last spot from which stamping on the brake still works.
+**Earlier bends.** We walk back from the curve, letting the speed rise as fast as braking could bring it down, and never above what a bend allows. The spot is where that reaches the speed they come with, and where the 3.5 seconds before it can be driven at that speed too. Otherwise the next bend back is part of the same story and the walk goes on. In bends only the tyres count, not comfort, and braking counts for much less, because a tyre that turns has little left. So on a winding road the answer can jump when a speed first makes an earlier bend matter. On a single curve it never jumps or turns back (`tests/simSlowDown.test.ts` turns every knob).
 
-A sharper bend on the way to the curve counts too, for the tyres only. If it needs slowing for before you're slowing for the curve, the spot moves ahead of it, so on a winding road the answer can jump when a speed first makes an earlier bend matter. On a single curve it never jumps or turns back (`tests/simSlowDown.test.ts` turns every knob).
+**Hills.** Heights come from surveys with a point every 10 to 30 m, a few metres off, so a slope is taken over 120 m of road and capped at 10%. Every way down counts in full. A climb counts as level: it would help, but not surely enough to shorten a warning. The drive itself feels both.
+
+**The full answer** lets the simulated car drive it: a sensible driver on a usual day and on the worst one, and the late one who stamps on the brake. All of them must stay in their lane with 12 cm to spare. If one doesn't, it's worked out again with a little less speed in the bends or a little less trust in the brakes. The instant answer is the same formulas without the drive.
 
 ### What moves it
 
-45 mph, flat curve of 80 m radius. Metres before the curve to start slowing, middle car of the five:
+Flat curve of 80 m radius, middle car of the five. Metres before the curve to start slowing, with exact speeds (no `step`):
 
-| Tyres | Dry | Rain | Gravel | Snow | Ice |
+| At 45 mph | Dry | Rain | Gravel | Snow | Ice |
 | --- | --- | --- | --- | --- | --- |
-| All-season | 92 | 100 | 104 | 145 | 342 |
-| Winter | 92 | 101 | 104 | 121 | 256 |
-| Worn | 92 | 117 | 106 | 165 | 374 |
+| All-season | 98 | 106 | 110 | 150 | 391 |
+| Winter | 99 | 107 | 110 | 126 | 293 |
+| Worn | 98 | 122 | 112 | 169 | 428 |
 | *Speed for the curve, all-season* | 29 mph | 27 | 27 | 23 | 14 |
 
-| Speed | Dry | Rain | Gravel | Snow | Ice |
+| All-season | Dry | Rain | Gravel | Snow | Ice |
 | --- | --- | --- | --- | --- | --- |
-| 35 mph | 53 | 58 | 59 | 83 | 210 |
-| 45 mph | 92 | 100 | 104 | 145 | 342 |
-| 60 mph | 162 | 177 | 186 | 261 | 577 |
+| 30 mph | 9 | 28 | 28 | 62 | 176 |
+| 40 mph | 78 | 84 | 87 | 117 | 313 |
+| 60 mph | 169 | 183 | 192 | 266 | 655 |
 
-**The car itself hardly matters.** From small car to pickup the spot moves 0 m on dry, rain, gravel and snow and 6 m out of 342 on ice. `tooLate` moves 1 to 3 m, because a wider body runs out of lane sooner. A heavy car needs more push to slow it but also presses its tyres down harder, and the two cancel. In AAA's wet tests a pickup on new tyres stopped in 198 ft and a family car in 209 [4]. What's under the car matters: worn tyres cost 17 m in rain, winter tyres save 86 m on ice. So put the weight on speed, road and tyres, in that order, and let the car change how it looks, how wide it is and how it drives.
+**Speed and the road move it most, then tyres.** From dry to ice at 40 mph is 235 m. From 30 to 60 mph on a dry road is 160 m. On ice, winter tyres save 98 m, and in rain worn ones cost 16 m.
 
-## The crash and the last chance
+**The car itself hardly matters.** From small car to van the spot moves 0 m on dry, rain, gravel and snow and 8 m out of 391 on ice. `tooLate` moves 1 to 3 m, because a wider body runs out of lane sooner. A heavy car needs more push to slow it but also presses its tyres down harder, and the two cancel. In AAA's wet tests a pickup on new tyres stopped in 198 ft and a family car in 209 [4].
 
-```ts
-const road = makeCurve({ radius: 80, angleDeg: 90, lead: 40, left: true });
-const setup = { speed: mphToMps(29), grip: 0.12 };
-const drive = await sim.crash(road, setup);                       // null means a newer question replaced it
-const answer = drive && (await sim.lastChance(road, drive, setup)); // t, way, hopelessFrom, curveAt, leavesAt
-const fan = answer && (await sim.futures(road, stateAt(drive, 20), setup, 120, answer.ways));
-```
+### Checked on real roads
 
-For a drive someone made by hand, `lastChance(road, player.record(), setup)` finds when it became too late, and `stateAt(drive, answer.t / drive.dt).s` is where. It takes the car, the surface and the hills into account. That's the last chance of a perfect driver. `slowDown(...).tooLate` is the ordinary one's, and comes sooner.
+197 curves: the 15 built-in ones, 58 on a Colorado pass and 124 around Montpelier, Duluth and Asheville. Each flat and with its real heights, at eight speeds from 25 to 60 mph, all-season tyres, an SUV and signs in steps of 5 mph. The car sets off 3 seconds before `start` and obeys, once on a usual day and once on the worst that surface gets.
 
-`way` starts at time `t` of the drive. `splice(drive, t / drive.dt, way)` joins the two. To let someone take over, use `takeWheel(road, stateAt(drive, frame), setup)` and call its `drive({ steer, brake, gas }, seconds)` every picture. Its `ending` says how it went: `cleared`, `stopped`, `left` or `spun`. Stopping before the curve counts as `saved`, so check for `cleared` before saying someone made it round. `holdSpeed(speed, now, grade)` gives the pedals that keep a speed, up and down hills.
+| Surface | Answers | Left the lane | `unsure` | Instant and full answer more than 10 m and 5% apart |
+| --- | --- | --- | --- | --- |
+| Dry | 3152 | 0 | 0 | 0% |
+| Rain | 3152 | 0 | 0 | 0.1% |
+| Gravel | 3152 | 0 | 0 | 0.7% |
+| Snow | 3152 | 0 | 0 | 0.8% |
+| Ice, flat | 1576 | 0 | 3 | 2.5% |
+| Ice, with hills | 1576 | 0 | 356 | 3.7% |
 
-On a real road, ask `findCrash` first. At a high speed an earlier bend can throw the car off before it reaches the curve someone picked, and then the story is about that bend.
+All but one of the `unsure` ones are `tooSlippery`. In 265 runs on the worst ice the car couldn't climb the hill and slid back down, which no sign can help. `tooLate` is rougher in the instant answer: on ice it's more than 15 m off in about a third of them.
 
-```ts
-const { road, from } = findCrash(pickedRoad, setup); // the same road, about the curve that really gets you, and where to start
-const drive = await sim.crash(road, setup, from);    // use this `road` for everything after, too
-```
+## Too late, and the last chance
 
-It only takes about a millisecond, so it can run on every slider move. `runUp(road, setup)` is just the starting spot for the road's own curve. `roughChance` answers faster while a slider moves.
+To let someone drive, use `takeWheel(road, startState(road, setup, from), setup)` and call its `drive({ steer, brake, gas }, seconds)` every picture. Its `ending` says how it went: `cleared`, `stopped`, `left` or `spun`. Stopping before the curve counts as `saved`, so check for `cleared` before saying someone made it round. `holdSpeed(speed, now, grade)` gives the pedals that keep a speed, up and down hills.
+
+`sim.hopeless(road, player.record(), setup)` says from when on nobody could have kept that car in its lane: `t` in seconds and `s` in metres along the road. It's the proof below and nothing else, so it's quick. Only the last stretch inside the lane counts. Someone who puts a wheel over the line and comes back starts fresh.
+
+`sim.lastChance(road, drive, setup)` also searches for the last moment that still had a way out, and gives it: `t`, `way`, `hopelessFrom`, `curveAt`, `leavesAt`. That's a perfect driver's last chance. `slowDown(...).tooLate` is the ordinary one's, and comes sooner.
 
 **If the worker doesn't answer.** When it can't start, or hasn't said anything 5 seconds after it was first needed, the same work moves to the page and the waiting questions get their answers there.
 
-**One clock.** Every time in a `Drive` or a `LastChance` counts from that drive's own first frame. Only `CarState.t` keeps counting across drives. So `lastChance(road, player.record(), setup)` counts from the moment the player took over, and `splice(drive, frame, player.record())` gives a drive that counts from the start of the crash. Both are fine to ask about.
+**One clock.** Every time in a `Drive`, a `Hopeless` or a `LastChance` counts from that drive's own first frame. Only `CarState.t` keeps counting across drives.
 
 ## The car
 
@@ -102,7 +108,7 @@ Both front wheels act as one and both rear wheels act as one. It moves in steps 
 - **Anti-lock brakes** hold braking at 98% of the grip, which leaves about a fifth for steering. The pedal asks for a set slowing (full is 10 m/s²), so a foot that's normal on a dry road asks for far too much on ice.
 - **Hands and feet take time**: the front wheels turn at most 0.7 rad/s, and a pedal takes 0.2 s.
 - Air drag, rolling drag and engine braking are in. Past the shoulder, deeper and deeper snow pushes back on each axle, or grass and dirt, which hold far less.
-- **Hills** pull the car along the road. The slope is read from the heights over 40 m and never taken as steeper than 10%.
+- **Hills** pull the car along the road. The slope is read from the heights over 120 m and never taken as steeper than 10%.
 
 Each step moves the car exactly as a point under constant push would move. That keeps it from gaining energy, and it makes the proof below hold for the simulated car with no rounding to excuse.
 
@@ -135,7 +141,7 @@ Each step moves the car exactly as a point under constant push would move. That 
 
 Looks about a second ahead and steers for the middle of the lane, as they learned on dry roads. Nobody tells them the grip. When the car turns less than the wheel promises and slips outward toward an edge that's close, for 0.35 s, they steer more, lift, and 0.3 s later stamp on the brake. They never slow down on purpose, because "what if you take it at this speed?" is the question. On a hill they use the pedals to hold their speed.
 
-`carefulDriver(grip)` is the same person when they know the road is slippery: they look further ahead, up to 1.6 s on ice, steer more softly and don't panic. The slowing-down answers use that one. The ordinary one starts to weave on the slickest ice in long curves, however slow they go.
+`carefulDriver(grip)` is the same person when they know the road is slippery: they look further ahead, up to 1.6 s on ice, steer more softly and don't panic. The slowing-down answers use that one. While braking it keeps a touch of gas on, which takes the engine's drag off the front wheels. Many newer cars do that by themselves. The ordinary one starts to weave on the slickest ice in long curves, however slow they go.
 
 ## What "saved" means
 
@@ -158,10 +164,6 @@ Plans also hold a little gas while braking, about 8% of the pedal on ice. That c
 To test the proof, we let the ideal car try to beat it. On 40 random curves it never did. Its own last chance came 0.15 s before the proof in the middle case and 1.1 s in the worst, on a wide, gentle curve. `tests/simBound.test.ts` repeats this on six curves. Most of the rest is real: a car can't change its push in an instant the way a point can.
 
 **The proof on a hill.** The pull of the hill is added to the circle: it's centred on where the car would roll, and grows by however much the pull can differ over the road it could reach. The car may also get faster than it is now, up to what the drop ahead can add. All of that only makes the proof more careful, so on a way down the gap between the two answers grows. At 28 mph on grip 0.14, 80 m radius: 0.2 s on the flat, 0.6 s at 2% down, 1.1 s at 4% and 2.1 s at 6%. The same ideal car attacks it on five hills and one that changes on the way, and hundreds of drives in five different cars have never beaten it.
-
-## Where to brake
-
-Hand formula: `reaction x speed + (speed² - grip g R) / (2 x firmness x grip x g)`. `brakeBy` gives that next to the same distance found by search. The search needs less road, because it steers perfectly and uses the whole lane. A nine-speed map takes about 1.5 s on ice, so `brakeMap` runs in another worker and never holds up a last chance. This is about the limit of the tyres. For where someone should slow down, use `slowDown`.
 
 ## Measured
 
@@ -187,10 +189,9 @@ Hand formula: `reaction x speed + (speed² - grip g R) / (2 x firmness x grip x 
 - The gap between the two answers was 0.30 s in the middle of 160 random roads, over 0.58 s in the worst tenth, and 1.3 s at most.
 - On 90 random crashes we looked again up to 0.4 s later with about four times the effort. The answer was more than 0.1 s early on 8 of them, 6 of those with grip under 0.1, and 0.2 s early at worst.
 - No way out was ever found after a moment proven hopeless.
-- On one M1 thread: a crash 0.2 ms, 120 futures 12 to 50 ms and up to 85 ms when stopping takes half a minute, a whole last chance 80 to 320 ms on the curve in the table. Random roads took 150 ms in the middle case, over 420 ms in the worst tenth, and 1.7 s at most. In Chrome on a busy machine the 29 mph answer took 400 to 560 ms.
-- On the 15 built-in roads at 30 to 55 mph, 27 of 369 crashes never had a way out. In all 27 the stored road starts too close to the curve to slow down in time.
-
-- `roughSlowDown` takes 0.1 to 0.5 ms. `slowDown` takes about 30 ms on dry, rain, gravel and snow, and 75 to 85 ms on ice. On the 15 built-in roads at 35 to 55 mph one in ten took over 66 ms, or 155 ms on ice, and the slowest 220 ms.
+- On one M1 thread: a crash 0.2 ms, a whole last chance 80 to 320 ms on the curve in the table. Random roads took 150 ms in the middle case, over 420 ms in the worst tenth, and 1.7 s at most. In Chrome on a busy machine the 29 mph answer took 400 to 560 ms.
+- `hopeless` on 642 crashes on real roads at 35 to 65 mph: 3 ms in the middle case on the flat and 10 ms with hills, 28 ms in the worst twentieth, 107 ms at most. `ignoring` for five surfaces: 7 ms, 17 at most.
+- `roughSlowDown`: 0.1 to 0.3 ms usually, up to 6 ms. `slowDown` on real roads at 25 to 60 mph: 5 to 15 ms in the middle case and under 75 ms in the worst tenth, and on ice 30 to 45 ms and up to 100. The slowest of 15,760 took 395 ms.
 
 ## What it leaves out
 

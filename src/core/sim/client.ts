@@ -1,31 +1,26 @@
-import type { BrakeBy, BrakeOptions } from './brakeBy';
 import { serve, type FromWorker, type Kind, type Port, type Questions, type ToWorker } from './serve';
-import type { CarState, Chance, Drive, KnownWay, LastChance, Road, Setup, SlowDown } from './types';
+import type { Drive, Ending, Hopeless, LastChance, Road, Setup, SlowDown } from './types';
 
 /**
- * The engine, off the main thread. Each call gives a promise. The newest question of each kind wins: one
- * that was still waiting, or a slow one that was running, gives `null` right away. So while a slider
- * moves, just ask every time and skip the nulls.
+ * The engine, off the main thread. Each call gives a promise. The newest question of each kind wins: an older one gives
+ * `null` right away, whether it was waiting or running. So while a knob turns, just ask every time and skip the nulls.
  *
  * If the worker can't start or never says a word, the same work is done on the page instead. Slower to scroll, but
  * nobody is left waiting for an answer that isn't coming.
- *
- * `crash`, `futures` and `roughChance` are quick, so one that's already running still delivers. That way
- * the picture keeps up during a drag instead of waiting for it to end. Answers always arrive in order.
  */
 export interface Sim {
-  /** What an ordinary driver does, starting `from` metres along the road at the chosen speed. */
-  crash(road: Road, setup: Setup, from?: number): Promise<Drive | null>;
   /** Where an ordinary driver should start to slow down for the road's curve. `roughSlowDown` gives nearly the same at once. */
   slowDown(road: Road, setup: Setup): Promise<SlowDown | null>;
+  /**
+   * How it ends for someone who holds their speed and never slows on purpose, once for each setup, in the same order.
+   * Ask for all five surfaces at once to say "on snow you'd have crashed". `from` is where they set off, in metres along
+   * the road, and five and a half seconds before the curve when left out.
+   */
+  ignoring(road: Road, setups: Setup[], from?: number): Promise<Ending[] | null>;
+  /** From when on nobody could have kept the car in its lane, for a drive that left it. Takes tens of milliseconds. */
+  hopeless(road: Road, drive: Drive, setup: Setup): Promise<Hopeless | null>;
+  /** The same moment, plus the last one that had a way out, with that way. A long search: ask only when you show it. */
   lastChance(road: Road, drive: Drive, setup: Setup): Promise<LastChance | null>;
-  /** The same question answered two or three times faster, for while a slider moves. Ask `lastChance` when it stops. */
-  roughChance(road: Road, drive: Drive, setup: Setup): Promise<LastChance | null>;
-  findWayOut(road: Road, state: CarState, setup: Setup): Promise<Chance | null>;
-  /** Pass `ways` from `lastChance` as `known`, so the fan shows the ways out that exist. */
-  futures(road: Road, state: CarState, setup: Setup, count: number, known?: readonly KnownWay[]): Promise<Drive[] | null>;
-  /** Where braking has to start, for each speed. */
-  brakeMap(road: Road, speeds: number[], grip: number, options?: BrakeOptions): Promise<BrakeBy[] | null>;
   dispose(): void;
 }
 
@@ -66,22 +61,17 @@ function onThisPage(): WorkerLike {
 }
 
 export function createSim(start: () => WorkerLike = startWorker, patience = PATIENCE): Sim {
-  // A worker each, opened when first needed, so a long search never holds up a drag, and neither a sign nor a
-  // brake map holds up a last chance.
-  const quick = createLane(start, false, patience);
-  const slow = createLane(start, true, patience);
-  const signs = createLane(start, true, patience);
+  // A worker each, opened when first needed, so a long search never holds up the rest.
+  const quick = createLane(start, patience);
+  const slow = createLane(start, patience);
 
   return {
-    crash: (road, setup, from = 0) => quick.ask('crash', road, { setup, from }),
-    slowDown: (road, setup) => signs.ask('slowDown', road, { setup }),
-    roughChance: (road, drive, setup) => quick.ask('roughChance', road, { drive, setup }),
-    futures: (road, state, setup, count, known) => quick.ask('futures', road, { state, setup, count, known }),
+    slowDown: (road, setup) => quick.ask('slowDown', road, { setup }),
+    ignoring: (road, setups, from) => quick.ask('ignoring', road, { setups, from }),
+    hopeless: (road, drive, setup) => quick.ask('hopeless', road, { drive, setup }),
     lastChance: (road, drive, setup) => slow.ask('lastChance', road, { drive, setup }),
-    findWayOut: (road, state, setup) => slow.ask('findWayOut', road, { state, setup }),
-    brakeMap: (road, speeds, grip, options = {}) => signs.ask('brakeMap', road, { speeds, grip, options }),
     dispose() {
-      for (const lane of [quick, slow, signs]) lane.dispose();
+      for (const lane of [quick, slow]) lane.dispose();
     },
   };
 }
@@ -90,10 +80,10 @@ export function createSim(start: () => WorkerLike = startWorker, patience = PATI
 const ROADS_KEPT = 8;
 
 /**
- * One worker that does one job at a time, with at most one job of each kind waiting. `interrupt` says
- * whether a new question stops a running one of the same kind.
+ * One worker that does one job at a time, with at most one job of each kind waiting. A new question stops a running one
+ * of the same kind.
  */
-function createLane(start: () => WorkerLike, interrupt: boolean, patience: number) {
+function createLane(start: () => WorkerLike, patience: number) {
   let worker: WorkerLike | null = null;
   let waking: ReturnType<typeof setTimeout> | undefined;
   /** True once a worker has let us down. From then on this lane's work happens on the page. */
@@ -182,7 +172,7 @@ function createLane(start: () => WorkerLike, interrupt: boolean, patience: numbe
       if (!worker) open();
       const waiting = queue.findIndex((job) => job.kind === kind);
       if (waiting >= 0) queue.splice(waiting, 1)[0].resolve(null as never);
-      if (interrupt && running?.kind === kind) {
+      if (running?.kind === kind) {
         send({ type: 'drop', id: running.id });
         running.resolve(null as never);
       }

@@ -1,9 +1,9 @@
-import { stateAt } from './drive';
+import { overTheLine, stateAt } from './drive';
 import { improve } from './improve';
 import { machineFor } from './machine';
 import { Random } from './random';
-import { centreRoom, trackOf, type Track } from './track';
-import type { CarSpec, CarState, Drive, Road } from './types';
+import { centreRoom, isSpinning, locate, trackOf, type Track } from './track';
+import { STRIDE, type CarSpec, type CarState, type Drive, type Hopeless, type Road, type Setup } from './types';
 import { G } from './units';
 
 /**
@@ -286,14 +286,18 @@ function nearestSpot(scene: Scene, t: number): { x: number; y: number } {
 }
 
 /**
- * Earliest frame of a drive from which it's proven hopeless. Once it's hopeless it stays hopeless, since
- * any later way out would also have been a way out earlier, so halving the gap works. From the frame
- * where the car has left the lane it's hopeless by definition. Null for a drive that never leaves.
+ * Earliest frame from which it's proven hopeless and stays so until the car leaves the lane for good. Null for a drive
+ * that never does. A drive can also put a wheel over the line and come back. What was proven before that says nothing
+ * about the end, because the car did leave and did return, so only the last stretch inside the lane counts.
+ *
+ * On that stretch, once it's hopeless it stays hopeless: a later way out would also have been a way out earlier. So
+ * halving the gap works. From the frame where the car has left the lane it's hopeless by definition.
  */
 export function hopelessFrame(road: Road, drive: Drive, grip: number, after = 0, car?: CarSpec): number | null {
-  if (drive.leftLaneAt === null) return null;
-  let no = after - 1;
-  let yes = Math.min(drive.frames - 1, Math.ceil(drive.leftLaneAt / drive.dt - 1e-6));
+  const last = lastStretch(road, drive, car);
+  if (!last) return null;
+  let no = Math.max(after, last.from) - 1;
+  let yes = last.to;
   while (yes - no > 1) {
     const middle = (no + yes) >> 1;
     if (isHopeless(road, stateAt(drive, middle), grip, car)) yes = middle;
@@ -302,13 +306,41 @@ export function hopelessFrame(road: Road, drive: Drive, grip: number, after = 0,
   return yes;
 }
 
-/** Where the ideal car could be after t seconds on a flat road, for drawing: a circle around where it would coast. */
-export function idealReach(state: CarState, grip: number, t: number): { x: number; y: number; radius: number } {
-  const cos = Math.cos(state.psi);
-  const sin = Math.sin(state.psi);
-  return {
-    x: state.x + (state.u * cos - state.v * sin) * t,
-    y: state.y + (state.u * sin + state.v * cos) * t,
-    radius: 0.5 * grip * G * t * t,
-  };
+/** Coming back only counts when the car is inside the lane and in hand for this long, seconds. */
+const BACK = 0.3;
+
+/** The last frames the car spent inside its lane before it left for good: the first of them, and the one where it's out. */
+function lastStretch(road: Road, drive: Drive, car?: CarSpec): { from: number; to: number } | null {
+  if (drive.leftLaneAt === null) return null;
+  const track = trackOf(road);
+  const machine = machineFor(car);
+  const c = new Float64Array(STRIDE);
+  const first = Math.min(drive.frames - 1, Math.ceil(drive.leftLaneAt / drive.dt - 1e-6));
+  const enough = Math.round(BACK / drive.dt);
+  let from = 0;
+  let to = first;
+  let inside = 0;
+  // `leftLaneAt` can be the first time out or the last one, so look at everything before it as well.
+  let wasOut = false;
+  for (let k = 0; k < drive.frames; k++) {
+    c.set(drive.data.subarray(k * STRIDE, (k + 1) * STRIDE));
+    const chi = locate(track, c);
+    if (overTheLine(track, c, chi, machine) > (wasOut ? 0 : HAIR)) {
+      if (!wasOut && inside >= enough) to = Math.abs(k - first) <= 1 ? first : k;
+      wasOut = true;
+      inside = 0;
+    } else if (++inside === enough && wasOut && !isSpinning(c)) {
+      from = k - enough + 1;
+      wasOut = false;
+    }
+  }
+  return wasOut ? { from: Math.min(from, to), to } : null;
+}
+/** Recorded frames are rounded, so a car that's only just on the line isn't out yet, metres. */
+const HAIR = 0.0005;
+
+/** The same moment as a time and a place. Tens of milliseconds at most, because nothing is searched for. */
+export function hopeless(road: Road, drive: Drive, setup: Setup): Hopeless {
+  const frame = hopelessFrame(road, drive, setup.grip, 0, setup.car);
+  return frame === null ? { t: null, s: null } : { t: frame * drive.dt, s: stateAt(drive, frame).s };
 }
