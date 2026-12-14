@@ -1,41 +1,46 @@
-/** The block itself: packed snow with a road pressed into it, and four cut sides that show what's underneath. */
-import { BufferAttribute, BufferGeometry, Group, Mesh, type IUniform } from 'three';
-import type { Block } from './place';
-import { sideMaterial, topMaterial } from './surface';
+/** The block itself: land with a road pressed into it, and four cut sides that show what's underneath. */
+import { BufferAttribute, BufferGeometry, Group, Mesh } from 'three';
+import type { Surface } from './surface';
+import type { Block } from './view';
 
 const CELL = 0.5;
 
 export interface Ground {
   object: Group;
   setBlock(block: Block): void;
+  dispose(): void;
 }
 
-export function makeGround(own: Record<string, IUniform>): Ground {
+export function makeGround({ top: cover, side: cut }: Surface): Ground {
   const object = new Group();
-  const top = new Mesh(new BufferGeometry(), topMaterial(own, false));
-  const side = new Mesh(new BufferGeometry(), sideMaterial(own, false));
+  const [top, side] = [new Mesh(new BufferGeometry(), cover), new Mesh(new BufferGeometry(), cut)];
   for (const mesh of [top, side]) {
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
     object.add(mesh);
   }
+  const clear = () => [top, side].forEach(({ geometry }) => geometry.dispose());
 
-  let size = '';
+  let shown = '';
   return {
     object,
-    setBlock({ width, depth, scale }) {
-      if (size === `${width} ${depth}`) return;
-      size = `${width} ${depth}`;
-      top.geometry.dispose();
-      side.geometry.dispose();
-      top.geometry = sheet(width, depth, CELL * Math.sqrt(scale));
+    setBlock({ shape, width, depth }) {
+      if (shape === shown) return;
+      shown = shape;
+      clear();
+      top.geometry = sheet(width, depth);
       side.geometry = skirt(width, depth);
+    },
+    dispose() {
+      clear();
+      cover.dispose();
+      cut.dispose();
     },
   };
 }
 
-function sheet(width: number, depth: number, cell: number): BufferGeometry {
-  const [nx, ny] = [Math.round(width / cell), Math.round(depth / cell)];
+function sheet(width: number, depth: number): BufferGeometry {
+  const [nx, ny] = [Math.round(width / CELL), Math.round(depth / CELL)];
   const at = new Float32Array((nx + 1) * (ny + 1) * 3);
   const index: number[] = [];
   for (let j = 0, k = 0; j <= ny; j++) {
@@ -48,7 +53,7 @@ function sheet(width: number, depth: number, cell: number): BufferGeometry {
   return finish(at, new Float32Array(at.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), index);
 }
 
-/** The four cut sides. Height runs from 0 at the bottom to 1 at the snow. */
+/** The four cut sides. Height runs from 0 at the bottom to 1 at the top. */
 function skirt(width: number, depth: number): BufferGeometry {
   const at: number[] = [];
   const normals: number[] = [];

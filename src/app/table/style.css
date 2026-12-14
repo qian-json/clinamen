@@ -1,272 +1,115 @@
-:root {
-  --paper: #b7d3e2;
-  --snow: #f6fafd;
+/* The table screen. Everything is under .table, so it can sit in any page. */
+.table {
   --ink: #14212b;
-  --soft: #33475a;
-  --red: #d3201f;
-  --cobalt: #1b45c4;
-  --yellow: #f7c325;
-  --edge: clamp(20px, 4vw, 64px);
-  --text: clamp(17px, 1.3vw, 20px);
-  --name: min(13.1vw, 27vh);
-  font-family: 'Overpass Variable', 'Overpass', system-ui, sans-serif;
-  color: var(--ink);
-  -webkit-text-size-adjust: 100%;
+  --lacquer: #f6fafd;
+  --focus: #1b45c4;
+  --edge: clamp(16px, 3vw, 44px);
+  position: fixed; z-index: 1; inset: 0; overflow: hidden; color: var(--ink);
+  font: 500 17px/1.35 'Overpass Variable', 'Overpass', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
 }
-* { box-sizing: border-box; margin: 0; }
-html { background: var(--paper); scroll-behavior: smooth; }
-body { font-size: var(--text); line-height: 1.45; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
-html.driving, html.driving body { overflow: hidden; }
-html.driving :is(.name, .top, #tour, #pins, #hands, #how, #caption) { visibility: hidden; }
-button, input, select { font: inherit; color: inherit; }
-button { cursor: pointer; touch-action: manipulation; }
-a { color: inherit; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
-:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; border-radius: 4px; }
-[hidden] { display: none !important; }
+.table[hidden] { display: none; }
+/* Getting ready behind whatever is showing now. */
+.table.out { visibility: hidden; pointer-events: none; }
+.table *, .table *::before { box-sizing: border-box; margin: 0; }
+.table button, .table input { font: inherit; color: inherit; }
+.table button { cursor: pointer; touch-action: manipulation; }
+.table :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.table .icon { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 
-/* The name lies on the paper behind the model, so the trees stand in front of it. Once there's an answer it
-   moves up into the corner and gives its room to the model. */
-.name {
-  position: absolute; z-index: 0; top: 0; left: 0; white-space: nowrap; user-select: none; transform-origin: 0 0;
-  transform: translate(calc(50vw - 50%), clamp(44px, 6.2vh, 70px));
-  font-weight: 860; font-size: var(--name); line-height: 0.95; letter-spacing: -0.048em; color: var(--ink);
-  transition: transform 1.1s cubic-bezier(0.6, 0, 0.2, 1);
+.table-paper, .table canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.table-paper { opacity: 0; }
+.table canvas { touch-action: none; }
+
+/* The words wait until the block is nearly up. Kept on layers of their own, so fading them never repaints the page. */
+.table-top, .table-say, .table-credit, .table-hands, .table-paper { will-change: opacity; }
+.table-top, .table-say, .table-credit { opacity: 0; transition: opacity 0.18s; }
+.there .table-top, .there .table-say, .there .table-credit { opacity: 1; transition-duration: 0.3s; }
+
+.table-top { position: absolute; left: calc(var(--edge) - 10px); top: max(14px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 2 * var(--edge) + 20px); pointer-events: none; }
+.table-back { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; pointer-events: auto; }
+.table-back:hover { background: rgb(20 33 43 / 0.1); }
+.table-top h2 { min-width: 0; padding-top: 3px; font-size: 17px; line-height: 1.2; }
+.table-top b { font-weight: 800; margin-right: 0.5em; }
+.table-top span { font-weight: 500; }
+
+.table-say { position: absolute; left: var(--edge); bottom: calc(var(--edge) + 18px); width: min(400px, 29vw); display: grid; justify-items: start; gap: 20px; pointer-events: none; }
+/* As tall as the longest line, so the board doesn't move with every word. */
+.table-line { min-height: 3.18em; display: grid; align-content: end; font-size: clamp(27px, 2.9vw, 44px); font-weight: 800; line-height: 1.06; letter-spacing: -0.022em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.table-drive { min-height: 56px; padding: 4px 30px 0; border: 0; border-radius: 10px; color: #fff !important; background: var(--ink); font-size: 20px !important; font-weight: 750 !important; pointer-events: auto; transition: background 0.15s, transform 0.15s; }
+.table-drive:hover { background: #2a3f50; }
+.table-drive:active { transform: translateY(1px); }
+.table-credit { position: absolute; left: var(--edge); bottom: 10px; color: inherit; font-size: 12px; text-decoration: none; }
+.table-credit:hover { text-decoration: underline; }
+
+/* Real controls over the knob, the dial and the car. The canvas takes the touches, these take the keyboard. */
+.table-hands { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; }
+.there .table-hands { opacity: 1; }
+.table-hand { position: absolute; left: 0; top: 0; border-radius: 18px; }
+.table-hand > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.table-hand:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.table-picker { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto auto calc(var(--edge) - 8px) calc(var(--edge) - 8px); padding: 16px; border: 0; border-radius: 20px; overflow: auto; outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 2px 3px rgb(20 33 43 / 0.2), 0 24px 60px rgb(20 33 43 / 0.35); }
+.table-picker::backdrop { background: none; }
+.table-search { position: relative; display: flex; gap: 8px; align-items: center; }
+.table-search > .icon { position: absolute; left: 14px; opacity: 0.7; pointer-events: none; }
+.table-search input { flex: 1; min-width: 0; height: 50px; padding: 4px 12px 0 46px; border: 2px solid #b9c6d1; border-radius: 12px; background: #fff; font-size: 18px; -webkit-appearance: none; appearance: none; }
+.table-search input:focus { border-color: var(--ink); outline: none; }
+.table-search input::-webkit-search-cancel-button { display: none; }
+.table-search input::placeholder { color: #5b6d7c; }
+.table-close { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: none; }
+.table-close:hover { background: #e3ebf1; }
+.table-found { padding: 0; list-style: none; }
+.table-found li { padding-top: 4px; }
+.table-found li:not(:has(button)) { padding: 12px 14px 2px; }
+.table-found button { width: 100%; min-height: 46px; padding: 4px 14px 0; border: 0; border-radius: 10px; background: #e3ebf1; text-align: left; font-weight: 650; }
+.table-found button:hover { background: #d3dfe8; }
+.table-shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 12px; }
+.table-choice { position: relative; display: grid; justify-items: center; align-content: center; min-height: 48px; padding: 8px 4px 5px; border-radius: 12px; font-size: 15px; font-weight: 650; text-align: center; line-height: 1.1; cursor: pointer; }
+.table-choice:hover { background: #e3ebf1; }
+.table-choice input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.table-choice:has(:checked) { color: #fff; background: var(--ink); }
+.table-choice:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.table-side svg { display: block; width: 78px; max-width: 100%; margin-bottom: 4px; }
+.table-side .body { fill: #d01512; }
+.table-side .glass { fill: #2a3640; }
+.table-side circle { fill: #14212b; stroke: var(--lacquer); stroke-width: 1.6; }
+.table-side .hub { fill: #c9d3da; stroke: none; }
+.table-choice:has(:checked) .glass { fill: #f6fafd; }
+.table-choice:has(:checked) circle { stroke: var(--ink); fill: #000; }
+.table-choice:has(:checked) .hub { fill: #fff; }
+.table-tyres { display: grid; grid-template-columns: auto repeat(3, 1fr); align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1.5px solid #d3dde5; }
+.table-cars { display: block; margin: 12px 8px 0; color: #43566a; font-size: 12px; line-height: 1.3; }
+.table-cars[hidden] { display: none; }
+.table-tyres-name { padding: 3px 14px 0 8px; font-weight: 800; }
+
+/* A left bend leaves the other corner free. The car sheet lies over the words, so the car stays in sight. */
+@media (orientation: landscape) {
+  .bends-left .table-say { left: auto; right: var(--edge); }
+  .bends-left .table-credit { left: auto; right: var(--edge); width: min(400px, 29vw); }
+  .bends-left .table-picker { margin: auto calc(var(--edge) - 8px) calc(var(--edge) - 8px) auto; }
 }
-html.known .name { transform: translate(var(--edge), 20px) scale(0.17); }
-.top { position: absolute; z-index: 4; top: 0; right: 0; left: 0; padding: 14px calc(var(--edge) - 10px); display: flex; justify-content: flex-end; pointer-events: none; }
-.top nav { display: flex; gap: 6px; pointer-events: auto; }
-.top a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font-size: 16px; font-weight: 600; text-decoration: none; }
-.top a:hover { text-decoration: underline; }
 
-#model { position: fixed; z-index: 1; inset: 0; width: 100%; height: 100%; touch-action: pan-y; outline: none; }
-#model.over { cursor: grab; }
-#model.holding { cursor: grabbing; }
-#pins, #hands { position: fixed; z-index: 2; inset: 0; pointer-events: none; overflow: hidden; }
-
-/* The line under the close-up while the answer comes out. */
-#caption {
-  position: fixed; z-index: 3; left: 50%; bottom: clamp(28px, 7vh, 72px); max-width: min(92vw, 34em); width: max-content; padding: 12px 22px 9px; transform: translate(-50%, 10px); opacity: 0;
-  color: var(--ink); background: var(--snow); border-radius: 3px; box-shadow: 0 1px 1px rgb(20 33 43 / 0.2), 0 10px 26px rgb(20 33 43 / 0.22);
-  font-size: clamp(18px, 1.7vw, 24px); font-weight: 700; line-height: 1.25; text-align: center; text-wrap: balance; pointer-events: none; transition: opacity 0.3s, transform 0.3s;
+@media (orientation: portrait) {
+  .table-say { left: 16px; right: 16px; bottom: max(30px, calc(env(safe-area-inset-bottom) + 24px)); width: auto; justify-items: stretch; gap: 12px; }
+  .table-line { font-size: clamp(22px, 6.1vw, 40px); text-align: center; min-height: 2.12em; display: grid; align-content: end; }
+  .table-top { left: 6px; }
+  .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .table-top h2 { font-size: 16px; }
+  .table-top span { font-size: 14px; }
+  .table-credit { left: 0; right: 0; bottom: max(8px, env(safe-area-inset-bottom)); text-align: center; font-size: 11px; }
+  .table-picker { margin: auto auto 8px; padding: 10px; }
+  .table-search input { height: 46px; }
+  .table-shapes, .table-tyres { margin-top: 6px; }
+  .table-tyres { padding-top: 6px; }
+  .table-choice { padding: 5px 2px 3px; align-content: start; font-size: 13px; }
+  .table-tyres .table-choice { align-content: center; }
+  .table-tyres-name { padding-right: 8px; }
 }
-#caption.on { opacity: 1; transform: translate(-50%, 0); }
-
-/* Small paper tags on pins. */
-#pins { -webkit-user-select: none; user-select: none; }
-.tag {
-  position: absolute; left: 0; top: 0; padding: 5px 10px 3px; white-space: nowrap;
-  background: var(--snow); border-radius: 2px; font-size: 15px; font-weight: 700; line-height: 1.25;
-  box-shadow: 0 1px 1px rgb(20 33 43 / 0.2), 0 5px 12px rgb(20 33 43 / 0.16);
-  opacity: 0; transition: opacity 0.2s; will-change: transform;
-}
-.tag::after { content: ''; position: absolute; left: var(--foot, 50%); top: 100%; width: 2px; height: var(--stem, 18px); margin-left: -1px; background: var(--ink); }
-.tag.lies::after { left: 100%; top: 50%; width: var(--reach); height: 2px; margin: -1px 0 0; }
-.tag.on { opacity: 1; }
-.tag small { display: block; font-size: 14px; font-weight: 500; color: var(--soft); }
-.tag.answer { color: #fff; background: var(--cobalt); }
-.tag.answer small { color: #fff; }
-.tag.answer::after { background: var(--cobalt); }
-.tag.person { background: var(--yellow); }
-.tag.person small { color: var(--ink); }
-.tag.person::after, .tag.you::after, .tag.pal::after { display: none; }
-.tag.gap { padding: 2px 8px 0; background: none; box-shadow: none; font-size: 14px; font-weight: 600; }
-.tag.gap::after { width: 0; }
-.tag.dial { padding: 7px 14px 4px; color: #fff; background: var(--ink); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.tag.dial small { color: #fff; letter-spacing: 0; }
-
-/* Patches that follow the car, the road, the knob and the glass around. A finger on one holds the thing
-   under it and doesn't scroll the page. Inside is a real slider, for the keyboard and screen readers. */
-.hand { position: absolute; left: 0; top: 0; pointer-events: auto; touch-action: none; border-radius: 14px; cursor: grab; }
-#hands.holding .hand { cursor: grabbing; }
-.hand input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
-.hand:has(:focus-visible) { outline: 3px solid var(--cobalt); outline-offset: 2px; background: rgb(246 250 253 / 0.18); }
-
-/* The tour: words on the left, the live model on the right. */
-#tour { position: relative; z-index: 3; pointer-events: none; }
-.stop { position: relative; min-height: 100vh; min-height: 100svh; padding: 0 var(--edge); display: flex; align-items: center; }
-#toy { align-items: flex-start; padding-top: 108px; }
-#toy .say { transition: opacity 0.6s, transform 1.1s cubic-bezier(0.6, 0, 0.2, 1); }
-/* The question waits in the bottom corner, so the model can be as big as it likes. */
-html:not(.known) #toy .say { transform: translateY(calc(100svh - 108px - 100% - 44px)); }
-.say { width: min(340px, 27vw); -webkit-user-select: none; user-select: none; }
-.say > * { pointer-events: auto; }
-.say p + p, .say h2 + p, .say .row, .say .roads, .say p + button, .say button + p, .say .field { margin-top: 0.9em; }
-.big { font-size: clamp(25px, 2.5vw, 38px); font-weight: 760; line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
-h2 { font-size: clamp(34px, 3.7vw, 56px); font-weight: 830; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
-.live { font-weight: 650; }
-.live:empty { display: none; }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
-.main {
-  min-height: 50px; padding: 3px 22px 0; border: 0; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 700;
-  transition: background 0.15s, transform 0.15s;
-}
-.main:hover { background: #26394a; }
-.main:active { transform: translateY(1px); }
-.plain { min-height: 44px; padding: 0; border: 0; background: none; font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
-.plain:hover { text-decoration-thickness: 2px; }
-/* The written part of the first stop waits until the camera starts to rise. */
-#pins { transition: opacity 0.4s; }
-html.opening #toy .say, html.opening #pins, html.landing #toy .say, html.landing #pins { opacity: 0; transition: none; }
-/* Extra road can slide in under the words, until the camera gets to move. */
-html.first-turn #toy .say { opacity: 0; transition-duration: 0.2s; }
-html.no-pins #pins { opacity: 0; }
-/* The photo is the model here. */
-#model { transition: opacity 0.35s; }
-html.no-pins #model { opacity: 0; }
-
-/* Real roads, each drawn as the shape of its curve, like pieces of track in a drawer. */
-.roads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-left: -8px; }
-.roads button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px 6px; border: 0; border-radius: 8px; background: none; font-size: 14px; font-weight: 600; line-height: 1.15; text-align: center; }
-.roads button:hover { background: rgb(246 250 253 / 0.45); }
-.roads button[aria-pressed='true'] { background: var(--snow); }
-.roads svg { width: 58px; height: 46px; overflow: visible; }
-.roads .bed { stroke: var(--snow); stroke-width: 13; }
-.roads .lane { stroke: var(--soft); stroke-width: 7.5; }
-.roads .turn { stroke: var(--red); stroke-width: 7.5; }
-.roads path { fill: none; stroke-linecap: butt; stroke-linejoin: round; }
-/* Stays on the page as long as a real road is on the table. */
-#road-credit { position: fixed; z-index: 3; left: calc(var(--edge) - 6px); bottom: 10px; padding: 3px 6px 1px; background: var(--paper); border-radius: 3px; font-size: 13px; line-height: 1.3; }
-html.driving #road-credit { z-index: 7; }
-
-.field { display: block; font-size: 16px; }
-.field input { display: block; width: 100%; max-width: 260px; min-height: 44px; margin-top: 4px; padding: 3px 12px 0; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--snow); }
-.print { position: absolute; right: 15vw; top: 46%; width: min(44vw, 80vh); padding: 12px; background: #fff; transform: translateY(-50%) rotate(1.6deg); box-shadow: 0 2px 3px rgb(20 33 43 / 0.18), 0 26px 50px rgb(20 33 43 / 0.28); }
-.print canvas { display: block; width: 100%; height: auto; }
-
-/* The written part, on plain paper. */
-#how { position: relative; z-index: 4; background: var(--snow); }
-.paper { max-width: 1120px; margin: 0 auto; padding: clamp(64px, 11vh, 130px) var(--edge) 90px; }
-.paper h2 { max-width: 12em; }
-.paper h3 { font-size: clamp(20px, 1.7vw, 24px); font-weight: 760; letter-spacing: -0.01em; line-height: 1.2; }
-.paper p, .paper ul { max-width: 62ch; }
-.paper p + p { margin-top: 0.8em; }
-.paper > .intro { margin-top: 1.2em; font-size: clamp(19px, 1.6vw, 23px); }
-.part { display: grid; grid-template-columns: minmax(160px, 1fr) 2.4fr; gap: 12px 48px; margin-top: 46px; padding-top: 20px; border-top: 1.5px solid var(--ink); }
-details.part { display: block; margin-top: 0; padding: 0; }
-.part + details.part:not(details + details) { margin-top: 46px; }
-details.part:last-of-type { border-bottom: 1.5px solid var(--ink); }
-.part summary { display: flex; justify-content: space-between; align-items: center; min-height: 64px; cursor: pointer; list-style: none; }
-.part summary::-webkit-details-marker { display: none; }
-.part summary::after { content: '+'; width: 1em; font-size: 28px; font-weight: 500; line-height: 1; text-align: center; }
-.part[open] summary::after { content: '−'; }
-.part summary + div { padding: 2px 0 30px; }
-.part ul { padding-left: 1.1em; }
-.part li + li { margin-top: 0.45em; }
-.part .sums { margin: 0.9em 0; }
-.part .formula { margin: 0.8em 0; }
-.sums { width: 100%; max-width: 620px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.sums th, .sums td { padding: 9px 12px 7px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #c3d1da; font-weight: 400; }
-.sums thead th { font-weight: 700; font-size: 16px; }
-.sums td:last-child, .sums th:last-child { padding-right: 0; }
-.formula { font-size: 1.1em; font-weight: 650; }
-.foot { margin-top: 46px; font-size: 15px; color: var(--soft); }
-
-/* Driving. */
-#wheel { position: fixed; z-index: 6; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; cursor: none; }
-#wheel.calm { cursor: auto; }
-#wheel .line { position: absolute; left: 50%; top: max(22px, env(safe-area-inset-top)); width: max-content; max-width: min(900px, calc(100vw - 260px)); padding: 16px 26px 13px; transform: translateX(-50%); text-align: center; text-wrap: balance; pointer-events: none; }
-#wheel .line, #wheel .after { background: var(--snow); border-radius: 4px; box-shadow: 0 1px 1px rgb(20 33 43 / 0.2), 0 12px 30px rgb(20 33 43 / 0.24); }
-#wheel .line .big { font-size: clamp(23px, 2.3vw, 34px); font-weight: 830; letter-spacing: -0.03em; }
-#wheel .line p + p { margin-top: 6px; }
-#wheel .leave { position: absolute; top: max(14px, env(safe-area-inset-top)); right: calc(var(--edge) - 10px); min-width: 44px; padding: 0 10px; cursor: pointer; }
-#wheel .after { position: absolute; left: 50%; bottom: max(30px, env(safe-area-inset-bottom)); width: max-content; padding: 12px 22px 12px 12px; display: flex; align-items: center; gap: 22px; transform: translateX(-50%); cursor: auto; }
-#wheel .dash { position: absolute; left: 50%; bottom: max(26px, env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 22px; padding: 14px 100px 14px 18px; background: var(--snow); border-radius: 4px; box-shadow: 0 1px 1px rgb(20 33 43 / 0.2), 0 12px 30px rgb(20 33 43 / 0.24); transform: translateX(-50%); pointer-events: none; }
-#wheel .dash svg { flex: none; width: 104px; height: 104px; }
-#wheel .pace { min-width: 200px; font-size: 46px; font-weight: 850; line-height: 0.95; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-#wheel .pace small { margin-left: 6px; font-size: 20px; font-weight: 700; letter-spacing: 0; }
-#wheel .pace i { display: block; margin-top: 8px; font-size: 17px; font-style: normal; font-weight: 600; letter-spacing: 0; }
-#wheel .pace { color: var(--cobalt); }
-#wheel.fast .pace { color: var(--ink); }
-#wheel.going .line { opacity: 0; transition: opacity 0.4s 0.6s; }
-/* The pedal fills up from the top as it's pressed. A thumb farther down presses harder. */
-#wheel .brake { position: absolute; left: calc(50% + 138px); bottom: calc(max(26px, env(safe-area-inset-bottom)) + 14px); width: 54px; height: 104px; border-radius: 10px; overflow: hidden; background: var(--snow); box-shadow: 0 0 0 2px var(--ink); touch-action: none; }
-#wheel .brake b { position: absolute; inset: 0; background: var(--red); transform-origin: 50% 0; transform: scaleY(0); }
-#wheel .brake span { position: absolute; left: 0; right: 0; bottom: 4px; font-size: 14px; font-weight: 700; text-align: center; }
-#wheel :is(.dash, .brake) { transition: opacity 0.3s; }
-#wheel.lost :is(.dash, .brake) { opacity: 0; }
-#wheel.done :is(.dash, .brake) { display: none; }
-#wheel.touch .dash { left: 18px; gap: 12px; padding: 0; background: none; box-shadow: none; transform: none; flex-direction: column-reverse; align-items: flex-start; }
-#wheel.touch .pace { padding: 10px 12px 7px; min-width: 150px; background: var(--snow); border-radius: 4px; }
-#wheel.touch .dash svg { width: 150px; height: 150px; }
-#wheel.touch .brake { left: auto; right: max(18px, env(safe-area-inset-right)); bottom: max(26px, env(safe-area-inset-bottom)); width: 112px; height: 190px; border-radius: 18px; }
-#wheel.touch .brake span { bottom: 10px; font-size: 18px; }
-
-/* The map. */
-#finder { width: min(980px, 94vw); height: min(720px, 90dvh); padding: 0; border: 0; border-radius: 14px; margin: auto; color: var(--ink); background: var(--snow); overflow: hidden; }
-#finder::backdrop { background: rgb(20 33 43 / 0.4); }
-#finder[open] { display: flex; flex-direction: column; }
-#finder .bar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
-#finder .bar input { flex: 1; min-width: 0; min-height: 48px; padding: 3px 14px 0; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; }
-#finder .map { position: relative; flex: 1; min-height: 0; background: #e9edf0; }
-#finder .map canvas:focus-visible { outline-offset: -3px; }
-#finder .found { position: absolute; z-index: 2; left: 14px; right: 14px; top: 0; max-width: 560px; max-height: 60%; overflow: auto; padding: 0; list-style: none; background: #fff; border-radius: 0 0 10px 10px; box-shadow: 0 14px 30px rgb(20 33 43 / 0.22); }
-#finder .found:empty { display: none; }
-#finder .found button { display: block; width: 100%; min-height: 48px; padding: 8px 14px; border: 0; background: none; text-align: left; line-height: 1.2; }
-#finder .found button:hover, #finder .found button:focus-visible { background: #e6eef3; outline-offset: -3px; }
-#finder .found small { display: block; font-size: 14px; color: var(--soft); }
-#finder .zoom { position: absolute; right: 12px; top: 12px; display: grid; gap: 6px; }
-#finder .zoom button { width: 44px; height: 44px; border: 0; border-radius: 8px; background: #fff; font-size: 24px; line-height: 1; box-shadow: 0 2px 6px rgb(20 33 43 / 0.2); }
-#finder .below { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 74px; padding: 10px 14px; }
-#finder .below p { line-height: 1.25; }
-.road-map-credit { font-size: 12px !important; }
-
-@media (max-width: 1100px) and (min-width: 701px) and (orientation: landscape) { .say { width: 30vw; } .roads { grid-template-columns: repeat(2, 1fr); } }
-
-/* A road that bends right comes in from the right, so there the words change sides with the car. */
-@media (min-aspect-ratio: 1/1) { html.bends-right #drive { justify-content: flex-end; } }
-
 /* A phone on its side. */
-@media (max-height: 519px) and (min-aspect-ratio: 1/1) {
-  :root { --text: 15px; }
-  :root { --name: 44px; }
-  .top { padding-top: 4px; }
-  html.known .name { transform: translate(var(--edge), 12px) scale(0.6); }
-  .name { transform: translate(var(--edge), 8px); }
-  #toy { padding-top: 58px; }
-  html:not(.known) #toy .say { transform: none; }
-  .big { font-size: 20px; }
-  h2 { font-size: 28px; }
-  .say p + p, .say h2 + p, .say .row, .say .roads, .say p + button, .say .field { margin-top: 0.5em; }
-  .main { min-height: 44px; }
-  .roads { grid-template-columns: repeat(4, 1fr); }
-  .roads svg { width: 36px; height: 28px; }
-  .roads button { font-size: 11px; padding: 2px; }
-  .print { top: 50%; }
-  #drive-best { display: none; }
-  .tag { font-size: 13px; padding: 3px 7px 1px; }
-  .tag small { font-size: 12px; }
-  #wheel .dash svg { width: 84px; height: 84px; }
-  #wheel.touch .dash svg { width: 112px; height: 112px; }
-  #wheel.touch .brake { height: 130px; }
+@media (max-height: 520px) and (orientation: landscape) {
+  .table-say { bottom: 30px; gap: 10px; }
+  .table-line { font-size: 21px; }
+  .table-drive { min-height: 44px; padding: 3px 20px 0; font-size: 17px !important; }
 }
-
-/* Upright screens: words on top, the model below, seen from behind the car. */
-@media (max-aspect-ratio: 1/1) {
-  :root { --name: min(20.5vw, 12vh); }
-  .name { width: min-content; line-height: 0.82; white-space: normal; transform: translate(16px, 46px); }
-  html.known .name { transform: translate(18px, 48px) scale(0.3); }
-  .name span { display: block; }
-  .top { justify-content: flex-start; padding: 0 8px; }
-  .top a { padding: 0 8px; font-size: 15px; }
-  .stop { align-items: flex-start; padding: max(22px, env(safe-area-inset-top)) 18px 0; }
-  /* Clear of the small name, whatever size that comes to. */
-  #toy { padding-top: calc(65px + var(--name) * 0.492); }
-  html:not(.known) #toy .say { transform: translateY(calc(var(--name) * 1.148 - 1px)); }
-  #toy .main { min-height: 46px; }
-  .say { width: 100%; max-width: 560px; }
-  .say p + p, .say h2 + p, .say .row, .say .roads, .say p + button, .say button + p, .say .field { margin-top: 0.55em; }
-  h2 { font-size: 36px; }
-  .big { font-size: 23px; }
-  .roads { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 92px; overflow: auto hidden; margin: 0 -18px; padding: 0 12px; touch-action: pan-x; }
-  #keep { flex-direction: column; min-height: 150svh; }
-  .print { position: static; width: min(74vw, 46svh); margin: 22px auto 0; transform: rotate(1.4deg); pointer-events: none; }
-  .part { grid-template-columns: 1fr; margin-top: 34px; }
-  #wheel .line { left: 12px; right: 12px; top: 58px; width: auto; max-width: none; padding: 13px 16px 10px; transform: none; text-align: left; }
-  #wheel .leave { right: auto; left: 8px; top: max(10px, env(safe-area-inset-top)); }
-  #road-credit { left: 12px; bottom: 4px; font-size: 12px; }
-  html.driving #road-credit { left: auto; right: 10px; top: 22px; bottom: auto; background: none; }
-  .tag { font-size: 14px; padding: 4px 8px 2px; }
-  .tag small { font-size: 13px; }
-}
-@media (max-aspect-ratio: 1/1) and (max-height: 700px) { :root { --name: min(16vw, 9vh); } .big { font-size: 20px; } }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .main, .tag, .name, #toy .say { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .table-drive, .table-top, .table-say, .table-credit { transition: none; } }

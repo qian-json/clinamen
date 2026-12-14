@@ -1,6 +1,6 @@
 /** Birch plywood: pale grain on top, glued layers on the cut edges. */
 import { MeshStandardMaterial } from 'three';
-import { BIRCH } from '../palette';
+import { BIRCH } from '../paint';
 
 /** How thick a board is, at toy size. */
 export const BOARD = 1.7;

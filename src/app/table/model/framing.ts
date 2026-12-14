@@ -21,7 +21,7 @@ export interface Frame {
 
 /** The free part of the window, as shares of it: left, top, right, bottom. */
 export type Free = [number, number, number, number];
-type Angle = Pick<Frame, 'x' | 'y' | 'height' | 'turn' | 'tilt' | 'view' | 'sharp'>;
+export type Angle = Pick<Frame, 'x' | 'y' | 'height' | 'turn' | 'tilt' | 'view' | 'sharp'>;
 
 const KEYS = ['x', 'y', 'height', 'turn', 'tilt', 'away', 'view', 'sharp', 'left', 'top'] as const;
 
@@ -31,25 +31,11 @@ export function blend(from: Frame, to: Frame, t: number): Frame {
   return out;
 }
 
-/** How far apart two frames are, in steps you could notice. */
-export const apart = (a: Frame, b: Frame): number =>
-  Math.max(...KEYS.map((key) => Math.abs(a[key] - b[key]) * (key === 'turn' || key === 'tilt' || key === 'left' || key === 'top' ? 200 : 4)));
-
-/** Words in a left corner of the window that the model stays clear of: how far right they reach, and how far down or up. */
+/** Words in a bottom corner of the window that the board stays clear of: how far in they reach, and how far up. */
 export interface Words {
-  right: number;
-  edge: number;
-  corner: 'top' | 'bottom';
-}
-
-/** Look at the middle of these spots, with all of them in the sharp part. `spare` is extra metres of it on either side. */
-export function focusOn(angle: Angle, spots: readonly [number, number, number][], spare: number): Angle {
-  const [sin, cos] = [Math.sin(angle.turn), Math.cos(angle.turn)];
-  const flat = Math.cos(angle.tilt);
-  const far = spots.map(([x, y, h]) => ((x - angle.x) * sin + (y - angle.y) * cos) * flat - (h - angle.height) * Math.sin(angle.tilt));
-  const [near, deep] = [Math.min(...far), Math.max(...far)];
-  const on = (near + deep) / 2 / flat;
-  return { ...angle, x: angle.x + sin * on, y: angle.y + cos * on, sharp: (deep - near) / 2 + spare };
+  side: 'left' | 'right';
+  inner: number;
+  top: number;
 }
 
 /** As close as it can be with every one of these spots inside the free part, and none of them behind the words. */
@@ -67,8 +53,8 @@ export function fit(angle: Angle, spots: readonly [number, number, number][], [l
     const [xs, ys] = [at.map(([x]) => x), at.map(([, y]) => y)];
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     // In the middle, or as far from the words as it can get.
-    const [left, top] = words ? [r - x1, words.corner === 'top' ? b - y1 : t - y0] : [(l + r) / 2 - (x0 + x1) / 2, (t + b) / 2 - (y0 + y1) / 2];
-    const clear = (x: number, y: number) => !words || x > words.right || (words.corner === 'top' ? y > words.edge : y < words.edge);
+    const [left, top] = words ? [words.side === 'left' ? r - x1 : l - x0, t - y0] : [(l + r) / 2 - (x0 + x1) / 2, (t + b) / 2 - (y0 + y1) / 2];
+    const clear = (x: number, y: number) => !words || y < words.top || (words.side === 'left' ? x > words.inner : x < words.inner);
     const fits = x1 - x0 <= r - l && y1 - y0 <= b - t && at.every(([x, y]) => clear(x + left, y + top));
     return { left, top, fits };
   };

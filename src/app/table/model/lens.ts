@@ -16,7 +16,8 @@ export interface Lens {
   resize(width: number, height: number): void;
   draw(scene: Scene, camera: PerspectiveCamera): void;
   /** Get everything in the scene ready to draw, also what isn't showing yet, so it doesn't stutter when it appears. */
-  warm(scene: Scene, camera: PerspectiveCamera): void;
+  warm(scene: Scene, camera: PerspectiveCamera): Promise<void>;
+  dispose(): void;
 }
 
 const VERTEX = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -129,10 +130,16 @@ export function makeLens(renderer: WebGLRenderer): Lens {
       halo.setSize(...size(GATHER));
       spare.setSize(...size(GATHER));
     },
-    warm(scene, camera) {
+    async warm(scene, camera) {
       renderer.setRenderTarget(sharp);
-      renderer.compile(scene, camera);
+      const made = renderer.compileAsync(scene, camera);
       renderer.setRenderTarget(null);
+      await made;
+    },
+    dispose() {
+      for (const target of [sharp, a, b, c, d, halo, spare]) target.dispose();
+      for (const material of [soften, gather, widen, join]) material.dispose();
+      sheet.geometry.dispose();
     },
     draw(scene, camera) {
       renderer.setRenderTarget(sharp);

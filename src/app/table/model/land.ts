@@ -1,38 +1,44 @@
 /**
- * The shape of the snow. The graphics chip and the page both need it: one to draw the block, the other to
- * put the car, trees and threads on it. So the same formula is written twice, side by side, and
- * everything in it depends only on the spot on the model and how far that spot is past the road.
+ * The shape of the land on the block. The graphics chip and the page both need it: one to draw the ground, the
+ * other to stand trees, houses and the sign on it. So the same formula is written twice, side by side.
+ *
+ * The land zooms while the block stays the same size. Hills that only shrank would turn into noise, so each
+ * one is drawn at two sizes that fade into each other, and the block looks as finely made at any zoom.
  */
-import { VERGE } from '../../../core/sim';
+import type { View } from './view';
 
 /** Half the width of a lane, and the lane beside it. The other lane is on the left where people drive on the right. */
 export const HALF = 1.8;
 export const OTHER = 3.6;
-/** Share of the snow's height that a car presses flat. */
-export const PRESSED = 0.55;
+/** How high the ploughed bank beside a snowy road is, and how much of that is left in summer. */
 const BANK = 0.95;
-const START = VERGE.shoulder * 0.45;
-const REACH = VERGE.shoulder + VERGE.ramp - 0.3;
+const GREEN = 0.3;
+const [START, REACH] = [0.25, 2.6];
+/** A side street lies in a dip this wide. */
+const FLAT = 8;
 
 const ease = (a: number, b: number, v: number): number => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+const swell = (x: number, y: number): number =>
+  1.1 * Math.sin(x * 0.071 + 1.3) * Math.cos(y * 0.093 + 0.4) + 0.55 * Math.sin(x * 0.13 - y * 0.17 + 2) + 0.22 * Math.sin(x * 0.31 + y * 0.27);
 
-/** Metres past the edge of the road. Negative on it. `other` is 1 when the second lane is on the left. */
-export const pastEdge = (n: number, other: number): number => Math.max(n * other - HALF - OTHER, -n * other - HALF);
-
-/** Height of the snow at a spot on the model, when you know how far it is past the road. */
-export function snowHeight(x: number, y: number, past: number): number {
+/** Height of the ground. `x` and `y` are real metres, `past` and `street` are how far it is from the edge of the road and of a side street on the block. */
+export function groundHeight(view: View, x: number, y: number, past: number, snowy: boolean, street = 99): number {
   if (past <= START) return 0;
-  const swell =
-    1.1 * Math.sin(x * 0.071 + 1.3) * Math.cos(y * 0.093 + 0.4) + 0.55 * Math.sin(x * 0.13 - y * 0.17 + 2) + 0.22 * Math.sin(x * 0.31 + y * 0.27);
-  return BANK * ease(START, REACH, past) * (1 + 0.07 * Math.sin(x * 0.43 + y * 0.61)) + (swell + 1.5) * ease(3, 22, past);
+  const { near, far, part } = view.grain;
+  const hills = swell(x * near, y * near) * (1 - part) + swell(x * far, y * far) * part;
+  return (BANK * (snowy ? 1 : GREEN) * ease(START, REACH, past) + (hills + 1.5) * ease(3, 22, past)) * ease(START, FLAT, street);
 }
 
-export const SNOW_GLSL = /* glsl */ `
-float pastEdge(float n) { return max(n * uOther - ${(HALF + OTHER).toFixed(2)}, -n * uOther - ${HALF.toFixed(2)}); }
-float snowHeight(vec2 p, float past) {
-  float swell = 1.1 * sin(p.x * 0.071 + 1.3) * cos(p.y * 0.093 + 0.4) + 0.55 * sin(p.x * 0.13 - p.y * 0.17 + 2.0) + 0.22 * sin(p.x * 0.31 + p.y * 0.27);
-  return ${BANK} * smoothstep(${START.toFixed(3)}, ${REACH.toFixed(3)}, past) * (1.0 + 0.07 * sin(p.x * 0.43 + p.y * 0.61)) + (swell + 1.5) * smoothstep(3.0, 22.0, past);
+export const LAND_GLSL = /* glsl */ `
+float swell(vec2 p) {
+  return 1.1 * sin(p.x * 0.071 + 1.3) * cos(p.y * 0.093 + 0.4) + 0.55 * sin(p.x * 0.13 - p.y * 0.17 + 2.0) + 0.22 * sin(p.x * 0.31 + p.y * 0.27);
+}
+/** p in real metres, past on the block, snowy from 0 to 1. */
+float groundHeight(vec2 p, float past, float street, float snowy) {
+  float hills = mix(swell(p * uGrain.x), swell(p * uGrain.y), uGrain.z);
+  float high = ${BANK} * mix(${GREEN}, 1.0, snowy) * smoothstep(${START}, ${REACH}, past) + (hills + 1.5) * smoothstep(3.0, 22.0, past);
+  return high * smoothstep(${START}, ${FLAT.toFixed(1)}, street);
 }`;
