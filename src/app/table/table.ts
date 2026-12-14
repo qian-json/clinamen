@@ -11,6 +11,7 @@ import { speedNumber, speedUnit, units } from '../units';
 import { createHands } from './hands';
 import type { Scale } from './model/board';
 import { createModel } from './model/model';
+import { hillsAt } from './model/relief';
 import type { Shape } from './model/view';
 import { createPicker } from './picker';
 import { lineFor } from './words';
@@ -217,6 +218,9 @@ export function createTable(options: TableOptions): Table {
         if (!found || signal.aborted || road !== drawn) return;
         around = { streets: found.streets, buildings: found.buildings, woods: found.woods };
         model.setAround(around);
+      });
+      if (next.curve.at) void hillsAt(next.curve.at).then((hills) => {
+        if (hills !== null && road === drawn) model.setHills(hills);
       });
       if (car?.name !== next.car.name) await within(PATIENCE, model.setCar(next.car));
       if (mine !== visit) return;

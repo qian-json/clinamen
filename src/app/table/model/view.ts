@@ -36,6 +36,8 @@ export interface View {
   y: number;
   /** The two sizes hills and grass are drawn at, in units per metre, and how far it is from the first to the second. */
   grain: { near: number; far: number; part: number };
+  /** How high the hills are, from 0 to a bit more than 1. */
+  hills: number;
 }
 
 /** Never closer than this, or a tight bend would be a lot of road and no land. */
@@ -44,7 +46,7 @@ const CLOSEST = 1.05;
 const AFTER = 11;
 
 /** The view with the sign `back` metres before the curve. It changes smoothly with `back`. */
-export function viewFor({ shape, width, depth }: Block, { ahead, aside, left }: Needs, back: number): View {
+export function viewFor({ shape, width, depth }: Block, { ahead, aside, left }: Needs, back: number, hills = 0): View {
   const [long, across] = shape === 'wide' ? [width, depth] : [depth, width];
   // The sign walks toward the near end of the block, quickly at first and then less and less.
   const before = 9 + 27 * Math.exp(-back / 110);
@@ -59,6 +61,7 @@ export function viewFor({ shape, width, depth }: Block, { ahead, aside, left }: 
     zoom, lane: laneFor(zoom),
     ...(shape === 'wide' ? { x: side * along, y: out } : { x: -side * out, y: along }),
     grain: { near, far: near / 2, part: level - Math.floor(level) },
+    hills,
   };
 }
 

@@ -48,6 +48,7 @@ export function makeField(renderer: WebGLRenderer): Field {
     uView: { value: new Vector4(1, 1, 0, 0) },
     uGrain: { value: new Vector3(1, 0.5, 0) },
     uOther: { value: 1 },
+    uHills: { value: 0 },
   };
 
   const shared = { uView: uniforms.uView };
@@ -166,7 +167,8 @@ export function makeField(renderer: WebGLRenderer): Field {
       stale = true;
     },
     setView(view) {
-      const { zoom, lane, x, y, grain } = view;
+      const { zoom, lane, x, y, grain, hills } = view;
+      uniforms.uHills.value = hills;
       const { value } = uniforms.uView;
       if (value.x === zoom && value.z === x && value.w === y && !stale) return;
       value.set(zoom, lane, x, y);
@@ -217,14 +219,14 @@ function fill(mesh: Mesh, parts: Record<string, [Float32Array, number]>, index: 
 }
 
 /** Side streets are drawn a little narrower than they are, so there's no doubt which road this is about. */
-export const SLIM = 0.68;
+export const SLIM = 0.46;
 
 export const FIELD_GLSL = /* glsl */ `
 uniform sampler2D uField, uStreets;
 uniform vec2 uBlock;
 uniform vec4 uView;
 uniform vec3 uGrain;
-uniform float uOther;
+uniform float uOther, uHills;
 vec2 onField(vec2 p) { return p / (uBlock + ${(MARGIN * 2).toFixed(1)}) + 0.5; }
 vec2 onLand(vec2 p) { return (p - uView.zw) / uView.x; }
 /** Across and along the road in metres, as if it weren't drawn wider than the land. */

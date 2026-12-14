@@ -1,10 +1,10 @@
 /**
  * Toy trees, the kind that come with a train set: wire in the middle, dyed bristles, and a slice of birch to stand
- * on. Pines are cut to a cone, leafy ones to a ball. They stand on the land at several sizes, one for each zoom, and
+ * on. Pines are cut to a cone, leafy ones to a ball that drops its leaves in the snow and ice. They stand on the land at several sizes, one for each zoom, and
  * grow or shrink away as the land moves under them, so the block is never bare and never crowded.
  */
 import {
-  BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, Object3D, type Group, type IUniform,
+  BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, MeshDepthMaterial, MeshStandardMaterial, Object3D, type Group, type IUniform,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BIRCH, five } from '../paint';
@@ -37,6 +37,13 @@ interface Tree extends Growing {
   leafy: boolean;
 }
 
+/** `bare` says when a part is there: 0 always, 1 while there are leaves, 2 once they're gone. */
+const LEAVES_GLSL = `attribute float bare;\n${SEASON_GLSL}`;
+const LEAVES_FALL = /* glsl */ `
+  vec2 stands = vec2(instanceMatrix[3].x, -instanceMatrix[3].z);
+  float winter = smoothstep(0.25, 0.75, snowyAt(stands));
+  if (bare > 0.5) transformed = mix(vec3(0.0, bare > 1.5 ? 0.3 : 0.6, 0.0), transformed, bare > 1.5 ? winter : 1.0 - winter);`;
+
 export interface Trees {
   /** `taken` says where something else stands, `woods` how much of the land here is woods, 0 to 1. */
   plant(block: Block, cut: Cut, woods: number, taken: (x: number, y: number) => boolean): void;
@@ -53,16 +60,24 @@ export function makeTrees(parent: Group, season: Season): Trees {
   needles.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec2 tip; attribute float shade;\nvarying vec4 vTree;\n${SEASON_GLSL}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTree = vec4(tip, shade, changeAt(vec2(instanceMatrix[3].x, -instanceMatrix[3].z), 0.0));');
+      .replace('#include <common>', `#include <common>\nattribute vec2 tip; attribute float shade;\nvarying vec4 vTree; varying float vBare;\n${LEAVES_GLSL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${LEAVES_FALL}\nvBare = bare > 1.5 ? 1.0 : 0.0;\nvTree = vec4(tip, shade, changeAt(stands, 0.0));`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uTrees[5], uTreesDark[5]; varying vec4 vTree;\n${SEASON_GLSL}
+      .replace('#include <common>', `#include <common>\nuniform vec3 uTrees[5], uTreesDark[5]; varying vec4 vTree; varying float vBare;\n${SEASON_GLSL}
         vec3 treeOf(int i) {
+          // Bark below, and snow lying along the top of every branch.
+          if (vBare > 0.5) return mix(vec3(0.17, 0.135, 0.12), vec3(0.88, 0.92, 0.97), vTree.x);
           vec3 own = mix(uTreesDark[i] * 0.55, uTrees[i] * 1.12, vTree.x) * (0.82 + 0.36 * vTree.z);
           return i > 2 ? mix(own, vec3(0.90, 0.94, 0.98), vTree.x * vTree.y * 0.8) : own;
         }`)
       .replace('#include <color_fragment>', 'diffuseColor.rgb = mix(treeOf(int(uChange.x + 0.5)), treeOf(int(uChange.y + 0.5)), vTree.w);')
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
+  };
+  // Shade falls from the branches in winter, not from leaves that aren't there.
+  const shadow = new MeshDepthMaterial({ side: DoubleSide });
+  shadow.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, own);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${LEAVES_GLSL}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${LEAVES_FALL}`);
   };
   const birch = new MeshStandardMaterial({ color: BIRCH, roughness: 0.8 });
   const most = EACH * ZOOMS;
@@ -71,6 +86,7 @@ export function makeTrees(parent: Group, season: Season): Trees {
     shape.setAttribute('shade', new InstancedBufferAttribute(new Float32Array(most).map((_, i) => dice(i + 3)()), 1));
     return new InstancedMesh(shape, needles, most);
   });
+  kinds[1].customDepthMaterial = shadow;
   const stands = new InstancedMesh(stand, birch, most);
   for (const mesh of [...kinds, stands]) {
     mesh.castShadow = mesh.receiveShadow = true;
@@ -146,6 +162,7 @@ export function makeTrees(parent: Group, season: Season): Trees {
         mesh.dispose();
       }
       needles.dispose();
+      shadow.dispose();
       birch.dispose();
     },
   };
@@ -169,6 +186,12 @@ function bristles(count: number, each: (i: number, roll: () => number) => { from
   geometry.setAttribute('position', new BufferAttribute(at, 3));
   geometry.setAttribute('normal', new BufferAttribute(normals, 3));
   geometry.setAttribute('tip', new BufferAttribute(tip, 2));
+  return there(geometry, 0);
+}
+
+/** Marks when a shape is part of the tree. */
+function there(geometry: BufferGeometry, bare: number): BufferGeometry {
+  geometry.setAttribute('bare', new BufferAttribute(new Float32Array(geometry.getAttribute('position').count).fill(bare), 1));
   return geometry;
 }
 
@@ -201,12 +224,7 @@ const ball = (): BufferGeometry => {
   foam.deleteAttribute('uv');
   foam.setAttribute('tip', new BufferAttribute(tip, 2));
   const hair = bristles(LEAVES, (i, roll) => {
-    if (i < 10) {
-      const turn = (i / 10) * 6.283;
-      const [c, s] = [Math.cos(turn), Math.sin(turn)];
-      return { from: [c * 0.016, 0, s * 0.016], to: [c * 0.012, 0.42, s * 0.012], half: 0.022, normal: [c, 0.1, s], frost: 0 };
-    }
-    const up = 1 - (2 * (i - 9.5)) / (LEAVES - 10);
+    const up = 1 - (2 * (i + 0.5)) / LEAVES;
     const turn = i * 2.39996;
     const flat = Math.sqrt(1 - up * up);
     const out = [Math.cos(turn) * flat, up, Math.sin(turn) * flat];
@@ -214,5 +232,54 @@ const ball = (): BufferGeometry => {
     const reach = (k: number) => [out[0] * far * k, out[1] * far * k * 1.08 + CROWN, out[2] * far * k];
     return { from: reach(0.92), to: reach(1.1 + 0.12 * roll()), half: 0.017, normal: [out[0] * 0.85, out[1] * 0.75 + 0.42, out[2] * 0.85], frost: Math.max(0, up) * (0.6 + 0.4 * roll()) };
   });
-  return mergeGeometries([foam, hair]);
+  return mergeGeometries([there(foam, 1), there(hair, 1), branches()]);
 };
+
+/** The wood of a leafy tree: a trunk that's always there, and boughs that fork twice for when the leaves are gone. */
+function branches(): BufferGeometry {
+  const roll = dice(9);
+  const [at, normals, tip, bare]: number[][] = [[], [], [], []];
+  type V = [number, number, number];
+  const add = (a: V, b: V, k: number): V => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+  /** One length of wood with three sides, thinner at its far end. */
+  const limb = (from: V, to: V, thick: number, thin: number, when: number, snow: number) => {
+    const turn = Math.atan2(to[2] - from[2], to[0] - from[0]);
+    const lie = Math.hypot(to[0] - from[0], to[2] - from[2]) / (Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) || 1);
+    const side = [0, 1, 2].map((k): V => {
+      const angle = Math.PI / 2 + (k * 2 * Math.PI) / 3;
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      return [-Math.sin(turn) * c - Math.cos(turn) * s * (1 - lie), s * lie, Math.cos(turn) * c - Math.sin(turn) * s * (1 - lie)];
+    });
+    for (let k = 0; k < 3; k++) {
+      const [p, q] = [side[k], side[(k + 1) % 3]];
+      for (const [spot, out, r] of [[from, p, thick], [to, p, thin], [from, q, thick], [from, q, thick], [to, p, thin], [to, q, thin]] as const) {
+        at.push(...add(spot, out, r));
+        normals.push(out[0] * 0.8, 0.35 + 0.6 * out[1], out[2] * 0.8);
+        tip.push(Math.max(0, out[1]) * lie * snow, 0);
+        bare.push(when);
+      }
+    }
+  };
+  const grow = (from: V, way: V, long: number, thick: number, deep: number) => {
+    const to = add(from, way, long);
+    limb(from, to, thick, thick * 0.62, 2, 1.25);
+    if (!deep) return;
+    const forks = deep > 1 ? 4 : 3;
+    for (let i = 0; i < forks; i++) {
+      const turn = roll() * 6.283;
+      const next: V = [way[0] + Math.cos(turn) * 0.72, way[1] * 0.75 + 0.22 + roll() * 0.25, way[2] + Math.sin(turn) * 0.72];
+      const size = Math.hypot(...next);
+      grow(add(from, way, long * (0.5 + (0.5 * (i + 1)) / forks)), [next[0] / size, next[1] / size, next[2] / size], long * (0.56 + roll() * 0.2), thick * 0.58, deep - 1);
+    }
+  };
+  limb([0, 0, 0], [0, 0.44, 0], 0.026, 0.02, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const turn = i * 2.4 + roll() * 0.5;
+    const out = 0.85 - i * 0.12;
+    const size = Math.hypot(out, 0.75);
+    grow([0, 0.3 + i * 0.035, 0], [(Math.cos(turn) * out) / size, 0.75 / size, (Math.sin(turn) * out) / size], 0.25 + roll() * 0.05, 0.016, 2);
+  }
+  const geometry = new BufferGeometry();
+  for (const [name, list, size] of [['position', at, 3], ['normal', normals, 3], ['tip', tip, 2], ['bare', bare, 1]] as const) geometry.setAttribute(name, new BufferAttribute(new Float32Array(list), size));
+  return geometry;
+}

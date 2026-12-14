@@ -47,6 +47,8 @@ export interface Board {
   readonly knob: Vector3;
   readonly car: Vector3;
   stop(index: number): Vector3;
+  /** How big the ring on the dial is, from its middle to its rim. */
+  readonly ring: number;
   readonly width: number;
   readonly depth: number;
   /** Middle of the board, front to back, and where the table is. */
@@ -104,6 +106,9 @@ export function makeBoard(anisotropy: number): Board {
   const board: Board = {
     object, knob, car, stop,
     table: TOP - BOARD,
+    get ring() {
+      return RING * ring.scale.x;
+    },
     get width() {
       return size.width;
     },
@@ -207,10 +212,11 @@ function knobShape(): LatheGeometry {
   return shape;
 }
 
+const RING = 5.5;
 /** The ring that frames the road you picked. It fits around a picture. */
 function ringShape(): LatheGeometry {
   const points: Vector2[] = [];
-  const [inner, outer, high] = [4.35, 5.5, 1.15];
+  const [inner, outer, high] = [4.35, RING, 1.15];
   points.push(new Vector2(inner, 0));
   for (let i = 0; i <= 10; i++) {
     const t = (i / 10) * Math.PI;

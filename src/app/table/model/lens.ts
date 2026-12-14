@@ -14,6 +14,8 @@ export interface Lens {
   range: number;
   blur: number;
   resize(width: number, height: number): void;
+  /** Gives back the big pictures, one for each call. `resize` brings them back. */
+  shrink(): (() => void)[];
   draw(scene: Scene, camera: PerspectiveCamera): void;
   /** Get everything in the scene ready to draw, also what isn't showing yet, so it doesn't stutter when it appears. */
   warm(scene: Scene, camera: PerspectiveCamera): Promise<void>;
@@ -130,6 +132,7 @@ export function makeLens(renderer: WebGLRenderer): Lens {
       halo.setSize(...size(GATHER));
       spare.setSize(...size(GATHER));
     },
+    shrink: () => [sharp, a, b, c, d, halo, spare].map((target) => () => target.setSize(2, 2)),
     async warm(scene, camera) {
       renderer.setRenderTarget(sharp);
       const made = renderer.compileAsync(scene, camera);

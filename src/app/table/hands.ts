@@ -32,7 +32,7 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
   const speed = el('input', { type: 'range', step: '1', 'aria-label': 'Speed' });
   const road = el('input', { type: 'range', min: '0', max: `${SURFACES.length - 1}`, step: '1', 'aria-label': 'Road' });
   const car = el('button', { type: 'button' });
-  const patches = { speed: el('div', 'table-hand', speed), road: el('div', 'table-hand', road), car: el('div', 'table-hand', car) };
+  const patches = { speed: el('div', 'table-hand round', speed), road: el('div', 'table-hand round', road), car: el('div', 'table-hand', car) };
   const element = el('div', 'table-hands', patches.speed, patches.road, patches.car);
 
   let scale: Scale = { least: 10, most: 75, named: 10, tick: 5, unit: 'mph' };
@@ -137,9 +137,11 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
     };
     if (model.rising) return;
     const { knob } = board;
-    const [first, last] = [board.stop(0), board.stop(SURFACES.length - 1)];
     put(patches.speed, [[knob.x - 4.4, knob.z], [knob.x + 4.4, knob.z], [knob.x, knob.z - 4.4], [knob.x, knob.z + 4.4]], knob.y + 1.5, 4);
-    put(patches.road, [[first.x - 5, first.z], [last.x + 5, last.z], [first.x, first.z + 5], [last.x, last.z - 5]], first.y, 4);
+    // Around the stop that's chosen, not the whole dial.
+    const ring = board.stop(stop);
+    const r = board.ring;
+    put(patches.road, [[ring.x - r, ring.z], [ring.x + r, ring.z], [ring.x, ring.z - r], [ring.x, ring.z + r]], ring.y + 0.6, 3);
     put(patches.car, [[board.car.x - 8, board.car.z], [board.car.x + 8, board.car.z], [board.car.x, board.car.z - 4], [board.car.x, board.car.z + 4]], board.car.y + 1.5, 4);
   });
 

@@ -16,6 +16,7 @@ import { groundHeight, HALF } from './land';
 import { makeHouses } from './houses';
 import { makeLens } from './lens';
 import { makePoles } from './poles';
+import { GENTLE } from './relief';
 import { makeSeason } from './season';
 import { makeDryMark, makeSign } from './sign';
 import { makeStudio } from './studio';
@@ -36,6 +37,8 @@ const SIGN = { wide: 1.2, tall: 1.4 } as const;
 /** Units from the road to a sign, so its face never lies over the lane, and between the two signs, so neither hides the other. */
 const OFF = { wide: 3.1, tall: 6.2 } as const;
 const APART = { wide: 12, tall: 21 } as const;
+/** How long after sinking the big pictures go, and the time between two of them, in ms. */
+const LET_GO = { after: 2600, apart: 120 } as const;
 const DEG = Math.PI / 180;
 
 export interface Answer {
@@ -55,6 +58,8 @@ export interface Model {
   readonly rising: boolean;
   setRoad(road: Road, shape: Shape, leftHand: boolean, around: Around | null): void;
   setAround(around: Around): void;
+  /** How hilly it really is there, as a share of the toy's full hills. */
+  setHills(hills: number): void;
   setSurface(id: SurfaceId, jump: boolean): void;
   setAnswer(answer: Answer, jump: boolean): void;
   setScale(scale: Scale): void;
@@ -125,6 +130,8 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   /** Where the sign and the dry mark are now, on their way to the answer, and how fast they're going. */
   const at = { back: 0, dry: 0 };
   const going = { back: 0, dry: 0 };
+  /** The hills as they are, as the heights say they should be, and how much of that the town leaves. */
+  const hills = { now: 0, real: GENTLE, left: 1 };
   let home: Frame | null = null;
   let frame: Frame | null = null;
   let [free, words]: [Free, Words | undefined] = [[0.02, 0.1, 0.98, 0.98], undefined];
@@ -172,7 +179,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   /** Put everything where the land has it now. */
   function arrange(): void {
     if (!cut) return;
-    view = viewFor(block, cut, at.back);
+    view = viewFor(block, cut, at.back, hills.now);
     field.setView(view);
     for (const part of [parts.trees, parts.houses]) part.place(view, season);
     parts.poles.place(block, cut, view, season);
@@ -204,6 +211,11 @@ export function createModel(canvas: HTMLCanvasElement): Model {
         const push = (going[key] + pull * off) * seconds;
         [at[key], going[key]] = [Math.max(0, goal + (off + push) * fade), (going[key] - pull * push) * fade];
       }
+    }
+    const wanted = hills.real * hills.left;
+    if (hills.now !== wanted) {
+      busy = true;
+      hills.now = jump || Math.abs(hills.now - wanted) < 0.004 ? wanted : hills.now + (wanted - hills.now) * (1 - Math.exp(-seconds * 7));
     }
     return busy;
   }
@@ -293,17 +305,27 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     running = (busy || stale) && !asleep && !document.hidden ? requestAnimationFrame(tick) : 0;
   }
 
-  /** Nothing is kept for a board nobody sees: the big pictures leave the graphics chip. */
+  /**
+   * Nothing is kept for a board nobody sees: the big pictures leave the graphics chip. Letting go of them all at once
+   * holds up whatever is moving now, so they go one at a time, once the flight back to the map is over. The canvas keeps
+   * its size: changing that costs two pictures of its own and gives little back.
+   */
+  let letting = 0;
   function sleep(): void {
     asleep = true;
     cancelAnimationFrame(running);
     running = 0;
-    gl.setSize(1, 1, false);
-    lens.resize(2, 2);
+    const parts = lens.shrink();
+    const next = () => {
+      parts.shift()?.();
+      letting = parts.length ? window.setTimeout(next, LET_GO.apart) : 0;
+    };
+    letting = window.setTimeout(next, LET_GO.after);
   }
   function waken(): void {
     if (!asleep) return;
     asleep = false;
+    clearTimeout(letting);
     fitCanvas();
   }
 
@@ -319,7 +341,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
 
   function settleAround(): void {
     if (!cut) return;
-    const { streets, buildings, woods } = tidy(cut, around);
+    const { streets, buildings, woods, town } = tidy(cut, around);
+    // People build where it's flat, and level what isn't.
+    hills.left = 1 - 0.7 * town;
     field.setStreets(streets);
     parts.houses.build(block, cut, buildings, streets);
     const onStreet = (x: number, y: number) => streets.some(({ line }) => line.some((p) => Math.hypot(p.x - x, p.y - y) < p.half + 8));
@@ -341,6 +365,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       block = BLOCKS[shape];
       cut = cutOut(road, shape, leftHand);
       around = next;
+      hills.real = GENTLE;
       ground.setBlock(block);
       board.setBlock(block);
       field.setBlock(block, cut);
@@ -356,6 +381,10 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     setAround(next) {
       around = next;
       settleAround();
+      model.wake();
+    },
+    setHills(share) {
+      hills.real = share;
       model.wake();
     },
     setSurface(id, jump) {
@@ -461,6 +490,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
     },
     dispose() {
       gone = true;
+      clearTimeout(letting);
       cancelAnimationFrame(running);
       document.removeEventListener('visibilitychange', seen);
       for (const part of [...Object.values(parts), field, ground, sign, dryMark, board, lens, studio, small, parked]) part.dispose();

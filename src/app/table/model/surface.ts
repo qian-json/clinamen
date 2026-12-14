@@ -232,7 +232,7 @@ Look lookAt(vec2 p) {
   tar = mix(tar, vec3(0.86, 0.89, 0.91), white * worn * 0.92);
 
   // Side streets see less traffic, so more of the season lies on them.
-  tar = mix(tar, mix(g.road, g.land, 0.3 + 0.16 * snowy), step(0.0, main) * step(h.street, 0.6));
+  tar = mix(tar, mix(g.road, g.land, 0.5 - 0.1 * snowy), step(0.0, main) * step(h.street, 0.6));
 
   // The stretch to slow down on. It comes up gently at the sign and ends crisply where the curve starts.
   float lane = over(-1.45, -abs(h.n)) * smoothstep(-uLane.x - 1.5, -uLane.x + 3.0 + uLane.x * 0.05, road.y) * over(0.0, -road.y) * uLane.y;

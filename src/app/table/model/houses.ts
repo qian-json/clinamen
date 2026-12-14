@@ -4,8 +4,8 @@ import {
 } from 'three';
 import type { Footprint, SideStreet } from './around';
 import { beside, type Cut } from './cut';
-import { SLIM } from './field';
 import { grow, sizeAt, type Growing } from './grow';
+import { SLIM } from './field';
 import { groundHeight } from './land';
 import { dice } from './random';
 import { SEASON_GLSL, type Season } from './season';
@@ -29,12 +29,11 @@ interface House extends Growing {
   wide: number;
   tall: number;
   flat: boolean;
+  /** It stands between you and the road. */
+  front: boolean;
   /** It gives way to a more important neighbour once it's drawn this much bigger than the land. */
   crowded: number;
   wait: number;
-  /** Metres to the nearest side street, and half its width. */
-  street: number;
-  half: number;
 }
 
 export interface Houses {
@@ -93,19 +92,25 @@ export function makeHouses(parent: Group, season: Season): Houses {
         const { n, out } = beside(cut, box.x, box.y);
         const roll = dice(Math.round(box.x * 7 + box.y * 13))();
         const tall = area < 60 ? 2.6 : area < FLAT ? 4 + roll * 1.2 : 6 + roll * 4;
-        return { ...box, n, out, tall, flat: area > FLAT, crowded: Infinity, wait: 0, area, up: 0, wanted: false, ...nearestStreet(box, streets) };
+        const front = block.shape === 'wide' && out.y < -0.5;
+        return { ...box, n, out, front, tall: front ? Math.min(tall, 3) : tall, flat: area > FLAT, crowded: Infinity, wait: 0, area, up: 0, wanted: false };
       });
       // The ones by the road matter most, and big ones more than sheds.
       found.sort((a, b) => Math.abs(a.n) - 2 * Math.sqrt(a.area) - Math.abs(b.n) + 2 * Math.sqrt(b.area));
       const kept: House[] = [];
       for (const house of found) {
         if (kept.length >= MOST) break;
-        const size = Math.hypot(house.long, house.wide) / 2;
-        // Its own walls may not reach the road either.
-        house.crowded = Math.max(0.2, Math.min((Math.abs(house.n) - 5) / size, (house.street - house.half) / (house.wide * 0.45)));
-        for (const near of kept) house.crowded = Math.min(house.crowded, Math.hypot(near.x - house.x, near.y - house.y) / (0.86 * (size + Math.hypot(near.long, near.wide) / 2)));
+        // How much bigger it can be drawn before it touches the road, a street or a neighbour.
+        house.crowded = (Math.abs(house.n) - 6) / reachOf(house, house.out.x, house.out.y);
+        for (const { line } of streets) {
+          for (const p of line) {
+            const far = Math.hypot(p.x - house.x, p.y - house.y);
+            if (far < 40) house.crowded = Math.min(house.crowded, Math.max(0, far - p.half * SLIM) / reachOf(house, (p.x - house.x) / (far || 1), (p.y - house.y) / (far || 1)));
+          }
+        }
+        for (const near of kept) house.crowded = Math.min(house.crowded, touching(house, near));
         house.wait = (kept.length / MOST) * SPREAD;
-        if (house.crowded > 0.95) kept.push(house);
+        if (house.crowded > 0.9) kept.push(house);
       }
       houses = kept;
     },
@@ -115,19 +120,21 @@ export function makeHouses(parent: Group, season: Season): Houses {
       // Toy houses are drawn bigger than the land under them, about as much as the road is.
       const bigger = Math.max(1, (view.lane / view.zoom) ** 0.85);
       for (const house of houses) {
-        const { x, y, n, out, turn, long, wide, tall, flat, crowded, wait } = house;
+        const { x, y, n, out, turn, long, wide, tall, flat, front, crowded, wait } = house;
         const room = roomMade(view, n, other);
         const [bx, by] = [x * view.zoom + view.x + out.x * room, y * view.zoom + view.y + out.y * room];
         const size = view.zoom * bigger;
         const half = (Math.hypot(long, wide) / 2) * size;
         const edge = Math.min(block.width / 2 - Math.abs(bx), block.depth / 2 - Math.abs(by)) - half;
-        house.wanted = age > wait && bigger < crowded * 1.08 && edge > 0.8 && half > 0.7;
+        // Seen from above at this angle, a house hides the ground behind it for a bit more than its own height.
+        const hides = front && pastEdge(view, n, other) - reachOf(house, out.x, out.y) * size < tall * (flat ? 1.5 : 2.2) * size;
+        house.wanted = age > wait && bigger < crowded * 1.12 && edge > 0.8 && half > 0.7 && !hides;
         if (!house.up || edge < 0) continue;
         const grown = sizeAt(house.up);
         const kind = flat ? 1 : 0;
         const i = counts[kind]++;
         const past = pastEdge(view, n, other);
-        spot.position.set(bx, groundHeight(view, x, y, past, now.snowy(bx, by) > 0.5, house.street * view.zoom - house.half * view.lane * SLIM) - 0.15, -by);
+        spot.position.set(bx, groundHeight(view, x, y, past, now.snowy(bx, by) > 0.5) - 0.15, -by);
         spot.rotation.y = turn;
         spot.scale.set(long, tall * 1.15, wide).multiplyScalar(size * grown);
         spot.updateMatrix();
@@ -156,16 +163,19 @@ export function makeHouses(parent: Group, season: Season): Houses {
   };
 }
 
-/** How far the middle of the nearest side street is, and half its width. */
-function nearestStreet({ x, y }: { x: number; y: number }, streets: readonly SideStreet[]): Pick<House, 'street' | 'half'> {
-  let best = { street: 1e3, half: 0 };
-  for (const { line } of streets) {
-    for (const p of line) {
-      const far = Math.hypot(p.x - x, p.y - y);
-      if (far < best.street) best = { street: far, half: p.half };
-    }
+/** How far a house reaches from its middle in some direction. */
+const reachOf = ({ turn, long, wide }: House, x: number, y: number): number =>
+  (Math.abs(x * Math.cos(turn) + y * Math.sin(turn)) * long + Math.abs(y * Math.cos(turn) - x * Math.sin(turn)) * wide) / 2;
+
+/** How many times bigger two houses could be before they touch. The best of the four ways their walls face is the true one. */
+function touching(a: House, b: House): number {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  let most = 0;
+  for (const turn of [a.turn, a.turn + Math.PI / 2, b.turn, b.turn + Math.PI / 2]) {
+    const [x, y] = [Math.cos(turn), Math.sin(turn)];
+    most = Math.max(most, Math.abs(dx * x + dy * y) / (reachOf(a, x, y) + reachOf(b, x, y)));
   }
-  return best;
+  return most;
 }
 
 /** The smallest box around an outline, lined up with its longest wall. */
