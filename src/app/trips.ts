@@ -92,8 +92,13 @@ export function createTrips(options: TripOptions): Trips {
   let busy = false;
   /** Where the map was before it went in. */
   let left: Pose | null = null;
-  /** Every curve opened so far, so Back and Forward find the very same one, sign and all. */
-  const opened = new Map<number, { curve: RealCurve; spot: Spot | null }>();
+  /**
+   * Every curve opened so far and how it was last seen, so Back and Forward find the very same one, sign and all, whatever
+   * the address says. `brought` came by a link or a reload, and the map hasn't heard of it yet.
+   */
+  interface Opened { curve: RealCurve; spot: Spot | null; visit: TableVisit; brought: boolean }
+  const opened = new Map<number, Opened>();
+  const openNow = () => opened.get(page().id ?? 0);
   let newest = Date.now();
   /** What lies ready on the table. */
   let laid: { visit: TableVisit; ready: Promise<void> } | null = null;
@@ -140,6 +145,7 @@ export function createTrips(options: TripOptions): Trips {
         if (want.place !== 'drive') return;
         const visit = { ...want.visit, surface };
         want = here = { place: 'drive', visit };
+        keep(visit);
         switched = { curve: visit.curve, surface };
         history.replaceState(page(), '', addressOf(want));
         options.onSurface(surface);
@@ -174,6 +180,7 @@ export function createTrips(options: TripOptions): Trips {
     const { toMap } = page();
     const state: Page = { toMap: want.place === 'map' ? 1 : toMap && toMap + 1, driving: next.place === 'drive', fromTable: next.place === 'drive', id };
     history.pushState(state, '', addressOf(next));
+    keep(next.visit);
     want = next;
     void settle();
   }
@@ -195,6 +202,10 @@ export function createTrips(options: TripOptions): Trips {
     history.replaceState({}, '', addressOf(want));
     void settle();
   }
+  function keep(visit: TableVisit): void {
+    const one = openNow();
+    if (one) one.visit = visit;
+  }
   /** The hills often come in after a curve was opened, and whoever opens this link should get the same ones. */
   async function sayHills(curve: RealCurve): Promise<void> {
     await keepHills(curve);
@@ -206,6 +217,7 @@ export function createTrips(options: TripOptions): Trips {
     const before = want.visit;
     const visit = { ...before, ...choice };
     want = here = { place: 'table', visit };
+    keep(visit);
     if (laid) laid.visit = visit;
     options.onChoice(choice, before);
     // A turning knob changes many times a second, and browsers only take so many of these.
@@ -215,9 +227,17 @@ export function createTrips(options: TripOptions): Trips {
   function follow(): void {
     clearTimeout(writing);
     const said = readAddress(location.hash, options.choices());
-    if (said) {
-      const curve = opened.get(page().id ?? 0)?.curve ?? said.curve;
-      want = { place: page().driving ? 'drive' : 'table', visit: { ...said, curve, name: curve.name, place: curve.place } };
+    if (said && !openNow()) {
+      // After a reload the pages before and after this one still know it by its old number.
+      const id = page().id ?? ++newest;
+      opened.set(id, { curve: said.curve, spot: null, visit: said, brought: true });
+      history.replaceState({ ...page(), id }, '');
+    }
+    const one = location.hash.length > 1 && openNow();
+    if (one) {
+      const { curve } = one;
+      // Each page in the history has its own speed, road, car and tyres. The curve is the one that's already here.
+      want = { place: page().driving ? 'drive' : 'table', visit: { ...(said ?? one.visit), curve, name: curve.name, place: curve.place } };
       if (want.place === 'table' && switched?.curve === curve) {
         want.visit.surface = switched.surface;
         history.replaceState(page(), '', addressOf(want));
@@ -259,7 +279,9 @@ export function createTrips(options: TripOptions): Trips {
         here = next;
         if (next.place !== 'map') {
           options.onSurface(next.visit.surface);
-          if (next.visit.curve.at && ![...opened.values()].some(({ curve }) => curve === next.visit.curve)) {
+          const one = openNow();
+          if (one?.brought && one.curve === next.visit.curve && one.curve.at) {
+            one.brought = false;
             // The way back goes to this curve, not to where the map happened to be.
             left = null;
             options.onBrought(next.visit.curve);
@@ -404,8 +426,9 @@ export function createTrips(options: TripOptions): Trips {
   }
 
   function open(curve: RealCurve, spot: Spot | null, speed: number): void {
-    opened.set(++newest, { curve, spot });
-    go({ place: 'table', visit: visitTo(curve, speed) }, newest);
+    const visit = visitTo(curve, speed);
+    opened.set(++newest, { curve, spot, visit, brought: false });
+    go({ place: 'table', visit }, newest);
   }
 
   /** On to the next curve with everything as it was on the last one. */
@@ -413,8 +436,9 @@ export function createTrips(options: TripOptions): Trips {
     if (here.place === 'map') return;
     const { surface, car, tyres } = here.visit;
     const curve = openCurve(spot);
-    opened.set(++newest, { curve, spot });
-    go({ place: 'table', visit: { ...visitTo(curve, spot.speed), surface, car, tyres } }, newest);
+    const visit = { ...visitTo(curve, spot.speed), surface, car, tyres };
+    opened.set(++newest, { curve, spot, visit, brought: false });
+    go({ place: 'table', visit }, newest);
   }
 
   const trips: Trips = {

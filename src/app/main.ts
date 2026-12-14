@@ -13,7 +13,7 @@ import { homeLand, homeRoad } from './home/home';
 import type { Pose } from './map/eye';
 import { createLandMap, TILT, type Room } from './map/landMap';
 import { bendsAlong, bendsAround } from './route/around';
-import { createIceCheck } from './route/iceCheck';
+import { createFullCheck, isSure } from './route/fullCheck';
 import { roadsWithCurves } from './route/nearby';
 import { createSpotFinder, NOWHERE, ranked, realCurve, spotFor, type Bend, type Spot } from './route/spots';
 import { isUnpaved } from './route/unpaved';
@@ -143,8 +143,8 @@ const trips = createTrips({
     const left = ranked(spots, map.season).filter((spot) => !passed.includes(spot.curve));
     for (const spot of left) {
       const next = paced ? spotFor(spot, choices, (at) => map.groundAt(at), choices.speed) : spot;
-      // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps.
-      if (next.back[map.season] && next.back[map.season] !== NOWHERE) return next;
+      // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps, or where the table has no answer.
+      if (next.back[map.season] && next.back[map.season] !== NOWHERE && isSure(next, map.season, choices)) return next;
     }
     return null;
   },
@@ -254,7 +254,7 @@ function dress(id: SurfaceId): void {
   dial.value = id;
   map.season = id;
   paintSky();
-  if (landed) checkIce();
+  if (landed) check();
   if (!document.body.classList.contains('away')) air.blow(id);
 }
 
@@ -275,14 +275,23 @@ const finder = createSpotFinder((at) => map.groundAt(at), (found) => {
   if (again) refresh();
   if (found.length === spots.length && found.every((spot, i) => spot === spots[i])) return settled();
   spots = found;
-  if (landed) map.mark(spots);
-  checkIce();
+  mark();
+  check();
   settled();
 });
-const iceCheck = createIceCheck();
-function checkIce(): void {
-  if (map.season !== 'ice') return iceCheck.stop();
-  iceCheck.look(spots, { ...choices }, () => landed && map.mark(spots));
+const fullCheck = createFullCheck();
+function check(): void {
+  hint();
+  fullCheck.look(spots, map.season, { ...choices }, mark);
+}
+function mark(): void {
+  if (!landed) return;
+  map.mark(spots);
+  hint();
+}
+/** It waits until the biggest sign is sure to lead somewhere. */
+function hint(): void {
+  map.hint = !choices.tapped && ranked(spots, map.season)[0]?.sure[map.season] === true;
 }
 function refresh(): void {
   [working, again] = [true, false];
@@ -296,9 +305,9 @@ function refresh(): void {
 let readying = 0;
 function settled(): void {
   clearTimeout(readying);
-  const [first] = ranked(spots, map.season);
-  if (!first) return;
   readying = window.setTimeout(() => {
+    const [first] = ranked(spots, map.season);
+    if (!first) return;
     void air.getReady().then(() => trips.getReady(first));
   }, 2600);
 }
@@ -489,7 +498,6 @@ units.listeners.add(() => {
 });
 addEventListener('resize', refresh);
 
-map.hint = !choices.tapped;
 map.show(roads);
 dress(choices.surface);
 void homeLand().then(({ heights, squares }) => {
@@ -500,7 +508,7 @@ void homeLand().then(({ heights, squares }) => {
     document.body.classList.add('ready');
     setTimeout(() => {
       landed = true;
-      map.mark(spots);
+      mark();
     }, 420);
     // Someone who came by a link is already on their curve. The map waits for them to come back.
     if (trips.away) {

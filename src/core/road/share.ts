@@ -31,10 +31,15 @@ const DEGREE = 1e6;
 const LONGEST_NAME = 48;
 const MOST_POINTS = 400;
 const LONGEST_CODE = 4000;
-/** What a real picked road can look like, with room to spare: metres, metres between points, and radians at one point. */
+/**
+ * What a real picked road can look like, with room to spare: metres, and metres between points. On the inside of a hairpin
+ * the points come close together and the road turns a long way at each, up to so many radians. Past `SHARP` it never turns
+ * sharply back at the next one.
+ */
 const LONGEST_ROAD = 2500;
-const WIDEST_GAP = 12;
-const SHARPEST = 1;
+const [CLOSEST_GAP, WIDEST_GAP] = [0.3, 12];
+const SMALLEST_RADIUS = 0.5;
+const [SHARP, SHARPEST] = [1, 2.2];
 
 /** Keeps names short and plain: no line breaks, hidden characters or text that runs backwards. */
 export function tidyName(text: string, longest = LONGEST_NAME): string {
@@ -158,16 +163,18 @@ function writeCurve(out: Writer, curve: RealCurve, name: string, counted = false
 
 /** True when the points really hold the curve the numbers describe. A link is easy to make up. */
 function isHonest({ points, start, end, radius, angle, left }: RealCurve): boolean {
-  if (radius < 2 || start >= end || end > lengthOf(points) + 1 || lengthOf(points) > LONGEST_ROAD) return false;
+  if (radius < SMALLEST_RADIUS || start >= end || end > lengthOf(points) + 1 || lengthOf(points) > LONGEST_ROAD) return false;
   let along = 0;
   let turned = 0;
   let heading: Point | null = null;
+  let before = 0;
   for (let i = 1; i < points.length; i++) {
     const step = { x: points[i].x - points[i - 1].x, y: points[i].y - points[i - 1].y };
     const gap = Math.hypot(step.x, step.y);
-    if (gap < 1 || gap > WIDEST_GAP) return false;
+    if (gap < CLOSEST_GAP || gap > WIDEST_GAP) return false;
     const bend = heading ? turn(heading.x, heading.y, step.x, step.y) : 0;
-    if (Math.abs(bend) > SHARPEST) return false;
+    if (Math.abs(bend) > SHARPEST || (bend * before < 0 && Math.min(Math.abs(bend), Math.abs(before)) > SHARP / 2 && Math.max(Math.abs(bend), Math.abs(before)) > SHARP)) return false;
+    before = bend;
     // The bend at a point belongs to half the gap on either side, so allow that much at the ends.
     if (along >= start - gap / 2 && along <= end + gap / 2) turned += bend;
     heading = step;

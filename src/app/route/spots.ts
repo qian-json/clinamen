@@ -41,6 +41,8 @@ export interface Spot extends Bend {
   stand: Record<SurfaceId, number>;
   /** Metres before the curve from which slowing down is too late. 0 where holding that speed would work out, and on ice until the simulated car has had a look. */
   late: Record<SurfaceId, number>;
+  /** Whether the table has a full answer for it, once the simulated car has had a look. */
+  sure: Partial<Record<SurfaceId, boolean>>;
   /** The hills under its road are in the answer. */
   grounded: boolean;
 }
@@ -114,7 +116,7 @@ export function spotFor(bend: Bend, { speed: asked, car, tyres }: Driving, groun
   const made = cut(bend);
   addGround(made, ground);
   const road = roadFor(made);
-  const spot: Spot = { road: bend.road, curve: bend.curve, speed, grounded: made.grounded, back: none(), stand: none(), late: none() };
+  const spot: Spot = { road: bend.road, curve: bend.curve, speed, grounded: made.grounded, back: none(), stand: none(), late: none(), sure: {} };
   for (const { id } of SURFACES) {
     const { setup } = questionOf(made.real, { speed, car, tyres }, id);
     let answer: SlowDown = roughSlowDown(road, setup);
@@ -134,10 +136,10 @@ export function spotFor(bend: Bend, { speed: asked, car, tyres }: Driving, groun
 }
 const none = (): Record<SurfaceId, number> => ({ dry: 0, rain: 0, gravel: 0, snow: 0, ice: 0 });
 
-/** What the simulated car is asked about a curve on ice, where the quick answer is too often wrong about when it's too late. */
-export function iceQuestion(spot: Spot, { car, tyres }: Driving): { road: Road; setup: Setup } {
+/** What the simulated car is asked about a curve, the same as on the table. */
+export function fullQuestion(spot: Spot, surface: SurfaceId, { car, tyres }: Driving): { road: Road; setup: Setup } {
   const made = cut(spot);
-  return { road: roadFor(made), setup: questionOf(made.real, { speed: spot.speed, car, tyres }, 'ice').setup };
+  return { road: roadFor(made), setup: questionOf(made.real, { speed: spot.speed, car, tyres }, surface).setup };
 }
 
 /** Less than this, in metres before the curve, and holding that speed only just goes wrong. */
@@ -145,12 +147,13 @@ const BARELY = 3;
 
 /**
  * The ones that matter most first: on a road people really drive that fast, where holding your speed throws you off, and
- * then by how early you'd have to start. Where nothing helps comes after those, and curves that need nothing come last.
+ * then by how early you'd have to start. Where nothing helps comes after those, then the ones the table has no answer for,
+ * and curves that need nothing come last.
  */
 export function ranked(spots: readonly Spot[], surface: SurfaceId): Spot[] {
   const fastest = Math.max(...spots.map(({ speed }) => speed));
   // On ice nearly every curve throws you off, so that says nothing there. One behind another bend tells a longer story than most.
-  const group = ({ back, stand, late, speed }: Spot) => (!stand[surface] ? 0 : back[surface] === NOWHERE ? 1 : 1 + (stand[surface] < back[surface] - 1 ? 0 : 0.5) + (late[surface] > BARELY && surface !== 'ice' ? 1 : 0) + (speed > fastest - 0.1 ? 2 : 0));
+  const group = ({ back, stand, late, sure, speed }: Spot) => (!stand[surface] ? 0 : sure[surface] === false ? 0.5 : back[surface] === NOWHERE ? 1 : 1 + (stand[surface] < back[surface] - 1 ? 0 : 0.5) + (late[surface] > BARELY && surface !== 'ice' ? 1 : 0) + (speed > fastest - 0.1 ? 2 : 0));
   return [...spots].sort((a, b) => group(b) - group(a) || b.stand[surface] - a.stand[surface]);
 }
 

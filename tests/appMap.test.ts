@@ -76,6 +76,14 @@ describe('the signs', () => {
       if (id === 'dry') expect(order.findIndex(({ late }) => late.dry < 1)).toBeGreaterThanOrEqual(order.filter(({ late }) => late.dry > 3).length);
     }
   });
+  it('step down where the table has no answer, but not below the ones that need nothing', () => {
+    const [first, second] = ranked(spots, 'dry');
+    const order = ranked(spots.map((spot) => (spot === first ? { ...spot, sure: { dry: false } } : spot)), 'dry');
+    expect(order[0]).toBe(second);
+    const at = order.findIndex(({ sure }) => sure.dry === false);
+    expect(order.slice(0, at).every(({ stand }) => stand.dry > 0)).toBe(true);
+    expect(order.slice(at + 1).every(({ stand }) => stand.dry === 0)).toBe(true);
+  });
   it('count a bend that two directions share once around a town', () => {
     const around = bendsAround(road.at, [road]);
     for (const a of around) for (const b of around) if (a !== b) expect(gap(a.curve.at, b.curve.at)).toBeGreaterThanOrEqual(70);

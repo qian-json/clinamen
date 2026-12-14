@@ -29,7 +29,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 
 ## Good to know
 
-- The map and the table ask the same question of the same code (`roughSlowDown`), so a sign is as far from its curve on both. The table then lets a simulated car check it. The map only does that where a speed is just barely fine, because there the car sometimes disagrees.
+- The map and the table ask the same question of the same code (`roughSlowDown`), so a sign is as far from its curve on both. The table then lets a simulated car check it. The map only does that where a speed is just barely fine, because there the car sometimes disagrees. In the background it also checks the curves that matter most (`route/fullCheck.ts`). One without a full answer steps down, so neither the biggest sign nor "Next curve" leads to it.
 - A curve is met on its real road (`wholeRoad` in `drive/course.ts`, the same for all three places), at your speed or at the speed people usually drive that kind of road if that's slower. Its hills come from the map's own land. Until those are in, the map assumes a slight way down, so a sign only ever moves closer to its curve.
 - Nothing on the graphics chip has a season baked in. The land keeps its light, heights and cover, and the shader picks colours from a list of five. That's why the dial costs nothing.
 - `map/lift.ts` takes its numbers from `table/model/stand.ts`. How high and how far off the block starts is in `table/model/model.ts` too. If that changes, the land and the block stop lining up.

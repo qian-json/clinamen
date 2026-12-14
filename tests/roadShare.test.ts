@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { builtInCurve, builtInCurves } from '../src/core/road/builtIn';
 import { lengthOf, onMap, toRoad, type RealCurve } from '../src/core/road/realCurve';
+import { cutCurve } from '../src/core/road/pick';
+import { roadFromLine } from '../src/app/route/wholeRoad';
 import { decodeShare, encodeShare, packCurve, tidyName, unpackCurve } from '../src/core/road/share';
 
 const loveland = builtInCurve('loveland-pass')!;
@@ -110,5 +112,35 @@ describe('share links', () => {
     expect(tidyName('  Sam\n‮evil  ', 20)).toBe('Sam evil');
     expect(tidyName('x'.repeat(99), 20)).toHaveLength(20);
     expect(decodeShare(encodeShare({ road: { ...picked, name: '\n\n' }, speed: 15, grip: 0.1 }))!.road).toMatchObject({ name: 'Unnamed road' });
+  });
+
+  it('brings back every curve of a road like the Stelvio, however tight', () => {
+    let tried = 0;
+    for (let radius = 2.5; radius < 40; radius *= 1.25) {
+      // Up and up in hairpins, one way and the other, the way maps draw them.
+      const points = [{ x: 0, y: 0 }, { x: 120, y: 0 }];
+      for (let i = 0, heading = 0; i < 5; i++) {
+        const way = i % 2 ? -1 : 1, turned = (150 + i * 8) * (Math.PI / 180), steps = Math.max(4, Math.ceil((radius * turned) / 4));
+        for (let k = 0; k < steps; k++) {
+          heading += (way * turned) / steps;
+          const { x, y } = points[points.length - 1], far = (radius * turned) / steps;
+          points.push({ x: x + far * Math.cos(heading), y: y + far * Math.sin(heading) });
+        }
+        const { x, y } = points[points.length - 1];
+        points.push({ x: x + 110 * Math.cos(heading), y: y + 110 * Math.sin(heading) });
+      }
+      const at = { lat: 46.5297, lon: 10.4518 };
+      const road = roadFromLine(points, { name: 'Stelvio', place: '', ref: '', kind: 'secondary', at });
+      for (const trap of road.curves) {
+        const cut = cutCurve(road, trap), curve: RealCurve = { ...cut, heights: cut.points.map((_, i) => Math.round(i * 2.3) * 0.1) };
+        const back = decodeShare(encodeShare({ road: curve, speed: 13.4, grip: 0.8 }))?.road as RealCurve | undefined;
+        expect(back, `${curve.radius} m, ${curve.angle} degrees`).toBeDefined();
+        expect(back!.points).toEqual(curve.points);
+        expect(back!.heights).toEqual(curve.heights);
+        expect(back).toMatchObject({ start: curve.start, end: curve.end, radius: curve.radius, angle: curve.angle, left: curve.left });
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(40);
   });
 });
