@@ -1,6 +1,6 @@
 /** Where the map's camera is. Everything is measured from the spot it looks at, so numbers stay small anywhere on Earth. */
 import { PerspectiveCamera, Vector3 } from 'three';
-import { metresPerUnit, toLatLon, toUnits, type LatLon, type Point } from '../../core/road/geo';
+import { metresPerUnit, toLatLon, type Point } from '../../core/road/geo';
 
 const TURN = Math.PI / 180;
 /** Metres per CSS pixel at zoom 0 on the equator, the same zoom levels other web maps use. */
@@ -92,6 +92,18 @@ export class Eye {
     out.y = (0.5 - ray.y * 0.5) * this.height;
   }
 
+  /**
+   * Can a square of ground be in view, going by its middle in metres east and south, and its side? The view is narrow close by
+   * and wide far off, so a box around it has a lot in its near corners that nobody sees.
+   */
+  sees(east: number, south: number, side: number): boolean {
+    const { distance, tilt, bearing, fov } = this.pose;
+    const [turn, lean, around] = [bearing * TURN, tilt * TURN, side * Math.SQRT1_2];
+    const ahead = Math.max(0, east * Math.sin(turn) - south * Math.cos(turn) + Math.sin(lean) * distance + around);
+    const aside = Math.abs(east * Math.cos(turn) + south * Math.sin(turn));
+    return aside < Math.tan((fov / 2) * TURN) * (this.width / this.height) * Math.hypot(ahead, Math.cos(lean) * distance) + around;
+  }
+
   /** Keeps whatever is under one pixel under another one, as if the land were being dragged. */
   drag(fromX: number, fromY: number, toX: number, toY: number): void {
     // Near the top of the picture a pixel covers a lot of land, so grab no farther up than this.
@@ -114,10 +126,6 @@ export class Eye {
     const held = this.groundAt(px, Math.max(this.height * 0.14, py));
     this.pose.distance *= by;
     if (held) this.shift(held.x * (1 - by), held.y * (1 - by));
-  }
-
-  lookAt(at: LatLon): void {
-    Object.assign(this.pose, toUnits(at));
   }
 }
 

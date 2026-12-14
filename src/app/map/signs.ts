@@ -1,0 +1,145 @@
+/**
+ * The yellow signs. Each stands where you'd start to slow down for its curve, and the farther back that is, the bigger it
+ * is. A curve that needs nothing on this road has a small white one. Real buttons, so keys and screen readers work.
+ */
+import { keepsLeft } from '../../core/road/leftHand';
+import type { SurfaceId } from '../../core/sim/surfaces';
+import { arrowFor, arrowPath } from '../route/shape';
+import type { Spot } from '../route/spots';
+import { placeAt, stretch } from '../route/wholeRoad';
+import { distance } from '../units';
+import { el } from '../ui/dom';
+import type { Eye } from './eye';
+import type { Box } from './labels';
+import type { Walker } from './walkers';
+
+interface Standing {
+  button: HTMLButtonElement;
+  walker: Walker;
+  size: number;
+  /** 1 on the right of the road, -1 where people drive on the left. */
+  side: 1 | -1;
+  up: boolean;
+}
+
+/** How wide the drawing is, in pixels, before it's made bigger or smaller. */
+const SIDE = 44;
+/** Pixels from the middle of the road to the foot of the pole. */
+const BESIDE = 7;
+/** Metres back at which a sign is smallest and biggest. */
+const [NEAR, FAR] = [40, 340];
+
+export interface Signs {
+  readonly element: HTMLElement;
+  set(walkers: readonly Walker[], surface: SurfaceId): void;
+  /** `covered` is where the page lies over the map. No sign stands there. */
+  update(eye: Eye, heightAt: (x: number, y: number) => number, covered: readonly Box[]): void;
+  /** Where signs stand right now, so names can keep clear. */
+  readonly boxes: readonly Box[];
+  hide(hidden: boolean): void;
+  /** Puts the keyboard on this curve's sign. False when it isn't up. */
+  focus(spot: Spot): boolean;
+}
+
+/** `near` hears when a mouse rests on a sign, or the keyboard reaches one. */
+export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => void): Signs {
+  const element = el('div', { class: 'signs' });
+  const standing = new Map<Spot['curve'], Standing>();
+  let order: Standing[] = [];
+  let boxes: Box[] = [];
+  const [foot, ahead] = [{ x: 0, y: 0, w: 0 }, { x: 0, y: 0, w: 0 }];
+
+  return {
+    element,
+    get boxes() {
+      return boxes;
+    },
+    hide(hidden) {
+      element.classList.toggle('gone', hidden);
+      element.inert = hidden;
+    },
+    focus(spot) {
+      const sign = standing.get(spot.curve);
+      if (!sign?.up) return false;
+      sign.button.focus({ preventScroll: true });
+      return true;
+    },
+    set(walkers, surface) {
+      const wanted = new Set(walkers.map(({ spot }) => spot.curve));
+      for (const [curve, sign] of standing) {
+        if (wanted.has(curve)) continue;
+        sign.button.remove();
+        standing.delete(curve);
+      }
+      const most = Math.max(...walkers.map(({ goal }) => goal));
+      for (const walker of walkers) {
+        const { spot, goal } = walker;
+        let sign = standing.get(spot.curve);
+        if (!sign) {
+          const button = el('button', { class: 'sign', type: 'button' });
+          button.inert = true;
+          button.innerHTML = signSvg(spot);
+          const made: Standing = { button, walker, size: 1, side: keepsLeft(spot.curve.at) ? -1 : 1, up: false };
+          button.addEventListener('click', () => choose(made.walker.spot));
+          let resting = 0;
+          const rest = () => (resting = window.setTimeout(() => near(made.walker.spot), 90));
+          for (const type of ['pointerenter', 'focus']) button.addEventListener(type, rest);
+          for (const type of ['pointerleave', 'blur']) button.addEventListener(type, () => clearTimeout(resting));
+          standing.set(spot.curve, (sign = made));
+          // New ones come up one after another, in the order you'd pass them.
+          button.style.setProperty('--late', `${Math.min(700, standing.size * 22)}ms`);
+          setTimeout(() => button.style.removeProperty('--late'), 1400);
+          element.append(button);
+        }
+        const share = Math.max(0, Math.min(1, (goal - NEAR) / (FAR - NEAR)));
+        sign.walker = walker;
+        sign.size = goal ? (0.8 + 0.6 * share) * (goal === most ? 1.45 : 1) : 0.58;
+        sign.button.style.setProperty('--size', sign.size.toFixed(3));
+        sign.button.classList.toggle('fine', !goal);
+        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${goal ? `Start slowing ${distance(goal)} before` : 'Fine'} on ${surface}.`);
+      }
+      // Signs that matter most get their place first.
+      order = [...standing.values()].sort((a, b) => b.walker.goal - a.walker.goal);
+    },
+    update(eye, heightAt, covered) {
+      boxes = [];
+      const spot = (s: number, out: typeof foot, { road, curve }: Spot) => {
+        const { x, y } = placeAt(road, curve.forward, s);
+        eye.toPage(x, y, heightAt(x, y), out);
+      };
+      for (const sign of order) {
+        const { walker: { spot: one, now }, size, side } = sign;
+        spot(one.curve.start - now, foot, one);
+        spot(one.curve.start - now + 12, ahead, one);
+        const long = Math.hypot(ahead.x - foot.x, ahead.y - foot.y) || 1;
+        // Beside the road, on the side you drive on.
+        const [x, y] = [foot.x - ((ahead.y - foot.y) / long) * BESIDE * side, foot.y + ((ahead.x - foot.x) / long) * BESIDE * 0.6 * side];
+        const [half, high] = [(SIDE * size) / 2, SIDE * size * 1.3];
+        const box: Box = [x - half, y - high, x + half, y];
+        const inView = foot.w > 0 && box[2] > 0 && box[0] < eye.width && box[3] > 0 && box[1] < eye.height;
+        // They may overlap a little. More than that and the lesser one stays down.
+        const up = inView && !boxes.some((b) => over(box, b)) && !covered.some((b) => over(box, b));
+        if (up) boxes.push(box);
+        if (up !== sign.up) {
+          sign.up = up;
+          sign.button.classList.toggle('up', up);
+          sign.button.inert = !up;
+        }
+        if (!inView) continue;
+        sign.button.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        sign.button.style.zIndex = `${Math.round(y)}`;
+      }
+    },
+  };
+}
+
+const over = (a: Box, b: Box) => a[0] + 5 < b[2] && a[2] - 5 > b[0] && a[1] + 5 < b[3] && a[3] - 5 > b[1];
+
+/** A diamond with the curve's own shape on it, on a pole that ends at the bottom of the drawing. */
+function signSvg({ road, curve: { start, end, forward } }: Spot): string {
+  const lead = Math.max(22, Math.min(70, (end - start) * 0.45));
+  const arrow = arrowFor(stretch(road, forward, start - lead, end + lead * 0.55));
+  const tip = arrow.line[arrow.line.length - 1];
+  const turn = (arrow.heading * 180) / Math.PI;
+  return `<svg viewBox="0 0 100 130" aria-hidden="true"><path d="M50 84V130" class="pole"/><rect x="17" y="17" width="66" height="66" rx="7" transform="rotate(45 50 50)" class="back"/><rect x="21.500" y="21.500" width="57" height="57" rx="4" transform="rotate(45 50 50)" class="rim"/><path d="${arrowPath(arrow, 18, 50)}" class="way"/><path d="M13 0L-5 -11L-5 11Z" transform="translate(${(50 + tip.x * 18).toFixed(1)} ${(50 + tip.y * 18).toFixed(1)}) rotate(${turn.toFixed(1)})" class="tip"/></svg>`;
+}

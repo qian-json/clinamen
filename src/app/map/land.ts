@@ -1,18 +1,17 @@
-/** The snowy land under the map: two levels of detail, the finer one fading in over the coarser one. */
-import { BufferAttribute, BufferGeometry, Color, GLSL3, Mesh, RawShaderMaterial, Vector2, Vector3, Vector4, type WebGLRenderer } from 'three';
+/** The land under the map: two levels of detail, the finer one fading in over the coarser one. */
+import { BufferAttribute, BufferGeometry, GLSL3, Mesh, RawShaderMaterial, Vector2, Vector3, Vector4, type IUniform, type WebGLRenderer } from 'three';
 import { TILE_UNITS } from '../../core/road/geo';
-import { loadTile, type MapTile } from '../../core/road/tiles';
+import type { MapTile } from '../../core/road/tiles';
+import { coverOf, loadCover } from './cover';
 import type { Eye } from './eye';
 import { DEEPEST, loadHeights, SIDE } from './heights';
 import { Sheet, type Square } from './sheet';
-import { groundShader } from './snowShader';
+import { groundShader } from './landShader';
 
 /** Points along each side of the ground mesh. */
 const MESH = { fine: 320, light: 200 };
-/** Side of the picture that says where water and woods are. */
-const COVER = 256;
 /** How much taller mountains are drawn than they are. */
-export const LIFT = 1.25;
+const LIFT = 1.25;
 
 /** The patch of ground in view, in metres: its middle from the spot looked at, its longer side, and both sides. */
 export interface Reach { x: number; y: number; width: number; across: number; deep: number }
@@ -21,6 +20,8 @@ export interface Land {
   readonly mesh: Mesh;
   /** The numbers every other layer needs to sit on the ground. Shared objects, so they're always current. */
   readonly uniforms: Record<string, { value: unknown }>;
+  /** Toward the sun, on the flat: east and south. */
+  readonly sun: IUniform<Vector2>;
   /** Share of the squares in view that are ready, 0 to 1. */
   readonly ready: number;
   /** Squares kept with the page, so they never need the network. */
@@ -29,17 +30,18 @@ export interface Land {
   update(eye: Eye, now: number, reach: Reach): boolean;
   /** Height as drawn, in metres. */
   heightAt(x: number, y: number): number;
-  /** The land as it is: height above the sea, or null where it hasn't arrived, and how wooded it is. */
-  readonly real: { height(x: number, y: number): number | null; woods(x: number, y: number): number };
   /** False while flying past, when squares would come too late to be seen. */
   mayAsk: boolean;
   /** 1 is the land as it is, 0 is flat. */
   flatten(lift: number): void;
 }
 
-export function createLand(renderer: WebGLRenderer, light: boolean, changed: () => void): Land {
+/** About where trees stop growing, in metres. High near the equator and down to the sea in the far north. */
+const treeline = (lat: number): number => Math.max(0, Math.min(4000, 3500 - (Math.abs(lat) - 40) * 115));
+
+export function createLand(renderer: WebGLRenderer, light: boolean, season: Record<string, IUniform>, changed: () => void): Land {
   const across = light ? 5 : 6;
-  const make = () => new Sheet(renderer, across, light ? 256 : 512, COVER);
+  const make = () => new Sheet(renderer, across, light ? 256 : 512);
   let [under, over] = [make(), make()];
   const stocked = new Map<string, Square>();
   let stockZoom = -1;
@@ -48,30 +50,35 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
   /** Height to draw land at until it arrives: that of the spot being looked at, so it never towers over the rest. */
   let blank = 0;
   let ready = 0;
+  let scale = 1;
+  let [facing, lately, still] = [NaN, 0, 0];
 
   const uniforms: Record<string, { value: unknown }> = {
     uHeights0: { value: null }, uHeights1: { value: null }, uShown0: { value: null }, uShown1: { value: null },
-    uPicture0: { value: null }, uPicture1: { value: null },
+    uPicture0: { value: null }, uPicture1: { value: null }, uCover0: { value: null }, uCover1: { value: null },
     uBlock0: { value: new Vector4() }, uBlock1: { value: new Vector4() }, uCorner0: { value: new Vector3() }, uCorner1: { value: new Vector3() },
     uBase: { value: 0 }, uBlank: { value: 0 }, uLift: { value: LIFT }, uDistance: { value: 1 },
   };
+  const sun = { value: new Vector2(-0.82, -0.57).normalize() };
   const own = {
-    uGrid: { value: new Vector3() }, uTrees: { value: new Vector3(40, 0, 0) }, uTreeHome: { value: new Vector2() }, uUp: { value: new Vector2(1, 0) },
-    uHaze: { value: new Color().setRGB(0.91, 0.94, 0.975) }, uHazeStart: { value: 1.7 },
+    uSun: sun,
+    uGrid: { value: new Vector3() }, uTrees: { value: new Vector4(40, 0, 1, 1) }, uTreeHome: { value: new Vector2() }, uFacing: { value: new Vector2(1, 0) }, uLevel: { value: new Vector2(1, 0) }, uHome: { value: new Vector2() },
+    uTreeline: { value: 3500 }, uEye: { value: new Vector3() },
   };
 
   const side = light ? MESH.light : MESH.fine;
-  const mesh = new Mesh(flatGrid(side), new RawShaderMaterial({ glslVersion: GLSL3, ...groundShader, uniforms: { ...uniforms, ...own } }));
+  const mesh = new Mesh(flatGrid(side), new RawShaderMaterial({ glslVersion: GLSL3, ...groundShader, uniforms: { ...season, ...uniforms, ...own } }));
   mesh.frustumCulled = false;
 
-  /** Squares of a sheet that the middle part of the view touches. `part` of 1 is all of it. */
+  /** Squares of a sheet that can be seen. `part` of 1 is the whole view, less is only the middle of it. */
   function inView(sheet: Sheet, eye: Eye, reach: Reach, part: number): string[] {
     const size = TILE_UNITS * 2 ** (14 - sheet.zoom);
     const metres = size * eye.unit;
     return sheet.wanted().filter((key) => {
       const [, column, row] = key.split('/').map(Number);
       const [x, y] = [((column + 0.5) * size - eye.pose.x) * eye.unit - reach.x, ((row + 0.5) * size - eye.pose.y) * eye.unit - reach.y];
-      return Math.abs(x) < (reach.across * part + metres) / 2 && Math.abs(y) < (reach.deep * part + metres) / 2;
+      if (Math.abs(x) > (reach.across * part + metres) / 2 || Math.abs(y) > (reach.deep * part + metres) / 2) return false;
+      return eye.sees(x + reach.x, y + reach.y, metres);
     });
   }
 
@@ -87,10 +94,10 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
       // Asked for now. If it fails, leave the server alone for a while.
       asked.set(key, Date.now() + 15_000);
       const [zoom, column, row] = key.split('/').map(Number);
-      Promise.all([loadHeights(zoom, column, row), loadTile(zoom, column, row).catch(() => null)]).then(
-        ([heights, tile]) => {
+      Promise.all([loadHeights(zoom, column, row), loadCover(zoom, column, row)]).then(
+        ([heights, cover]) => {
           asked.delete(key);
-          const square = { heights, cover: drawCover(tile, column, row, zoom) };
+          const square = { heights, cover };
           for (const each of [under, over]) if (each.zoom === zoom) each.add(key, square, performance.now());
           changed();
         },
@@ -109,14 +116,15 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
     const perMetre = SIDE / (size * eye.unit);
     uniforms[`uHeights${i}`].value = sheet.heights;
     uniforms[`uShown${i}`].value = sheet.shown;
-    uniforms[`uPicture${i}`].value = sheet.picture.texture;
+    uniforms[`uPicture${i}`].value = sheet.light.texture;
+    uniforms[`uCover${i}`].value = sheet.cover;
     (uniforms[`uBlock${i}`].value as Vector4).set((eye.pose.x / size - sheet.column) * SIDE, (eye.pose.y / size - sheet.row) * SIDE, perMetre, across * SIDE);
     const wrap = (n: number) => ((n % across) + across) % across;
     (uniforms[`uCorner${i}`].value as Vector3).set(wrap(sheet.column), wrap(sheet.row), across);
   }
 
   const land: Land = {
-    mesh, uniforms, mayAsk: true,
+    mesh, uniforms, sun, mayAsk: false,
     get ready() {
       return ready;
     },
@@ -124,7 +132,7 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
       for (const tile of squares) {
         const key = `${tile.zoom}/${tile.column}/${tile.row}`;
         const data = heights.get(key);
-        if (data) stocked.set(key, { heights: data, cover: drawCover(tile, tile.column, tile.row, tile.zoom) });
+        if (data) stocked.set(key, { heights: data, cover: coverOf(tile) });
         stockZoom = tile.zoom;
       }
       changed();
@@ -136,7 +144,7 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
       const inStock = stocked.has(keyAt(eye, stockZoom));
       // The squares that came with the page are good enough one level further out, and a good way in.
       const wanted = inStock && (ideal === stockZoom - 1 || (ideal > stockZoom && eye.zoom < 14.4)) ? stockZoom : ideal;
-      if (over.zoom !== wanted && (over.zoom < 0 || wanted === stockZoom || Math.abs(eye.zoom - Math.log2(squarePixels / 256) - over.zoom - 0.5) > 0.62)) {
+      if (over.zoom !== wanted && (over.zoom < 0 || wanted === stockZoom || Math.abs(eye.zoom - Math.log2(squarePixels / 256) - over.zoom - 0.5) > 0.85)) {
         if (ready > 0.5 || under.zoom < 0) [under, over] = [over, under];
         over.aim(wanted, -100, -100);
       }
@@ -171,21 +179,33 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
       const [gx, gy] = [(eye.pose.x * eye.unit) % step, (eye.pose.y * eye.unit) % step];
       own.uGrid.value.set(Math.round(reach.x / step) * step - gx, Math.round(reach.y / step) * step - gy, step);
 
-      // Trees keep about the same size on screen. Two sizes blend, so zooming never makes them jump.
-      const tree = Math.log2(eye.metresPerPixel * 9.5);
+      // Trees keep about the same size on screen. Two sizes blend, so zooming never makes them jump. Seen from a low angle the
+      // ground is squeezed, so there the cells are taller.
+      const tree = Math.log2(eye.metresPerPixel * 12);
       const whole = 2 ** Math.ceil(tree);
-      own.uTrees.value.set(whole, 1 - (tree - Math.floor(tree) || 1), 0);
-      const turned = (eye.pose.bearing * Math.PI) / 180;
-      own.uUp.value.set(Math.cos(turned), Math.sin(turned));
-      own.uTreeHome.value.set(((eye.pose.x * eye.unit) / whole) % 4096, ((eye.pose.y * eye.unit) / whole) % 4096);
-      return painting || fading;
-    },
-    real: {
-      height: (x, y) => over.heightAt(x, y) ?? under.heightAt(x, y),
-      woods: (x, y) => over.woodsAt(x, y) ?? under.woodsAt(x, y) ?? 0,
+      // Once the view has turned, the rows do too. Nobody should see that, so the woods go soft for a moment.
+      const { bearing, tilt } = eye.pose;
+      if (Number.isNaN(facing)) facing = bearing;
+      const steady = bearing === lately;
+      lately = bearing;
+      if (bearing === facing || !steady) still = Math.min(1, still + 0.1);
+      else if ((still -= 0.2) <= 0) [facing, still] = [bearing, 0];
+      own.uTrees.value.set(whole, 1 - (tree - Math.floor(tree) || 1), Math.max(0.3, Math.cos((tilt * Math.PI) / 180) * 1.2), still);
+      const [cos, sin] = [Math.cos((facing * Math.PI) / 180), Math.sin((facing * Math.PI) / 180)];
+      own.uFacing.value.set(cos, sin);
+      const turned = ((bearing - facing) * Math.PI) / 180;
+      own.uLevel.value.set(Math.cos(turned), Math.sin(turned) * own.uTrees.value.z).normalize();
+      // Metres per unit change a little on the way north. Counted from here with a fixed size, the woods would slide sideways.
+      if (Math.abs(eye.unit / scale - 1) > 0.04) scale = eye.unit;
+      const [x, y] = [eye.pose.x * scale, eye.pose.y * scale];
+      own.uTreeHome.value.set(((x * cos + y * sin) / whole) % 4096, ((y * cos - x * sin) / whole) % 4096);
+      own.uHome.value.set(x % 65536, y % 65536);
+      own.uTreeline.value = treeline(eye.lat);
+      own.uEye.value.copy(eye.camera.position).setY(eye.camera.position.y - eye.ground);
+      return painting || fading || still < 1 || facing !== bearing;
     },
     heightAt(x, y) {
-      const real = land.real.height(x, y) ?? blank;
+      const real = over.heightAt(x, y) ?? under.heightAt(x, y) ?? blank;
       const from = base ?? 0;
       return from + (real - from) * (uniforms.uLift.value as number);
     },
@@ -194,35 +214,6 @@ export function createLand(renderer: WebGLRenderer, light: boolean, changed: () 
     },
   };
   return land;
-}
-
-/** Water and woods as soft shapes the painter can read. */
-function drawCover(tile: MapTile | null, column: number, row: number, zoom: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = COVER;
-  const pen = canvas.getContext('2d', { willReadFrequently: true })!;
-  pen.fillStyle = '#000';
-  pen.fillRect(0, 0, COVER, COVER);
-  if (!tile) return canvas;
-  const size = TILE_UNITS * 2 ** (14 - zoom);
-  const scale = COVER / size;
-  pen.globalCompositeOperation = 'lighter';
-  for (const [areas, colour] of [[tile.water, '#f00'], [tile.woods, '#0f0']] as const) {
-    pen.fillStyle = colour;
-    for (const rings of areas) {
-      pen.beginPath();
-      for (const ring of rings) {
-        for (let i = 0; i < ring.length; i += 2) {
-          const [x, y] = [(ring[i] - column * size) * scale, (ring[i + 1] - row * size) * scale];
-          if (i) pen.lineTo(x, y);
-          else pen.moveTo(x, y);
-        }
-        pen.closePath();
-      }
-      pen.fill('evenodd');
-    }
-  }
-  return canvas;
 }
 
 /** A flat grid of `side` by `side` points, centred on 0, 0, one unit apart. */

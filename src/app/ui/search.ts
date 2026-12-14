@@ -3,41 +3,45 @@ import { typeAhead, type Place } from '../../core/road/places';
 import type { LatLon } from '../../core/road/geo';
 import { button, el, icon } from './dom';
 
-/** Something to pick before anything is typed. */
-export interface Idea {
-  name: string;
-  detail: string;
-  /** Its yellow sign, as svg. */
-  sign: string;
-  choose(): void;
-}
-
 export interface SearchOptions {
-  ideas: readonly Idea[];
+  /** Roads to try, for someone who hasn't typed anything. */
+  ideas: readonly Place[];
   near(): LatLon;
   onPlace(place: Place): void;
 }
 
 export interface Search {
   readonly element: HTMLElement;
+  /** One short line under the box, with an optional credit after it. An empty one goes away. */
+  say(text: string, credit?: Node): void;
+  /** What the line says now. */
+  readonly saying: string;
+  /** The magnifying glass looks around. */
+  busy: boolean;
+  clear(): void;
 }
 
 export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   const input = el('input', {
-    type: 'search', id: 'town', placeholder: 'Town, street or pass', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'search',
-    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'places', 'aria-autocomplete': 'list', 'aria-label': 'Find your road. Type a town, a street or a pass.',
+    type: 'search', id: 'town', placeholder: 'Your town or street', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'search',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'places', 'aria-autocomplete': 'list', 'aria-label': 'Find your road. Type a town or a street.',
   });
   const list = el('ul', { id: 'places', class: 'places', role: 'listbox', 'aria-label': 'Places' });
-  const note = el('p', { class: 'search-note', role: 'status' });
-  const clear = button(icon('close'), 'search-clear', () => {
+  const note = el('p', { class: 'note', role: 'status' });
+  const empty = () => {
+    ahead.stop();
     input.value = '';
-    element.classList.remove('filled');
-    show(ideas);
+    element.classList.remove('filled', 'busy');
+    say('');
+    show([]);
+  };
+  const clear = button(icon('close'), 'search-clear', () => {
+    empty();
     input.focus();
   }, 'Clear');
   const form = el('form', { class: 'search', role: 'search' }, icon('search'), input, clear);
-  const element = el('div', 'search-box', form, list, note);
-  let found: readonly (Place | Idea)[] = [];
+  const element = el('div', 'search-box', form, note, list);
+  let found: readonly Place[] = [];
   let marked = -1;
   /** The text the places in the list were found for. */
   let foundFor = '';
@@ -51,32 +55,29 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
       show(foundFor ? places : ideas);
       if (hurried && places.length) return choose(0);
       hurried = false;
-      note.textContent = !places.length && text.trim().length > 2 ? `Nothing found for "${text.trim()}". Try the town name.` : '';
+      say(!places.length && text.trim().length > 2 ? `Can’t find “${text.trim()}”. Try the town.` : '');
     },
     (error) => {
       hurried = false;
       element.classList.remove('busy');
-      note.textContent = '';
       // Without the map there are still the roads that came with the page.
-      show(ideas, error.message);
+      show(ideas);
+      say(error.message);
     },
   );
 
-  const isIdea = (one: Place | Idea): one is Idea => 'choose' in one;
+  const say = (text: string, credit?: Node) => note.replaceChildren(...(text ? [text, ...(credit ? [' ', credit] : [])] : []));
 
-  function show(places: readonly (Place | Idea)[], head = 'Or try a road we already have'): void {
+  function show(places: readonly Place[]): void {
     found = places;
-    const own = places.length > 0 && isIdea(places[0]);
-    list.classList.toggle('ideas', own);
     marked = -1;
     const rows = places.map((place, i) => {
       const item = el('li', { role: 'option', id: `place-${i}`, 'aria-selected': 'false' }, el('b', '', place.name), el('span', '', place.detail));
-      if (isIdea(place)) item.insertAdjacentHTML('afterbegin', place.sign);
       item.addEventListener('pointerdown', (event) => event.preventDefault());
       item.addEventListener('click', () => choose(i));
       return item;
     });
-    list.replaceChildren(...(own ? [el('li', { class: 'ideas-head', role: 'presentation' }, head)] : []), ...rows);
+    list.replaceChildren(...rows);
     input.setAttribute('aria-expanded', `${places.length > 0}`);
     input.removeAttribute('aria-activedescendant');
   }
@@ -92,18 +93,17 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     const place = found[i];
     hurried = false;
     if (!place) return;
-    input.value = isIdea(place) ? '' : place.name;
-    element.classList.toggle('filled', input.value !== '');
+    input.value = place.name;
+    element.classList.add('filled');
     show([]);
     input.blur();
-    note.textContent = '';
-    if (isIdea(place)) place.choose();
-    else onPlace(place);
+    say('');
+    onPlace(place);
   }
 
   input.addEventListener('input', () => {
     hurried = false;
-    note.textContent = '';
+    say('');
     element.classList.toggle('busy', input.value.trim().length > 2);
     element.classList.toggle('filled', input.value !== '');
     ahead.input(input.value, near());
@@ -114,7 +114,10 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   input.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown') mark(marked + 1);
     else if (event.key === 'ArrowUp') mark(marked - 1);
-    else if (event.key === 'Escape') show([]);
+    else if (event.key === 'Escape') {
+      show([]);
+      input.blur();
+    }
     else return;
     event.preventDefault();
   });
@@ -128,9 +131,20 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     show([]);
     if (text === foundFor || !element.classList.contains('busy')) ahead.input(text, near());
     element.classList.add('busy');
-    note.textContent = `Looking for "${text}"`;
+    say(`Looking for “${text}”`);
   });
   input.addEventListener('blur', () => setTimeout(() => show([]), 150));
 
-  return { element };
+  return {
+    element, say, clear: empty,
+    get saying() {
+      return note.textContent ?? '';
+    },
+    get busy() {
+      return element.classList.contains('busy');
+    },
+    set busy(busy) {
+      element.classList.toggle('busy', busy);
+    },
+  };
 }

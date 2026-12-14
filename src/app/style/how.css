@@ -1,0 +1,12 @@
+.how { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 34px 40px 36px; border: 0; border-radius: 20px; overflow: auto; overscroll-behavior: contain; color: var(--ink); background: var(--lacquer); box-shadow: 0 30px 80px -20px rgb(20 33 43 / 0.7); user-select: text; -webkit-user-select: text; }
+.how[open] { animation: rise 0.4s var(--out); }
+.how::backdrop { background: rgb(20 33 43 / 0.35); }
+@keyframes rise { from { transform: translateY(30px); opacity: 0; } }
+.how-close { position: sticky; float: right; top: 0; margin: -8px -14px 0 8px; background: var(--lacquer); }
+.how h2 { margin-bottom: 16px; font-weight: 850; font-size: 34px; line-height: 1.05; letter-spacing: -0.03em; }
+.how p { margin-bottom: 12px; line-height: 1.45; text-wrap: pretty; }
+.how-model { font-weight: 750; }
+.how .link { min-height: 44px; }
+.how h3 { margin: 14px 0 8px; padding-top: 18px; border-top: 2px solid #d3dde5; font-weight: 800; font-size: 18px; }
+.how ul { padding: 0; list-style: none; display: grid; gap: 7px; font-size: 14px; line-height: 1.35; }
+@media (max-width: 760px) { .how { padding: 24px 22px 30px; } .how-close { margin-right: -10px; } .how h2 { font-size: 30px; } }

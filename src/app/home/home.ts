@@ -1,15 +1,16 @@
 /**
- * The place the map opens on: Loveland Pass in Colorado, kept with the page so the first view needs no
- * network. Heights, roads, woods and lakes, and the whole of US 6 over the pass.
+ * The place the map opens on: Loveland Pass in Colorado. It comes with the page, so the first view asks nobody else for
+ * anything. US 6 over the pass is in the code. The land around it is two files that load beside it.
  */
-import { TILE_UNITS, type LatLon, type Point } from '../../core/road/geo';
+import { TILE_UNITS, type Point } from '../../core/road/geo';
 import { ROAD_KINDS, type MapTile, type RoadKind } from '../../core/road/tiles';
 import { pixels, SIDE } from '../map/heights';
 import { roadFromLine, type WholeRoad } from '../route/wholeRoad';
-import data from './home.json';
 import heightPicture from './heights.webp';
+import landFile from './land.json?url';
+import road from './road.json';
 
-interface Stored {
+interface StoredLand {
   zoom: number;
   squares: {
     column: number;
@@ -19,12 +20,23 @@ interface Stored {
     woods: number[][];
     places: [string, number, number, number][];
   }[];
-  route: { name: string; place: string; ref: string; kind: string; at: LatLon; path: number[] };
   heights: { step: number; size: number; base: string; low: number };
 }
 
-const stored = data as unknown as Stored;
-export const HOME_ZOOM = stored.zoom;
+export interface HomeLand {
+  squares: MapTile[];
+  /** Metres above the sea for every square, by "zoom/column/row". */
+  heights: Map<string, Float32Array>;
+}
+
+/** Both at once, because neither is any use alone. */
+export async function homeLand(): Promise<HomeLand> {
+  const [stored, picture] = await Promise.all([
+    fetch(landFile).then((answer): Promise<StoredLand> => answer.json()),
+    fetch(heightPicture).then((answer) => answer.blob()),
+  ]);
+  return { squares: unpackSquares(stored), heights: await unpackHeights(stored, picture) };
+}
 
 /** Steps the numbers were stored in, in map units. */
 const ROAD_STEP = 8;
@@ -43,12 +55,12 @@ function unpack(steps: readonly number[], step: number, left: number, top: numbe
   return out;
 }
 
-export function homeSquares(): MapTile[] {
-  const size = TILE_UNITS * 4;
-  return stored.squares.map(({ column, row, roads, water, woods, places }) => {
+function unpackSquares({ zoom, squares }: StoredLand): MapTile[] {
+  const size = TILE_UNITS * 2 ** (14 - zoom);
+  return squares.map(({ column, row, roads, water, woods, places }) => {
     const [left, top] = [column * size, row * size];
     return {
-      zoom: HOME_ZOOM, column, row, streams: [],
+      zoom, column, row, streams: [],
       roads: roads.map(({ k, n, r, l, p }) => ({
         points: unpack(p, ROAD_STEP, left, top), name: n, refs: r, link: l === 1, oneWay: 0, ring: false,
         kind: ROAD_KINDS.find((kind) => kind === k) ?? 'minor',
@@ -60,14 +72,11 @@ export function homeSquares(): MapTile[] {
   });
 }
 
-/** Heights for every stored square, by "zoom/column/row". */
-export async function homeHeights(): Promise<Map<string, Float32Array>> {
+async function unpackHeights(stored: StoredLand, file: Blob): Promise<Map<string, Float32Array>> {
   const { size, base, step, low } = stored.heights;
   const across = size * 16;
-  const [picture, coarse] = await Promise.all([
-    fetch(heightPicture).then((r) => r.blob()).then((blob) => pixels(blob, across)),
-    Uint16Array.from(atob(base).match(/[^]{2}/g)!, (pair) => pair.charCodeAt(0) + pair.charCodeAt(1) * 256),
-  ]);
+  const picture = await pixels(file, across);
+  const coarse = Uint16Array.from(atob(base).match(/[^]{2}/g)!, (pair) => pair.charCodeAt(0) + pair.charCodeAt(1) * 256);
   // A coarse grid holds the shape of the land and the picture holds what it left out.
   const first = new Int32Array(across);
   const part = new Float32Array(across);
@@ -91,14 +100,14 @@ export async function homeHeights(): Promise<Map<string, Float32Array>> {
         out[j * SIDE + i] = low + a + (b - a) * fy + (picture[(y * across + x) * 4] - 128) * step;
       }
     }
-    squares.set(`${HOME_ZOOM}/${column}/${row}`, out);
+    squares.set(`${stored.zoom}/${column}/${row}`, out);
   }
   return squares;
 }
 
 /** US 6 from one side of the pass to the other. */
 export function homeRoad(): WholeRoad {
-  const { name, place, ref, kind, at, path } = stored.route;
+  const { name, place, ref, kind, at, path } = road;
   const points: Point[] = [];
   let [x, y] = [0, 0];
   for (let i = 0; i < path.length; i += 2) points.push({ x: (x += path[i]) / 10, y: (y += path[i + 1]) / 10 });

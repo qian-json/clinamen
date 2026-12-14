@@ -5,7 +5,9 @@
 import { BufferAttribute, GLSL3, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, RawShaderMaterial, Sphere, Vector2, Vector3, type IUniform } from 'three';
 import { TILE_UNITS, type Point } from '../../core/road/geo';
 import { ROAD_KINDS, type MapTile } from '../../core/road/tiles';
-import { heightGlsl } from './snowShader';
+import { heightGlsl } from './landShader';
+import { changeGlsl } from './seasons';
+import { SURFACES, type SurfaceId } from '../../core/sim/surfaces';
 
 /** Colours and widths a set of strokes can use, picked by a number stored with each piece. */
 const STYLES = 10;
@@ -16,16 +18,20 @@ const vertexShader = /* glsl */ `
   in vec2 position;
   in vec4 ends;
   in vec3 style;
+  /** For a stretch that comes and goes: how far back it reaches right now, in metres. */
+  in float reach;
   uniform mat4 projectionMatrix, viewMatrix;
   ${heightGlsl}
   /** Where these points are counted from, in metres from the spot looked at, and metres per unit. */
   uniform vec3 uFrom;
   uniform vec2 uScreen;
   uniform float uNear, uBias;
-  uniform float uWidths[${STYLES}], uMetres[${STYLES}], uRaise;
+  uniform float uWidths[${STYLES}], uMetres[${STYLES}], uRaise, uDistance;
   out vec2 vAt;
   out vec3 vShape;
   out float vAlong;
+  out float vFar;
+  flat out float vReach;
   flat out int vStyle;
 
   vec4 ground(vec2 p) {
@@ -36,6 +42,7 @@ const vertexShader = /* glsl */ `
   void main() {
     int kind = int(style.x + 0.5);
     vStyle = kind;
+    vReach = reach;
     vec4 a = ground(ends.xy), b = ground(ends.zw);
     float front = -uNear;
     if (uWidths[kind] <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -59,6 +66,7 @@ const vertexShader = /* glsl */ `
     vAt = vec2(dot(p - pa, d), dot(p - pa, side));
     vShape = vec3(len, wa, wb);
     vAlong = mix(style.y, style.z, clamp(vAt.x / max(len, 1e-4), 0.0, 1.0));
+    vFar = length(uFrom.xy + mix(ends.xy, ends.zw, position.x) * uFrom.z) / uDistance;
     // Lift it a little toward the eye, so the ground it lies on doesn't cut through.
     vec4 c = mix(a0, b0, position.x);
     float z = c.z * uBias;
@@ -68,10 +76,13 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   precision highp float;
-  uniform vec4 uColours[${STYLES}];
+  ${changeGlsl}
+  /** Every style in every season, in the order of the dial. */
+  uniform vec4 uColours[${STYLES * SURFACES.length}];
   uniform float uAlpha, uGrow;
   in vec2 vAt;
-  in float vAlong;
+  in float vAlong, vFar;
+  flat in float vReach;
   in vec3 vShape;
   flat in int vStyle;
   out vec4 result;
@@ -81,8 +92,10 @@ const fragmentShader = /* glsl */ `
     float w = mix(vShape.y, vShape.z, vShape.x > 0.0 ? t / vShape.x : 0.0);
     float away = length(vAt - vec2(t, 0.0));
     float inside = clamp(w - away + 0.5, 0.0, 1.0);
-    vec4 c = uColours[vStyle];
-    float alpha = c.a * inside * uAlpha * min(1.0, w * 2.0);
+    vec4 c = mix(uColours[int(uChange.x) * ${STYLES} + vStyle], uColours[int(uChange.y) * ${STYLES} + vStyle], changeHere());
+    float alpha = c.a * inside * uAlpha * min(1.0, w * 2.0) * smoothstep(2.1, 0.8, vFar);
+    // A stretch fades in where slowing down begins.
+    if (vReach >= 0.0) alpha *= vAlong > vReach ? 0.0 : smoothstep(0.0, 0.3 * vReach + 1.0, vReach - vAlong);
     if (alpha < 0.003) discard;
     result = vec4(c.rgb, alpha);
   }`;
@@ -92,7 +105,7 @@ const ORDER = [0, 1, 2, 0, 2, 3];
 
 export type Rgba = readonly [number, number, number, number];
 export interface Style {
-  colour: Rgba;
+  colour: Record<SurfaceId, Rgba>;
   /** CSS pixels, and the least it may be in real metres when close. */
   pixels: number;
   metres?: number;
@@ -104,6 +117,10 @@ export function rgba(hex: string, alpha = 1): Rgba {
   return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, alpha];
 }
 
+/** One colour for each season. */
+export const colours = (pick: (id: SurfaceId) => Rgba): Record<SurfaceId, Rgba> =>
+  Object.fromEntries(SURFACES.map(({ id }) => [id, pick(id)])) as Record<SurfaceId, Rgba>;
+
 /** A material for strokes. `ground` are the shared numbers that say where the land is. */
 export function strokeMaterial(ground: Record<string, IUniform>, styles: readonly Style[], raise = 0): RawShaderMaterial {
   const filled = Array.from({ length: STYLES }, (_, i) => styles[i] ?? styles[0]);
@@ -113,7 +130,7 @@ export function strokeMaterial(ground: Record<string, IUniform>, styles: readonl
       ...ground,
       uFrom: { value: new Vector3() }, uScreen: { value: new Vector2(1, 1) }, uNear: { value: 1 }, uBias: { value: 0.985 }, uRaise: { value: raise }, uAlpha: { value: 1 }, uGrow: { value: 1e9 },
       uWidths: { value: filled.map((s) => s.pixels) }, uMetres: { value: filled.map((s) => s.metres ?? 0) },
-      uColours: { value: filled.flatMap((s) => s.colour) },
+      uColours: { value: SURFACES.flatMap(({ id }) => filled.flatMap((s) => s.colour[id])) },
     },
   });
 }
@@ -123,13 +140,16 @@ export interface Stroke {
   style: number;
   /** How far along each point is, for strokes that grow. Left out, the whole stroke shows. */
   along?: ArrayLike<number>;
+  /** True for one that comes and goes. Its reach is set later, piece by piece. */
+  reaches?: boolean;
 }
 
 /** Straight pieces longer than `longest` are cut up, so they follow the ground. */
 export function strokeGeometry(strokes: readonly Stroke[], originX: number, originY: number, longest: number): InstancedBufferGeometry {
   const ends: number[] = [];
   const style: number[] = [];
-  for (const { points, style: kind, along } of strokes) {
+  const reach: number[] = [];
+  for (const { points, style: kind, along, reaches } of strokes) {
     for (let i = 0; i + 3 < points.length; i += 2) {
       const [ax, ay, bx, by] = [points[i] - originX, points[i + 1] - originY, points[i + 2] - originX, points[i + 3] - originY];
       const cuts = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / longest));
@@ -138,6 +158,7 @@ export function strokeGeometry(strokes: readonly Stroke[], originX: number, orig
         const [t, u] = [k / cuts, (k + 1) / cuts];
         ends.push(ax + (bx - ax) * t, ay + (by - ay) * t, ax + (bx - ax) * u, ay + (by - ay) * u);
         style.push(kind, sa + (sb - sa) * t, sa + (sb - sa) * u);
+        reach.push(reaches ? 0 : -1);
       }
     }
   }
@@ -146,6 +167,7 @@ export function strokeGeometry(strokes: readonly Stroke[], originX: number, orig
   shape.setIndex(ORDER);
   shape.setAttribute('ends', new InstancedBufferAttribute(new Float32Array(ends), 4));
   shape.setAttribute('style', new InstancedBufferAttribute(new Float32Array(style), 3));
+  shape.setAttribute('reach', new InstancedBufferAttribute(new Float32Array(reach), 1));
   shape.instanceCount = style.length / 3;
   // Never culled, so nobody needs to work out how big it is.
   shape.boundingSphere = new Sphere();

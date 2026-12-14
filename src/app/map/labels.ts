@@ -68,7 +68,8 @@ export function createLabels(): Labels {
         if (label.kind === 'road' && eye.zoom < 13.4) continue;
         if (label.kind === 'village' && eye.zoom < 10.5) continue;
         const at = place(label.at);
-        if (at.w <= 0 || at.x < 0 || at.y < 0 || at.x > width || at.y > height) continue;
+        // What's far off in the haze stays unnamed.
+        if (at.w <= 0 || at.w > eye.pose.distance * 1.9 || at.x < 0 || at.y < 0 || at.x > width || at.y > height) continue;
         const others = used.get(label.text);
         if (others && (label.kind === 'town' || label.kind === 'village' || others.some((o) => Math.hypot(o.x - at.x, o.y - at.y) < 340))) continue;
         const sprite = spriteFor(label);

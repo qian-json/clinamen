@@ -22,6 +22,7 @@ const [TURNS, CORNER] = [22, 48];
 const JOINED = 45;
 const [TIGHTEST, WIDEST] = [14, 220];
 const GRAVITY = 9.81;
+const MPH = 0.44704;
 
 interface Bend {
   at: Point;
@@ -31,7 +32,7 @@ interface Bend {
 
 /** Bends on one line, straight from the map's points. */
 function bendsOn(line: RoadLine, scale: number): Bend[] {
-  const pace = PACE[line.kind];
+  const pace = (PACE[line.kind] ?? 0) * MPH;
   const { points } = line;
   if (!pace || line.kind === 'motorway' || line.link || line.ring || points.length < 6 || CREEP.test(line.name)) return [];
   const found: Bend[] = [];
@@ -75,21 +76,22 @@ function bendsOn(line: RoadLine, scale: number): Bend[] {
 const CREEP = /\b(hospital|medical|parking|terminal|circle|court|plaza|mall|cemetery)\b/i;
 
 /** Map squares around a spot, the closest first. */
-function squaresAround({ x, y }: Point): { column: number; row: number }[] {
+function squaresAround({ x, y }: Point, wide: boolean): { column: number; row: number }[] {
   const size = TILE_UNITS * 2 ** (14 - ZOOM);
   const [cx, cy] = [x / size, y / size];
-  return [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ column: Math.floor(cx) + dx, row: Math.floor(cy) + dy })))
+  const steps = wide ? [-3, -2, -1, 0, 1, 2, 3] : [-1, 0, 1];
+  return steps.flatMap((dx) => steps.map((dy) => ({ column: Math.floor(cx) + dx, row: Math.floor(cy) + dy })))
     .sort((a, b) => Math.hypot(a.column + 0.5 - cx, a.row + 0.5 - cy) - Math.hypot(b.column + 0.5 - cx, b.row + 0.5 - cy));
 }
 
 /**
  * Hands over each road with a curve as it's found, worst-looking bends first. Resolves when the looking is
- * over. Fails only when the map itself can't be had.
+ * over. Fails only when the map itself can't be had. `wide` looks about twice as far, for flat country.
  */
-export async function roadsWithCurves(place: LatLon, found: (road: WholeRoad) => void, signal: AbortSignal): Promise<void> {
+export async function roadsWithCurves(place: LatLon, found: (road: WholeRoad) => void, signal: AbortSignal, wide = false): Promise<void> {
   const home = toUnits(place);
   const scale = flatGrid(place).toMetres(toLatLon({ x: home.x + 1000, y: home.y })).x / 1000;
-  const tiles = await Promise.allSettled(squaresAround(home).map(({ column, row }) => loadTile(ZOOM, column, row, signal)));
+  const tiles = await Promise.allSettled(squaresAround(home, wide).map(({ column, row }) => loadTile(ZOOM, column, row, signal)));
   const loaded = tiles.flatMap((tile) => (tile.status === 'fulfilled' ? [tile.value] : []));
   if (!loaded.length) throw (tiles[0] as PromiseRejectedResult).reason;
 

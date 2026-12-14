@@ -1,235 +1,382 @@
-/** Going from the map into a curve, and back out. The two share one camera move, so it feels like one place. */
-import { cutCurve, type RealCurve } from '../core/road';
-import { flatGrid, toLatLon, toUnits, type Point } from '../core/road/geo';
-import type { Stand } from './drive/framing';
-import type { Evidence, Room, RoomOptions, Visit } from './drive/room';
-import { flight, gentle, type Pose } from './map/eye';
-import type { WinterMap } from './map/winterMap';
-import type { Meeting } from './route/wholeRoad';
+/**
+ * Going from the map to the table to the drive and back, as one continuous thing. There's always one place someone wants to
+ * be, kept in the browser's own history, and one place they are. Whatever was pressed on the way, the steps between
+ * the two are taken one at a time.
+ */
+import type { RealCurve } from '../core/road';
+import type { SurfaceId } from '../core/sim';
+import type { Drive } from './drive/drive';
+import type { Pose } from './map/eye';
+import type { LandMap } from './map/landMap';
+import { readAddress, writeAddress } from './route/address';
+import { realCurve, type Spot } from './route/spots';
+import type { Table, TableChoice, TableVisit } from './table/table';
+import type { Choices } from './ui/choices';
+import { quiet } from './ui/quiet';
 
 export interface TripOptions {
-  map: WinterMap;
-  /** The speed and the ice right now. */
-  conditions(): { speed: number; grip: number };
-  /** Everything the room tells the page, apart from leaving. */
-  room: Omit<RoomOptions, 'onBack' | 'next'>;
-  /** The room's page goes in front of this. */
-  before: HTMLElement;
-  /** How fast to come into a curve, m/s. */
-  speedInto(meeting: Meeting): number;
-  /** Words for where a curve sits in what the map shows, like "Curve 17 of 58". */
-  placeOf(meeting: Meeting): string;
+  map: LandMap;
+  /** Puts the two big screens into the page. */
+  add(element: HTMLElement): void;
+  choices(): Choices;
+  /** Something was changed on the table. */
+  onChoice(choice: TableChoice, before: TableChoice): void;
+  /** A curve was opened on this road. A link can say something else than the dial. */
+  onSurface(surface: SurfaceId): void;
   /** The curve to offer after this one. */
-  after(meeting: Meeting): Meeting | null;
-  /** About to set off: whatever the map was doing stops. */
-  onLeave(): void;
-  /** The page is closing in on a curve from somewhere else, so a gust of snow covers the map. */
-  onGust(blowing: boolean): void;
-  /** The 3D part couldn't be fetched, so the trip is off. */
+  after(curve: RealCurve): Spot | null;
+  /** Leaving the map, or back on it. */
+  onAway(away: boolean): void;
+  /** Hides the map for a moment, for a curve that has no land to come out of. */
+  onCloud(on: boolean): void;
   onTrouble(message: string): void;
-  /** Back on the map. `elsewhere` is set when the curve wasn't one of the map's own. */
-  onReturn(elsewhere: RealCurve | null): void;
 }
 
 export interface Trips {
-  visit(meeting: Meeting): Promise<void>;
-  /** Straight to a curve that isn't on the map: one that came with the page, or a friend's. */
-  open(visit: Visit): Promise<void>;
-  /** Fetches the 3D part and opens the likeliest curve out of sight, so going there is smooth from the first picture. */
-  getReady(likeliest: () => Meeting | null): Promise<void>;
-  readonly evidence: Evidence | null;
+  open(spot: Spot): void;
+  /** A curve that isn't on the map right now. */
+  openCurve(curve: RealCurve): void;
+  /** Gets the table and the drive ready out of sight with the likeliest curve, so going there is smooth from the first picture. */
+  getReady(likeliest: Spot): void;
+  /** Lays this curve out on the table right away, if the table is here. */
+  layOut(spot: Spot): void;
   readonly away: boolean;
 }
 
-const body = document.body.classList;
+type Want = { place: 'map' } | { place: 'table' | 'drive'; visit: TableVisit };
+
+/** What each page in the browser's history remembers. */
+interface Page {
+  /** How many pages back the map is. Missing when the first page was a link to a curve. */
+  toMap?: number;
+  /** A drive with its own table on the page before. */
+  fromTable?: boolean;
+  /** Which of the curves opened here it was, and where that is. The address doesn't say. */
+  id?: number;
+  at?: RealCurve['at'];
+}
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-/** Seconds from the map down to the road, and the part of it after which the road in 3D takes over. */
-const [FLIGHT, HAND_OVER] = [2.3, 0.6];
-/** How long the two pictures take to change places, in milliseconds. The page's words wait for that. */
-const FADE = 460;
-const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-/** Resolves once nobody has touched the page for a moment, so heavy work never lands under a moving finger. */
-const quiet = (() => {
-  let held = 0;
-  let last = 0;
-  addEventListener('pointerdown', () => (held = 1), true);
-  for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => ([held, last] = [0, performance.now()]), true);
-  for (const type of ['wheel', 'keydown'] as const) addEventListener(type, () => (last = performance.now()), { capture: true, passive: true });
-  return async () => {
-    while (held || performance.now() - last < 450) await new Promise((next) => setTimeout(next, 120));
-  };
-})();
+const DIVE = 1.3;
+const CLIMB = 1.3;
+/** Seconds the table takes to lift the block and to sink it again, and how far up the paper behind it hides the map. As in the table's model.ts. */
+const [RISE, SINK, COVERED] = [1.25, 0.65, 0.55];
+/** How long the table has to itself before the drive gets ready behind it, in ms. */
+const SETTLED = 2500;
+const within = (t: number) => Math.max(0, Math.min(1, t));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+/** How far the block has grown once it's part of the way up. */
+const grown = (part: number) => smooth(within((part - 0.04) / 0.96));
+/** Off at once, because someone just tapped, and gentle at the end. */
+const dive = (t: number) => 1 - (1 - t) ** 2.4 * (1 + 1.4 * t);
 
 export function createTrips(options: TripOptions): Trips {
   const { map } = options;
-  let room: Room | null = null;
-  let loading: Promise<Room | null> | null = null;
-  let visiting: Meeting | null = null;
-  let elsewhere: RealCurve | null = null;
-  /** Where the map's camera was before it went in. */
+  let want: Want = { place: 'map' };
+  let here: Want = want;
+  let busy = false;
+  /** Where the map was before it went in. */
   let left: Pose | null = null;
-  let moving = false;
-  /** How many times anyone has set off for a curve. */
-  let trips = 0;
+  /** Every curve opened so far, so Back and Forward find the very same one, sign and all. */
+  const opened = new Map<number, { curve: RealCurve; spot: Spot | null }>();
+  let newest = Date.now();
+  /** What lies ready on the table. */
+  let laid: { visit: TableVisit; ready: Promise<void> } | null = null;
+  /** The same for the drive. */
+  let fuelled: { visit: TableVisit; ready: Promise<void> } | null = null;
 
-  const load = (): Promise<Room | null> => (loading ??= import('./drive/room').then(({ createRoom }) => {
-    room = createRoom({
-      ...options.room,
-      onBack: () => void leave(),
+  /** Each screen can take the keyboard when it opens. */
+  function add(element: HTMLElement): void {
+    element.tabIndex = -1;
+    element.style.outline = 'none';
+    options.add(element);
+  }
+
+  // ---- the two big screens, each fetched when it's first needed ----
+  type Parts = { table: Table; liftFor: typeof import('./map/lift').liftFor };
+  let table: Promise<Parts> | null = null;
+  const getTable = () => (table ??= Promise.all([import('./table/table'), import('./map/lift')]).then(([{ createTable }, { liftFor }]) => {
+    const made = createTable({
+      onDrive: (choice) => want.place === 'table' && go({ place: 'drive', visit: { ...want.visit, ...choice } }),
+      onBack: back, onChange: changed,
+    });
+    add(made.element);
+    return { table: made, liftFor };
+  }).catch((error) => {
+    table = null;
+    throw error;
+  }));
+  let drive: Promise<Drive> | null = null;
+  const getDrive = () => (drive ??= import('./drive/drive').then(({ createDrive }) => {
+    const made = createDrive({
+      onBack: back,
       next() {
-        const after = visiting && options.after(visiting);
-        return after ? () => void trip.visit(after) : null;
+        const next = here.place === 'map' ? null : options.after(here.visit.curve);
+        return next && (() => trips.open(next));
       },
     });
-    document.body.insertBefore(room.element, options.before);
-    return room;
-  }, () => (loading = null)));
+    add(made.element);
+    return made;
+  }).catch((error) => {
+    drive = null;
+    throw error;
+  }));
 
-  /** Back to how it was before setting off. */
-  function callOff(): void {
-    body.remove('diving');
-    map.hideTraps(false);
-    options.onGust(false);
-    if (left) void map.fly(left, 0.8, { flatten: true });
-    moving = false;
-    options.onTrouble("The road in 3D didn't load. Check your connection and try again.");
+  const same = (a: TableVisit | undefined, b: TableVisit) => !!a && (['curve', 'speed', 'surface', 'car', 'tyres'] as const).every((key) => a[key] === b[key]);
+  function layOut(visit: TableVisit, on: Table): Promise<void> {
+    if (!same(laid?.visit, visit)) laid = { visit, ready: on.prepare(visit) };
+    return laid!.ready;
+  }
+  function fuel(visit: TableVisit, made: Drive): Promise<void> {
+    if (!same(fuelled?.visit, visit)) fuelled = { visit, ready: made.prepare(visit) };
+    return fuelled!.ready;
+  }
+  function visitTo(curve: RealCurve, speed: number): TableVisit {
+    const { surface, car, tyres } = options.choices();
+    return { curve, name: curve.name, place: curve.place, speed, surface, car, tyres };
   }
 
-  /** What the room needs to know about one of the map's curves. */
-  const visitTo = (meeting: Meeting): Visit => ({
-    curve: cutCurve(meeting.road, meeting.curve, { place: meeting.road.place }), ...options.conditions(), speed: options.speedInto(meeting),
-    place: options.placeOf(meeting), land: map.land,
+  // ---- the address and the browser's history ----
+  const addressOf = (next: Want) => (next.place === 'map' ? location.pathname + location.search : writeAddress(next.visit, next.place === 'drive'));
+  const page = () => (history.state ?? {}) as Page;
+
+  function go(next: Want & { visit: TableVisit }, id = page().id): void {
+    const { toMap } = page();
+    const state: Page = { toMap: want.place === 'map' ? 1 : toMap && toMap + 1, fromTable: next.place === 'drive', id, at: next.visit.curve.at };
+    history.pushState(state, '', addressOf(next));
+    want = next;
+    void settle();
+  }
+  /** One place out: from the drive to its table, and from a table to the map, however many curves ago that was. */
+  function back(): void {
+    const { toMap, fromTable } = page();
+    if (want.place === 'map') return;
+    if (want.place === 'drive' && fromTable) return history.back();
+    if (want.place === 'table' && toMap) return history.go(-toMap);
+    // The first page was a link, so there's nothing of ours to go back to.
+    want = want.place === 'drive' ? { place: 'table', visit: want.visit } : { place: 'map' };
+    history.replaceState(want.place === 'map' ? {} : page(), '', addressOf(want));
+    void settle();
+  }
+  let writing = 0;
+  function changed(choice: TableChoice): void {
+    if (want.place !== 'table' || here.place !== 'table') return;
+    const before = want.visit;
+    const visit = { ...before, ...choice };
+    want = here = { place: 'table', visit };
+    if (laid) laid.visit = visit;
+    options.onChoice(choice, before);
+    // A turning knob changes many times a second, and browsers only take so many of these.
+    clearTimeout(writing);
+    writing = window.setTimeout(() => want.place === 'table' && history.replaceState(page(), '', addressOf(want)), 350);
+  }
+  function follow(): void {
+    clearTimeout(writing);
+    const { id, at } = page();
+    const said = readAddress(location.hash, options.choices(), at);
+    if (said) {
+      const curve = opened.get(id ?? 0)?.curve ?? said.visit.curve;
+      want = { place: said.driving ? 'drive' : 'table', visit: { ...said.visit, curve, name: curve.name, place: curve.place } };
+    } else {
+      want = { place: 'map' };
+      if (location.hash.length > 1) {
+        options.onTrouble('That link is damaged, so here’s the map.');
+        history.replaceState({}, '', addressOf(want));
+      }
+    }
+    void settle();
+  }
+  addEventListener('popstate', follow);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || want.place === 'map' || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    back();
   });
 
-  async function leave(): Promise<void> {
-    if (!room || moving || !body.contains('in-room')) return;
-    moving = true;
-    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-    body.remove('in-room');
-    map.rest(false);
-    const made = room;
-    setTimeout(() => made.hide(), 420);
-    const from = elsewhere;
-    [visiting, elsewhere] = [null, null];
-    if (!from && left) await map.fly(left, 1.7, { flatten: true });
-    map.hideTraps(false);
-    moving = false;
-    options.onReturn(from);
+  // ---- getting from here to there ----
+  const there = () => here.place === want.place && (here.place === 'map' || here.visit.curve === (want as { visit: TableVisit }).visit.curve);
+  const spotOf = (curve: RealCurve) => [...opened.values()].find((one) => one.curve === curve)?.spot ?? null;
+  /** The table lifts every block out of the middle of the window. The map always has that curve there when there's land to see. */
+  const middle = () => ({ x: innerWidth / 2, y: innerHeight / 2 });
+
+  async function settle(): Promise<void> {
+    if (busy) return;
+    busy = true;
+    while (!there()) {
+      const next = want;
+      try {
+        if (next.place !== 'map') options.onAway(true);
+        await step(next);
+        here = next;
+        if (next.place !== 'map') options.onSurface(next.visit.surface);
+      } catch (error) {
+        if (import.meta.env.DEV) console.error(error);
+        options.onTrouble('That didn’t load. Check your connection and try again.');
+        await stepBack();
+      }
+    }
+    busy = false;
   }
 
-  const trip: Trips = {
-    get evidence() {
-      return room?.open ? room.evidence : null;
+  /** A part of the page couldn't be fetched, so they stay where they are, or go back to the map if that was never reached. */
+  async function stepBack(): Promise<void> {
+    fuelled = laid = null;
+    if (here.place !== 'table') {
+      const made = await table?.then(({ table }) => table, () => null);
+      await made?.hide();
+      here = { place: 'map' };
+    }
+    want = here;
+    history.replaceState(here.place === 'map' ? {} : { ...page(), fromTable: false }, '', addressOf(here));
+    if (here.place === 'map') await toMap(null);
+    else options.onCloud(false);
+  }
+
+  async function step(next: Want): Promise<void> {
+    if (next.place === 'map') {
+      if (here.place === 'drive') {
+        map.rest(false);
+        await (await getDrive()).hide();
+        await toMap(null);
+      } else if (here.place === 'table') await sinkBack(here.visit);
+      return;
+    }
+    if (here.place === 'map') left = { ...map.eye.pose };
+    if (next.place === 'drive') return startDrive(next.visit);
+    const { table } = await getTable();
+    if (here.place === 'map') return liftOut(next.visit);
+    // Back from the drive, or on to another curve.
+    const leaving = here.place === 'drive' ? (await getDrive()).hide() : table.hide();
+    if (here.place === 'table') await leaving;
+    await layOut(next.visit, table);
+    await Promise.all([leaving, table.show(middle())]);
+    table.element.focus({ preventScroll: true });
+  }
+
+  async function startDrive(visit: TableVisit): Promise<void> {
+    if (here.place === 'map') options.onCloud(true);
+    const made = await getDrive();
+    await fuel(visit, made);
+    fuelled = null;
+    const leaving = here.place === 'table' ? getTable().then(({ table }) => table.hide()) : here.place === 'drive' ? made.hide() : null;
+    await Promise.all([made.show(), leaving]);
+    map.rest(true);
+    options.onCloud(false);
+    made.element.focus({ preventScroll: true });
+  }
+
+  /** The map flies down, the ground there comes loose, and the table takes it. */
+  async function liftOut(visit: TableVisit): Promise<void> {
+    const { table, liftFor } = await getTable();
+    const spot = spotOf(visit.curve);
+    const lift = spot && liftFor(visit.curve, spot.back[visit.surface], innerWidth, innerHeight);
+    const ready = layOut(visit, table);
+    map.busy = true;
+    if (lift) {
+      await map.fly(lift(0), DIVE, { ease: dive, each: (part) => (map.relief = 1 - smooth(within((part - 0.3) / 0.65))) });
+      await ready;
+      // As the block grows the map comes along, until the paper behind the board hides it.
+      void map.play(RISE * COVERED, (part) => lift(grown(part * COVERED))).then(() => map.rest(true));
+      table.element.animate({ opacity: [0, 1] }, 180);
+      await table.show(calm.matches ? undefined : middle());
+    } else {
+      options.onCloud(true);
+      await ready;
+      await table.show(middle());
+      map.rest(true);
+      options.onCloud(false);
+    }
+    table.element.focus({ preventScroll: true });
+    void fuelUp();
+  }
+
+  /** While someone looks at a curve on the table, its road gets ready to be driven. */
+  async function fuelUp(): Promise<void> {
+    await new Promise((done) => setTimeout(done, SETTLED));
+    await quiet();
+    const made = await getDrive().catch(() => null);
+    await quiet();
+    if (made && !busy && here.place === 'table') void fuel(here.visit, made);
+  }
+
+  /** The other way round. The map may have been somewhere else, when this was the next curve after another one. */
+  async function sinkBack({ curve, surface }: TableVisit): Promise<void> {
+    const { table, liftFor } = await getTable();
+    const spot = spotOf(curve);
+    const lift = spot && liftFor(curve, spot.back[surface], innerWidth, innerHeight);
+    if (lift) {
+      map.relief = 0;
+      map.jump(lift(1));
+    }
+    map.rest(false);
+    const sinking = table.hide();
+    if (lift) {
+      table.element.animate({ opacity: [1, 0] }, { delay: SINK * 1000 - 170, duration: 170, fill: 'forwards' }).finished.then((fade) => sinking.then(() => fade.cancel()), () => {});
+      await map.play(SINK, (part) => lift(grown(1 - part)));
+    }
+    await sinking;
+    await toMap(lift && spot);
+  }
+
+  /** Up to where the map was. With a sign to come from, it flies. */
+  async function toMap(from: Spot | null): Promise<void> {
+    map.rest(false);
+    options.onCloud(false);
+    let told = false;
+    // The words and the dial come back once the land is spread out again.
+    const tell = () => {
+      if (!told) options.onAway(false);
+      told = true;
+    };
+    if (left && from) {
+      await map.fly(left, CLIMB, {
+        each(part) {
+          map.relief = smooth(within(part / 0.75));
+          if (part > 0.7) tell();
+        },
+      });
+    } else if (left) map.jump(left);
+    tell();
+    map.relief = 1;
+    map.busy = false;
+    map.focus(from);
+    left = null;
+  }
+
+  function open(curve: RealCurve, spot: Spot | null, speed: number): void {
+    opened.set(++newest, { curve, spot });
+    go({ place: 'table', visit: visitTo(curve, speed) }, newest);
+  }
+
+  const trips: Trips = {
+    open: (spot) => open(realCurve(spot), spot, spot.speed),
+    openCurve: (curve) => open(curve, null, options.choices().speed),
+    async getReady(likeliest) {
+      const idle = async () => {
+        await quiet();
+        return !busy && want.place === 'map';
+      };
+      try {
+        if (!(await idle())) return;
+        const { table } = await getTable();
+        const visit = visitTo(realCurve(likeliest), likeliest.speed);
+        if (!(await idle())) return;
+        await layOut(visit, table);
+        if (!(await idle())) return;
+        const made = await getDrive();
+        // Only the first time. After that everything it's made of is there, and the road itself is quick.
+        if (!fuelled && (await idle())) await fuel(visit, made);
+      } catch {
+        // Offline, most likely. It's tried again when someone picks a curve.
+      }
+    },
+    layOut(spot) {
+      if (table && !busy && want.place === 'map') void table.then((made) => layOut(visitTo(realCurve(spot), spot.speed), made.table), () => {});
     },
     get away() {
-      return body.contains('in-room') || body.contains('diving');
-    },
-    async visit(meeting) {
-      if (moving) return;
-      moving = true;
-      trips++;
-      options.onLeave();
-      const wasIn = body.contains('in-room');
-      if (!wasIn) left = { ...map.eye.pose };
-      const visit = visitTo(meeting);
-      body.add('diving');
-      map.hideTraps(true);
-      // Start moving right away, even if the 3D part is still on its way.
-      if (!room) void map.fly({ ...map.eye.pose, ...toUnits(meeting.curve.at), distance: map.eye.pose.distance * 0.35 }, 2.2, { ease: (t) => t * t * (3 - 2 * t) });
-      const made = await load();
-      if (!made) return callOff();
-      [visiting, elsewhere] = [meeting, null];
-      const { stand, ready } = made.prepare(visit);
-      const set = ready.then(() => made.rehearse());
-      const toStand = !wasIn && standFrom(visit.curve);
-      const pose = poseFor(visit.curve, stand);
-      if (!toStand || !pose || calm.matches) {
-        if (wasIn) body.add('between');
-        else if (pose) await map.fly(pose, FLIGHT, { flatten: true });
-        await set;
-        made.show();
-      } else {
-        // The road in 3D takes over while the camera is still coming down, and flies the last part itself.
-        const [from, began] = [{ ...map.eye.pose }, performance.now()];
-        void map.fly(pose, FLIGHT, { flatten: true });
-        await Promise.all([set, pause(FLIGHT * HAND_OVER * 1000)]);
-        body.add('arriving');
-        made.show(() => {
-          const part = Math.min(1, (performance.now() - began) / 1000 / FLIGHT);
-          return { stand: toStand(flight(from, pose, gentle(part))), there: part === 1 };
-        });
-        setTimeout(() => body.remove('arriving'), FADE);
-      }
-      body.add('in-room');
-      body.remove('diving', 'between');
-      // Drawing both at once is a lot. By halfway through the fade nobody sees the map stand still.
-      setTimeout(() => map.rest(true), FADE / 2);
-      moving = false;
-    },
-    async open(next) {
-      if (moving) return;
-      moving = true;
-      trips++;
-      options.onLeave();
-      body.add('diving');
-      options.onGust(true);
-      const made = await load();
-      if (!made) return callOff();
-      [visiting, elsewhere] = [null, next.curve];
-      await made.prepare(next).ready;
-      await made.rehearse();
-      made.show();
-      body.add('in-room');
-      body.remove('diving');
-      setTimeout(() => {
-        options.onGust(false);
-        map.rest(true);
-      }, 500);
-      moving = false;
-    },
-    async getReady(likeliest) {
-      await quiet();
-      const made = await load();
-      await quiet();
-      const before = trips;
-      const meeting = likeliest();
-      if (!made || moving || !meeting || trip.away) return;
-      await made.prepare(visitTo(meeting)).ready;
-      await quiet();
-      if (trips === before) await made.rehearse();
-      // Someone may have set off in the meantime. Then the room is theirs.
-      if (trips === before) made.hide();
+      return want.place !== 'map';
     },
   };
-  return trip;
-}
-
-/** The curve's middle is the one spot both cameras know: a place on the map, and a distance along the lane. */
-function middleOf(curve: RealCurve): Point {
-  let left = (curve.start + curve.end) / 2;
-  for (let i = 1; i < curve.points.length; i++) {
-    const [a, b] = [curve.points[i - 1], curve.points[i]];
-    const gap = Math.hypot(b.x - a.x, b.y - a.y);
-    if (left <= gap) return { x: a.x + ((b.x - a.x) * left) / gap, y: a.y + ((b.y - a.y) * left) / gap };
-    left -= gap;
-  }
-  return curve.points[curve.points.length - 1];
-}
-
-/** Where the map's camera has to be to see what the 3D camera will see. */
-function poseFor(curve: RealCurve, stand: Stand): Pose | null {
-  if (!curve.at) return null;
-  const middle = middleOf(curve);
-  const at = flatGrid(curve.at).toLatLon({ x: stand.x - middle.x, y: stand.y - middle.y });
-  return { ...toUnits(at), distance: stand.distance, tilt: stand.tilt, bearing: stand.bearing, fov: stand.fov };
-}
-
-/** The other way round: turns where the map's camera is into where the 3D camera sees the same. */
-function standFrom(curve: RealCurve): ((pose: Pose) => Stand) | null {
-  if (!curve.at) return null;
-  const [middle, grid] = [middleOf(curve), flatGrid(curve.at)];
-  return ({ x, y, ...rest }) => {
-    const { x: east, y: north } = grid.toMetres(toLatLon({ x, y }));
-    return { ...rest, x: middle.x + east, y: middle.y + north };
-  };
+  if (location.hash) follow();
+  return trips;
 }

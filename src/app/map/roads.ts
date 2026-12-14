@@ -3,17 +3,19 @@ import { Group, type InstancedBufferGeometry, type IUniform, type RawShaderMater
 import { TILE_UNITS } from '../../core/road/geo';
 import { loadTile, ROAD_KINDS, type MapTile, type RoadLine } from '../../core/road/tiles';
 import type { Eye } from './eye';
-import { rgba, squareStrokes, strokeMaterial, strokes } from './lines';
+import type { Reach } from './land';
+import { colours, rgba, squareStrokes, strokeMaterial, strokes } from './lines';
+import { ROADS } from './roadColours';
 
 /** Width in pixels at zoom 14, real width in metres, and the zoom where each kind first shows. */
-const KINDS: Record<(typeof ROAD_KINDS)[number], { pixels: number; metres: number; from: number; colour: string }> = {
-  motorway: { pixels: 6, metres: 11, from: 0, colour: '#2f4058' },
-  trunk: { pixels: 5.2, metres: 9, from: 0, colour: '#333f50' },
-  primary: { pixels: 4.6, metres: 8, from: 6.5, colour: '#3a4554' },
-  secondary: { pixels: 3.8, metres: 7.5, from: 8.5, colour: '#4d5967' },
-  tertiary: { pixels: 3.1, metres: 7, from: 10.5, colour: '#5d6977' },
-  minor: { pixels: 2.1, metres: 6, from: 12.3, colour: '#7d8998' },
-  service: { pixels: 1.1, metres: 3.5, from: 14.4, colour: '#9fabb9' },
+const KINDS: Record<(typeof ROAD_KINDS)[number], { pixels: number; metres: number; from: number }> = {
+  motorway: { pixels: 6, metres: 11, from: 0 },
+  trunk: { pixels: 5.2, metres: 9, from: 0 },
+  primary: { pixels: 4.6, metres: 8, from: 6.5 },
+  secondary: { pixels: 3.8, metres: 7.5, from: 8.5 },
+  tertiary: { pixels: 3.1, metres: 7, from: 10.5 },
+  minor: { pixels: 2.1, metres: 6, from: 12.3 },
+  service: { pixels: 1.1, metres: 3.5, from: 14.4 },
 };
 export const shownFrom = (kind: RoadLine['kind']) => KINDS[kind].from;
 
@@ -26,6 +28,8 @@ interface Laid {
   arrived: number;
 }
 
+const EDGE = colours((id) => rgba(ROADS[id].edge, 0.9));
+const FACES = Object.fromEntries(ROAD_KINDS.map((kind) => [kind, colours((id) => rgba(ROADS[id][kind]))])) as Record<RoadLine['kind'], ReturnType<typeof colours>>;
 const FADE = 260;
 
 export interface Roads {
@@ -35,7 +39,7 @@ export interface Roads {
   /** False while flying past, when squares would come too late to be seen. */
   mayAsk: boolean;
   stock(squares: readonly MapTile[]): void;
-  update(eye: Eye, now: number, reach: { x: number; y: number; width: number }, ratio: number): boolean;
+  update(eye: Eye, now: number, reach: Reach, ratio: number): boolean;
 }
 
 export function createRoads(ground: Record<string, IUniform>, changed: () => void, trouble: (error: Error) => void, newSquares: () => void): Roads {
@@ -50,9 +54,8 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
   function lay(key: string, tile: MapTile): void {
     if (laid.has(key)) return;
     const shape = squareStrokes(tile);
-    const styles = ROAD_KINDS.map((kind) => KINDS[kind]);
-    const edge = strokeMaterial(ground, styles.map((s) => ({ colour: rgba('#fbfdff', 0.95), pixels: s.pixels })));
-    const face = strokeMaterial(ground, styles.map((s) => ({ colour: rgba(s.colour), pixels: s.pixels })));
+    const edge = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: EDGE, pixels: KINDS[kind].pixels })));
+    const face = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: FACES[kind], pixels: KINDS[kind].pixels })));
     const own = new Group();
     own.add(strokes(shape, edge, 1), strokes(shape, face, 2));
     own.visible = false;
@@ -83,7 +86,7 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
   }
 
   const layer: Roads = {
-    group, mayAsk: true,
+    group, mayAsk: false,
     get squares() {
       return squares;
     },
@@ -93,15 +96,15 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
     },
     update(eye, now, reach, ratio) {
       const ideal = Math.max(2, Math.min(14, Math.floor(eye.zoom - (eye.width > 1700 ? 1.15 : 0.95))));
-      const [x, y, half] = [eye.pose.x + reach.x / eye.unit, eye.pose.y + reach.y / eye.unit, (reach.width / eye.unit) * 0.5];
-      // The view is wider than it is deep, so there's no need for squares far north and south.
-      const deep = half * Math.min(1, (eye.height / eye.width) * 1.15);
+      const [x, y, half, deep] = [eye.pose.x + reach.x / eye.unit, eye.pose.y + reach.y / eye.unit, reach.across / eye.unit / 2, reach.deep / eye.unit / 2];
       const inView = (zoom: number): string[] => {
         const size = TILE_UNITS * 2 ** (14 - zoom);
         const keys: string[] = [];
         for (let c = Math.floor((x - half) / size); c <= Math.floor((x + half) / size); c++) {
           for (let r = Math.floor((y - deep) / size); r <= Math.floor((y + deep) / size); r++) {
-            if (c >= 0 && r >= 0 && c < 2 ** zoom && r < 2 ** zoom) keys.push(`${zoom}/${c}/${r}`);
+            if (c < 0 || r < 0 || c >= 2 ** zoom || r >= 2 ** zoom) continue;
+            const [east, south] = [((c + 0.5) * size - eye.pose.x) * eye.unit, ((r + 0.5) * size - eye.pose.y) * eye.unit];
+            if (eye.sees(east, south, size * eye.unit)) keys.push(`${zoom}/${c}/${r}`);
           }
         }
         return keys;

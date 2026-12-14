@@ -1,65 +1,79 @@
 /**
- * The map: a sunlit winter relief you can drag, pinch, zoom and tap, with the road you drive and its trap
- * curves standing on it. It draws only while something changes.
+ * The map: real land in any of five seasons that you can drag, pinch, zoom and tap, with a sign standing wherever you'd
+ * start to slow down. It draws only while something changes.
  */
-import { Color, Scene, WebGLRenderer, type IUniform } from 'three';
+import { BufferAttribute, BufferGeometry, GLSL3, Matrix4, Mesh, RawShaderMaterial, Scene, WebGLRenderer, type IUniform } from 'three';
 import { listen } from '../../core/road/map/gestures';
 import { RoadError, wasStopped } from '../../core/road/net';
 import { snapAll, type Snap } from '../../core/road/network';
 import { pickRoad } from '../../core/road/pick';
 import { toLatLon, toUnits, type LatLon, type Point } from '../../core/road/geo';
 import type { MapTile } from '../../core/road/tiles';
-import { whole, type Meeting, type WholeRoad } from '../route/wholeRoad';
+import type { SurfaceId } from '../../core/sim/surfaces';
+import { makeResolution, pictureTimer } from '../../core/world/resolution';
+import type { Spot } from '../route/spots';
+import { whole, type WholeRoad } from '../route/wholeRoad';
 import { Eye, flight, gentle, type Pose } from './eye';
 import { createLabels, type Box } from './labels';
-import { createLand, type Land, type Reach } from './land';
+import { createLand, type Reach } from './land';
+import { skyShader } from './landShader';
 import { createRoads, shownFrom } from './roads';
 import { createRoute } from './route';
-import { createTraps } from './traps';
+import { createSeasons } from './seasons';
+import { createSigns } from './signs';
+import { createWalkers } from './walkers';
 
 /** Room the rest of the page takes up, in pixels from each edge. */
 export interface Room { left: number; top: number; right: number; bottom: number }
 
 export interface MapOptions {
   onRoad(road: WholeRoad): void;
-  onTrap(meeting: Meeting): void;
+  onSign(spot: Spot): void;
+  /** Someone is about to pick this one. */
+  onNear(spot: Spot): void;
   onBusy(busy: boolean): void;
   onTrouble(error: RoadError): void;
   /** The road this page brings along, so tapping it never needs the network. */
   home: WholeRoad;
+  season: SurfaceId;
 }
 
-export interface WinterMap {
-  readonly canvas: HTMLCanvasElement;
+export interface LandMap {
   readonly eye: Eye;
   readonly centre: LatLon;
   stock(heights: Map<string, Float32Array>, squares: readonly MapTile[]): void;
-  /** Draws these roads. With `grow` they spread out from where they were picked. */
-  show(roads: readonly WholeRoad[], grow?: boolean): void;
-  mark(list: readonly Meeting[], worst: Meeting | null, bands: boolean): void;
+  /** Draws these roads. `fresh` was just picked, and spreads out from there. */
+  show(roads: readonly WholeRoad[], fresh?: WholeRoad): void;
+  /** Stands a sign for each of these, where the season wants it. */
+  mark(spots: readonly Spot[]): void;
+  /** The weather comes down over the map, and every sign walks to its new place. */
+  season: SurfaceId;
   /** A view that fits these places into the free part of the page. */
   fit(places: readonly LatLon[], room: Room, tilt?: number, bearing?: number): Pose;
-  fly(to: Pose, seconds: number, options?: { flatten?: boolean; ease?: (t: number) => number }): Promise<void>;
+  fly(to: Pose, seconds: number, options?: { ease?: (t: number) => number; each?: (part: number) => void }): Promise<void>;
+  /** Hands the camera over for some seconds: `run` says where it is at each part of the way. */
+  play(seconds: number, run: (part: number) => Pose): Promise<void>;
   jump(to: Pose): void;
-  /** Each picture while the map is being steered from outside. Return false to stop. */
-  steer(run: ((dt: number) => boolean) | null): void;
+  /** From now on the map may fetch land from elsewhere. */
+  goOnline(): void;
   pickAt(at: LatLon, within?: number, name?: string): Promise<void>;
-  zoomBy(change: number): void;
-  /** The land as it is, at a spot in map units. */
-  readonly land: Land['real'];
-  hideTraps(hidden: boolean): void;
-  /** Stands this curve's sign up big, or the worst one's again. */
-  raise(meeting: Meeting | null): void;
+  /** 1 is the land as it is, 0 is flat. Signs and names step aside as it flattens. */
+  relief: number;
+  /** On the way to a curve or back nobody may stop the map. */
+  busy: boolean;
+  /** Puts the keyboard on this curve's sign, or on the map when it isn't up. */
+  focus(spot: Spot | null): void;
   /** Parts of the page that cover the map, so no name hides half under them. */
   covered: readonly Box[];
   /** Stops drawing while something else has the screen. */
   rest(resting: boolean): void;
-  redraw(): void;
   /** Share of the land in view that has arrived. */
   readonly ready: number;
 }
 
-export const TILT = 47;
+export const TILT = 50;
+/** Most pixels to draw, whatever the screen. The same as the table. */
+const MOST_PIXELS = 3_200_000;
 const FARTHEST = 4;
 const CLOSEST = 17.2;
 /** Farther out than this, a tap zooms in instead, because you can't tell the roads apart. */
@@ -67,14 +81,14 @@ const PICK_FROM = 11.5;
 const FINGER = 24;
 const MOUSE = 13;
 
-export function createWinterMap(host: HTMLElement, options: MapOptions): WinterMap {
+export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
   const canvas = document.createElement('canvas');
   canvas.className = 'map-land';
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
-  canvas.setAttribute('aria-label', 'Winter map. Arrow keys move it, plus and minus zoom, and Enter picks the road in the middle.');
+  canvas.setAttribute('aria-label', 'Map. Arrow keys move it, plus and minus zoom, and Enter picks the road in the middle.');
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setClearColor(new Color().setRGB(0.91, 0.94, 0.975), 1);
+  renderer.autoClearColor = false;
   const chip = renderer.getContext().getParameter(renderer.getContext().getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? renderer.getContext().RENDERER) as string;
   const light = matchMedia('(pointer: coarse)').matches || /intel|swiftshader|llvmpipe|mali|adreno/i.test(chip);
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -82,8 +96,10 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
   const eye = new Eye();
   const scene = new Scene();
   scene.matrixAutoUpdate = false;
-  const land = createLand(renderer, light, redraw);
-  const ground = land.uniforms as Record<string, IUniform>;
+  const seasons = createSeasons(options.season);
+  const land = createLand(renderer, light, seasons.uniforms, redraw);
+  const ground: Record<string, IUniform> = { ...land.uniforms, ...seasons.uniforms };
+  const sky = createSky({ ...seasons.uniforms, uSun: land.sun });
   const labels = createLabels();
   const roads = createRoads(ground, redraw, (error) => isAway() && options.onTrouble(error as RoadError), () => labels.setSquares(roads.squares));
   /** Around its own road the page has all it needs, so a silent map server is nobody's problem there. */
@@ -92,22 +108,26 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
   // Far enough out that the page's own land fills the first picture.
   Object.assign(eye.pose, homeAt, { distance: 24_000 });
   const route = createRoute(ground);
-  const traps = createTraps((meeting) => options.onTrap(meeting));
-  scene.add(land.mesh, roads.group, route.group);
+  const walkers = createWalkers();
+  const signs = createSigns((spot) => options.onSign(spot), (spot) => options.onNear(spot));
+  scene.add(sky.mesh, land.mesh, roads.group, route.group);
   const pin = document.createElement('div');
   pin.className = 'map-pin';
   const aimMark = document.createElement('div');
   aimMark.className = 'map-aim';
-  host.append(canvas, labels.canvas, pin, aimMark, traps.element);
+  // The signs come first for the keyboard.
+  host.append(signs.element, canvas, labels.canvas, pin, aimMark);
 
   let ratio = 1;
   let frame = 0;
   let last = 0;
   // Nothing is drawn or asked for until the page's own land is in.
   let resting = true;
-  let names = 1;
-  /** On the way into a curve or back out. The land is half flat then, so nobody may stop it there. */
+  let relief = 1;
+  let [online, flying] = [false, false];
   let diving = false;
+  let walking = false;
+  let sharpness = makeResolution(1, 1, () => {});
   let pinned: Point | null = null;
   let motion: ((now: number, dt: number) => boolean) | null = null;
   let settleFlight: (() => void) | null = null;
@@ -120,20 +140,26 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
   function tick(now: number): void {
     frame = 0;
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    if (now - last < 200) sharpness.measure(now - last);
     last = now;
     if (motion && !motion(now, dt)) {
       motion = null;
       settleFlight?.();
       settleFlight = null;
     }
+    const changing = seasons.step(calm.matches ? 9 : dt);
+    walking = walkers.step(dt, calm.matches) || walking;
     const moving = paint(now);
-    if (motion || moving) redraw();
+    sharpness.drawn();
+    if (sharpness.settle(!(motion || moving || changing || walking || fingers.size))) fitCanvas();
+    if (motion || moving || changing || walking) redraw();
+    walking = false;
   }
 
   /** The patch of ground in view: its middle east and south of the spot looked at, its longer side, and its sides, in metres. */
   function reachOfView(): Reach {
     const spots = [[0, 0], [eye.width, 0], [0, eye.height], [eye.width, eye.height]].map(([x, y]) => eye.groundAt(x, y));
-    const far = eye.pose.distance * 4;
+    const far = eye.pose.distance * 2.4;
     const [xs, ys] = [spots.map((s) => Math.max(-far, Math.min(far, s?.x ?? far))), spots.map((s) => Math.max(-far, Math.min(far, s?.y ?? -far)))];
     const [l, r, t, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     return { x: (l + r) / 2, y: (t + b) / 2, width: Math.max(r - l, b - t) * 1.06, across: r - l, deep: b - t };
@@ -149,10 +175,11 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
     let moving = Math.abs(wanted - eye.ground) > eye.pose.distance * 0.0005;
     if (land.update(eye, now, reach)) moving = true;
     if (roads.update(eye, now, reach, ratio)) moving = true;
-    if (route.update(eye, now, ratio)) moving = true;
+    if (route.update(eye, now, ratio, walkers.all, walking)) moving = true;
+    sky.aim(eye);
     renderer.render(scene, eye.camera);
-    traps.update(eye, land.heightAt, map.covered);
-    labels.draw(eye, land.heightAt, [...map.covered, ...traps.boxes], names);
+    if (relief > 0.4) signs.update(eye, land.heightAt, map.covered);
+    labels.draw(eye, land.heightAt, [...map.covered, ...signs.boxes], Math.max(0, relief * 2.5 - 1.5));
     if (pinned) {
       const at = { x: 0, y: 0, w: 0 };
       eye.toPage(pinned.x, pinned.y, land.heightAt(pinned.x, pinned.y), at);
@@ -192,6 +219,7 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
     try {
       const road = await pickRoad(at.lat, at.lon, near);
       pinned = null;
+      redraw();
       options.onRoad(whole(road, ''));
       options.onBusy(false);
       // What's near the tap shows at once. Then follow the same road as far as it goes, up to a few miles.
@@ -227,13 +255,12 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
   const isOn = (road: WholeRoad, at: Point) => road.path.some((p, i) => i % 10 === 0 && Math.hypot(toUnits(p).x - at.x, toUnits(p).y - at.y) * eye.unit < 60);
 
   // ---- moving around ----
-  const clampZoom = (zoom: number) => Math.max(FARTHEST, Math.min(CLOSEST, zoom));
-
   function glide(dx: number, dy: number, zoom: number, x = eye.width / 2, y = eye.height / 2): void {
     let done = 0;
     const began = performance.now();
     const [mx, my] = [eye.width / 2, eye.height / 2];
     if (diving) return;
+    goOnline();
     stop();
     motion = (now) => {
       const t = calm.matches ? 1 : Math.min(1, Math.max(0, (now - began) / 280));
@@ -251,6 +278,17 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
     motion = null;
     settleFlight?.();
     settleFlight = null;
+  }
+
+  /** Asks for new squares only when they'd be seen: not while the camera flies past, and not before anyone has left the land that came with the page. */
+  function allow(): void {
+    land.mayAsk = roads.mayAsk = online && !diving && !flying;
+    redraw();
+  }
+  function goOnline(): void {
+    if (online) return;
+    online = true;
+    allow();
   }
 
   const fingers = new Map<number, Point>();
@@ -282,12 +320,14 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
     pan(dx, dy) {
       if (!fingers.size) return;
       const at = middle();
+      goOnline();
       if (!picking) pinned = null;
       canvas.style.cursor = 'grabbing';
       eye.drag(at.x - dx, at.y - dy, at.x, at.y);
       redraw();
     },
     zoom(change, x, y) {
+      goOnline();
       eye.zoomAt(change, x, y, FARTHEST, CLOSEST);
       redraw();
     },
@@ -319,28 +359,35 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
     nudge: (dx, dy, zoom) => glide(dx, dy, zoom),
   });
 
+  function fitCanvas(): void {
+    ratio = sharpness.scale;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(eye.width, eye.height, false);
+    seasons.resize(canvas.width, canvas.height);
+    redraw();
+  }
   new ResizeObserver(() => {
     const { width, height } = host.getBoundingClientRect();
     if (!width || !height) return;
     const before = eye.height;
-    ratio = Math.min(light ? 1.75 : 2, devicePixelRatio || 1);
     if (before > 1) eye.pose.distance *= height / before;
     Object.assign(eye, { width, height });
-    renderer.setPixelRatio(ratio);
-    renderer.setSize(width, height, false);
-    labels.resize(width, height, ratio);
+    const most = Math.min(light ? 1.75 : 2, devicePixelRatio || 1, Math.sqrt(MOST_PIXELS / (width * height)));
+    sharpness = makeResolution(most, Math.min(1, most), pictureTimer(renderer.getContext() as WebGL2RenderingContext));
+    fitCanvas();
+    labels.resize(width, height, Math.min(2, devicePixelRatio || 1));
     if (!resting) paint(performance.now());
     redraw();
   }).observe(host);
   addEventListener('online', redraw);
   document.fonts?.load('750 16px "Overpass Variable"').then(() => {
     labels.resize(eye.width, eye.height, 0);
-    labels.resize(eye.width, eye.height, ratio);
+    labels.resize(eye.width, eye.height, Math.min(2, devicePixelRatio || 1));
     redraw();
   }, () => {});
 
-  const map: WinterMap = {
-    canvas, eye,
+  const map: LandMap = {
+    eye,
     get centre() {
       return toLatLon(eye.pose);
     },
@@ -353,14 +400,25 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
       resting = false;
       redraw();
     },
-    show(roads, grow = true) {
+    show(roads, fresh) {
       pinned = null;
-      route.show(roads, performance.now(), grow && !calm.matches);
+      route.show(roads, performance.now(), calm.matches ? undefined : fresh);
       redraw();
     },
-    mark(list, worst, bands) {
-      route.mark(list, bands);
-      traps.set(list, worst);
+    mark(spots) {
+      walkers.set(spots, seasons.now);
+      route.paint(walkers.all);
+      signs.set(walkers.all, seasons.now);
+      redraw();
+    },
+    get season() {
+      return seasons.now;
+    },
+    set season(id) {
+      if (id === seasons.now) return;
+      seasons.set(id, resting);
+      walkers.set(walkers.all.map(({ spot }) => spot), id);
+      signs.set(walkers.all, id);
       redraw();
     },
     fit(places, room, tilt = TILT, bearing = 0) {
@@ -387,28 +445,30 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
       }
       return trial.pose;
     },
-    fly(to, seconds, { flatten: flat = false, ease = gentle } = {}) {
-      stop();
+    fly(to, seconds, { ease = gentle, each } = {}) {
       const from = { ...eye.pose };
+      return map.play(seconds, (t) => {
+        const part = ease(t);
+        each?.(part);
+        return flight(from, to, part);
+      });
+    },
+    play(seconds, run) {
+      stop();
       const began = performance.now();
-      const goingIn = flat && to.distance < from.distance;
       const duration = calm.matches ? 0.001 : seconds;
+      flying = true;
+      allow();
       return new Promise((resolve) => {
-        settleFlight = resolve;
+        settleFlight = () => {
+          flying = false;
+          allow();
+          resolve();
+        };
         motion = (now) => {
-          const t = Math.min(1, Math.max(0, (now - began) / 1000 / duration));
-          const eased = ease(t);
-          eye.pose = flight(from, to, eased);
-          if (flat) {
-            diving = t < 1;
-            land.mayAsk = roads.mayAsk = !diving && !goingIn;
-            const near = goingIn ? eased : 1 - eased;
-            names = Math.max(0, 1 - near * 2.4);
-            // Up close the real road takes its place.
-            route.fade(1 - Math.max(0, Math.min(1, (near - 0.76) / 0.16)));
-            land.flatten(1 - Math.max(0, (near - 0.45) / 0.55) ** 1.5);
-          }
-          return t < 1;
+          const part = Math.min(1, Math.max(0, (now - began) / 1000 / duration));
+          eye.pose = run(part);
+          return part < 1;
         };
         redraw();
       });
@@ -419,18 +479,27 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
       eye.ground = land.heightAt(to.x, to.y);
       redraw();
     },
-    steer(run) {
-      stop();
-      motion = run && ((_now, dt) => run(dt));
-      redraw();
+    pickAt, goOnline,
+    get relief() {
+      return relief;
     },
-    pickAt,
-    zoomBy: (change) => glide(0, 0, clampZoom(eye.zoom + change) - eye.zoom),
-    land: land.real,
-    hideTraps: (hidden) => traps.hide(hidden),
-    raise(meeting) {
-      traps.raise(meeting);
-      redraw();
+    set relief(next) {
+      relief = next;
+      land.flatten(next);
+      signs.hide(next < 1);
+    },
+    get busy() {
+      return diving;
+    },
+    set busy(next) {
+      diving = next;
+      allow();
+      canvas.inert = next;
+    },
+    focus(spot) {
+      // Signs may have moved while nobody was looking.
+      paint(performance.now());
+      if (!spot || !signs.focus(spot)) canvas.focus({ preventScroll: true });
     },
     covered: [],
     rest(quiet) {
@@ -440,9 +509,24 @@ export function createWinterMap(host: HTMLElement, options: MapOptions): WinterM
         frame = 0;
       } else redraw();
     },
-    redraw,
   };
-  if (import.meta.env.DEV) Object.assign(window, { winterMap: map });
+  if (import.meta.env.DEV) Object.assign(window, { landMap: map });
   return map;
+}
+
+/** The sky, over the whole picture behind the land. */
+function createSky(uniforms: Record<string, IUniform>): { mesh: Mesh; aim(eye: Eye): void } {
+  const back = { value: new Matrix4() };
+  const shape = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const mesh = new Mesh(shape, new RawShaderMaterial({ glslVersion: GLSL3, depthTest: false, depthWrite: false, ...skyShader, uniforms: { ...uniforms, uBack: back } }));
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return {
+    mesh,
+    aim({ camera }) {
+      // From the picture back to a direction: the lens undone, then the way the camera is turned.
+      back.value.copy(camera.matrixWorld).setPosition(0, 0, 0).multiply(camera.projectionMatrixInverse);
+    },
+  };
 }
 
