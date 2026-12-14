@@ -1,0 +1,93 @@
+/* The drive. Everything is under .drive, so it can sit in any page. */
+.drive {
+  --ink: #14212b;
+  --yellow: #f7b500;
+  --edge: clamp(16px, 3vw, 44px);
+  position: fixed; z-index: 2; inset: 0; overflow: hidden; color: var(--ink); background: #14212b;
+  font: 500 17px/1.35 'Overpass Variable', 'Overpass', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; touch-action: none;
+  opacity: 1; transition: opacity 0.32s;
+}
+.drive[hidden], .drive [hidden] { display: none; }
+/* Getting ready behind whatever is showing now, or on its way out. */
+.drive.out { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.32s, visibility 0s 0.32s; }
+.drive *, .drive *::before { box-sizing: border-box; margin: 0; }
+.drive button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+.drive :focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px var(--ink); }
+.drive .icon { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.drive canvas, .drive-pad { position: absolute; inset: 0; width: 100%; height: 100%; }
+.drive-pad { touch-action: none; cursor: grab; }
+.drive-pad:active { cursor: grabbing; }
+
+/* Controls lie on small plates, because behind them it can be a snowfield or a black road. */
+.drive-back { position: absolute; left: calc(var(--edge) - 6px); top: max(14px, env(safe-area-inset-top)); display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%; background: rgb(246 250 253 / 0.92); }
+.drive-back:hover { background: #fff; }
+
+/* The speed, like the plates at the roadside that tell you yours. */
+.drive-speed { position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: auto auto; align-items: end; column-gap: 14px; padding: 22px 24px 14px; border-radius: 16px; color: #fff; background: var(--ink); pointer-events: none; }
+.drive-speed b { grid-row: 1 / 3; min-width: 1.12em; text-align: center; font-size: clamp(76px, 8vw, 116px); font-weight: 820; line-height: 0.76; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.drive-speed span { grid-column: 2; grid-row: 2; font-size: 20px; font-weight: 750; line-height: 1; padding-bottom: 2px; }
+.drive-speed svg { grid-column: 2; grid-row: 1; width: 36px; height: 40px; fill: none; stroke: currentColor; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.drive-speed.fast { color: var(--ink); background: var(--yellow); }
+.drive-speed.fast svg { opacity: 1; animation: drive-press 0.7s infinite; }
+@keyframes drive-press { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(4px); } }
+[data-act='made'] .drive-speed, [data-act='late'] .drive-speed, [data-act='ended'] .drive-speed { display: none; }
+
+/* Where you pulled from, and how hard. Past the rim the tyres let go. */
+.drive-ring { position: absolute; width: 144px; height: 144px; margin: -72px; border: 4px solid rgb(255 255 255 / 0.9); border-radius: 50%; background: rgb(20 33 43 / 0.28); pointer-events: none; transition: border-color 0.15s, background 0.15s; }
+.drive-ring i { position: absolute; inset: 50% auto auto 50%; width: 34px; height: 34px; margin: -17px; border-radius: 50%; background: #fff; }
+.drive-ring.over { border-color: var(--yellow); background: rgb(247 181 0 / 0.3); }
+.drive-ring.over i { background: var(--yellow); }
+
+.drive-hint { position: absolute; left: 50%; bottom: calc(var(--edge) + env(safe-area-inset-bottom)); width: 168px; margin-left: -84px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.drive-hint.on { opacity: 1; transition: opacity 0.5s 0.5s; }
+.drive-hint rect { fill: rgb(246 250 253 / 0.94); }
+.drive-hint path { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.drive-hint .down rect { fill: var(--yellow); }
+.on .down { animation: drive-tap 1.5s 1.2s infinite; }
+@keyframes drive-tap { 0%, 45%, 100% { translate: 0 0; } 15%, 32% { translate: 0 5px; } }
+.drive-hint .rim { fill: rgb(20 33 43 / 0.4); stroke: #fff; stroke-width: 3; }
+.drive-hint .rim ~ path { stroke: #fff; }
+.drive-hint .thumb { fill: var(--yellow); }
+.on .thumb { animation: drive-pull 2s 0.9s infinite; }
+@keyframes drive-pull { 0%, 15%, 100% { translate: 0 0; } 45%, 75% { translate: 0 24px; } }
+
+/* The end: one line and two buttons. */
+.drive-end { position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); max-width: calc(100% - 2 * var(--edge)); display: grid; justify-items: start; gap: 18px; pointer-events: none; }
+.drive-line { padding: 16px 22px 10px; border-radius: 14px; color: #fff; background: var(--ink); font-size: clamp(26px, 2.9vw, 42px); font-weight: 800; line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.drive-line:empty { display: none; }
+/* These words are on the road already. */
+[data-act='late'] .drive-line { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.drive-buttons { display: flex; gap: 10px; }
+.drive-buttons:empty { display: none; }
+.drive-buttons button { min-height: 58px; padding: 5px 30px 0; border: 0; border-radius: 12px; font-size: 20px; font-weight: 780; pointer-events: auto; animation: drive-come 0.3s backwards; }
+.drive-buttons button:active { transform: translateY(1px); }
+.drive-main { background: var(--yellow); }
+.drive-main:hover { background: #ffc629; }
+.drive-quiet { background: rgb(246 250 253 / 0.94); }
+.drive-quiet:hover { background: #fff; }
+@keyframes drive-come { from { opacity: 0; transform: translateY(8px); } }
+.drive-credit { position: absolute; right: var(--edge); bottom: max(8px, env(safe-area-inset-bottom)); padding: 2px 6px 0; border-radius: 4px; color: var(--ink); background: rgb(246 250 253 / 0.6); font-size: 11px; text-decoration: none; }
+.drive-credit:hover { text-decoration: underline; }
+
+@media (orientation: portrait) {
+  .drive-speed { left: 50%; bottom: auto; top: calc(14px + env(safe-area-inset-top)); translate: -50% 0; padding: 16px 18px 9px; }
+  .drive-speed b { font-size: 68px; }
+  .drive-hint { bottom: calc(84px + env(safe-area-inset-bottom)); width: 190px; margin-left: -95px; }
+  .drive-end { left: 16px; right: 16px; bottom: calc(34px + env(safe-area-inset-bottom)); max-width: none; justify-items: stretch; gap: 10px; }
+  .drive-line { font-size: 27px; text-align: center; }
+  .drive-buttons button { flex: 1; padding-inline: 10px; }
+  .drive-credit { right: auto; left: 50%; translate: -50% 0; white-space: nowrap; }
+}
+/* A phone on its side. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .drive-speed { padding: 14px 16px 8px; border-radius: 12px; }
+  .drive-speed b { font-size: 58px; }
+  .drive-speed span { font-size: 16px; }
+  .drive-speed svg { width: 28px; height: 30px; }
+  .drive-end { gap: 10px; }
+  .drive-line { font-size: 24px; padding: 11px 16px 6px; }
+  .drive-buttons button { min-height: 48px; padding-inline: 22px; font-size: 18px; }
+  .drive-hint { width: 130px; margin-left: -65px; bottom: 26px; }
+}
+@media (prefers-reduced-motion: reduce) { .drive *, .drive-buttons button { animation: none !important; } }

@@ -1,11 +1,10 @@
-/** Draws the neighbourhood of a curve: side streets as openings in the ploughed bank, and buildings with snow on their roofs. */
+/** Draws the neighbourhood of a curve: side streets as openings in the ploughed bank, and buildings. The snow on their roofs goes when the winter does. */
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, ShapeUtils, Vector2, type IUniform, type Scene } from 'three';
+import { BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, ShapeUtils, Vector2, type Scene } from 'three';
 import type { Point } from '../../core/road';
 import { project, type Road } from '../../core/sim';
 import { Solid, solidMaterial, solidShadow, type Finish } from '../../core/world/props/solid';
-import { LIGHTING, type Shade } from '../../core/world/shade';
-import { blocker, eyeOf, type Place, type Stand } from './framing';
+import { groundIn, stageLight } from './light';
 import type { Building, Neighbourhood, SideStreet } from './neighbourhood';
 
 /** The layer only the sun's camera looks at (shadows.ts). */
@@ -16,21 +15,15 @@ const [RIGHT, LEFT] = [-2.35, 5.95];
 const CLEAR = 9;
 /** Buildings stay under this slope from the road, so the camera can always see the road over them. */
 const OVERLOOK = 0.2;
-/** A building closer to the camera than this share of the way to the road is only a big roof in the way. */
-const CLOSE = 0.5;
 const WALLS: readonly Finish[] = ['#c9c4b8', '#a8533f', '#7f9fb5', '#d8c48f', '#8fa98c', '#b5735a', '#dfe3e6', '#5f7f99'].map((color) => ({ color, snow: 0.2 }));
 const GLASS: Finish = { color: '#1d242b', snow: 0 };
+/** Somebody's home. How bright it is follows the time of day. */
+const LAMPLIT: Finish = { color: '#5f452b', snow: 0, glow: 1 };
 const ROOF: Finish = { color: '#6a6f74', snow: 1.6 };
+/** The edge of the snow on a roof, and the edge of the roof itself when there is none. */
+const EAVES: Finish = { color: '#dfe6ee', bare: '#4f565c' };
 
 type HeightAt = (x: number, y: number) => number;
-interface House extends Place {
-  radius: number;
-  /** From the road up to its ridge, in metres. */
-  tall: number;
-  /** Its part of the list of faces. */
-  first: number;
-  count: number;
-}
 
 /** Keeps trees out of a round spot. */
 type Take = (x: number, y: number, r: number) => void;
@@ -38,36 +31,14 @@ type Take = (x: number, y: number, r: number) => void;
 export interface Town {
   /** Builds it on the road that's in the scene. It replaces the last one. */
   build(around: Neighbourhood | null, road: Road, heightAt: HeightAt): void;
-  /** Takes away the buildings that hide these spots on the road from there, or that fill the picture up close. Null brings them all back. */
-  open(view: { stand: Stand; spots: readonly Place[] } | null): void;
+  clear(): void;
   /** True where a street or a building is, so no tree may stand there. */
   covers(x: number, y: number): boolean;
 }
 
-/** The stage's own light rules, so what's built here sits in the same morning. Any of the ground's materials knows them. */
-function shadeOf(ground: ShaderMaterial, low: boolean): Shade {
-  return {
-    uniforms: ground.uniforms as Record<string, IUniform>,
-    apply() {},
-    material: ({ own, lightOnce: _, vertexShader, fragmentShader, ...rest }) => new ShaderMaterial({
-      ...rest, vertexShader, fragmentShader: `${low ? '#define LOW\n' : ''}${LIGHTING}\n${fragmentShader}`, uniforms: { ...ground.uniforms, ...own },
-    }),
-  };
-}
-
-/** The road strip and the fields around it. They wear one material, and it's the only one with a mirror in it. */
-const groundIn = (scene: Scene) => scene.children.filter((part): part is Mesh<BufferGeometry, ShaderMaterial> => {
-  const material = (part as Mesh).material as ShaderMaterial | undefined;
-  return !!material?.uniforms?.uMirrorMatrix;
-});
-
 export function createTown(scene: Scene, low: boolean): Town {
   const group = new Group();
   scene.add(group);
-  let houses: House[] = [];
-  /** Which corners make up every face, and the same list as it was with every building there. */
-  let index: BufferAttribute | null = null;
-  let whole: ArrayLike<number> = [];
   /** Round spots no tree may stand in, by 16 m squares. */
   const taken = new Map<string, { x: number; y: number; r: number }[]>();
   const take: Take = (x, y, r) => {
@@ -82,27 +53,19 @@ export function createTown(scene: Scene, low: boolean): Town {
       group.remove(part);
     }
     taken.clear();
-    [houses, index] = [[], null];
   }
 
   return {
+    clear,
     build(around, road, heightAt) {
       clear();
       const ground = groundIn(scene);
       if (!around || !ground.length) return;
-      const shade = shadeOf(ground[0].material, low);
+      const shade = stageLight(scene, low);
 
       const raised = around.buildings.flatMap((building) => raise(building, road, heightAt, take) ?? []);
       if (raised.length) {
-        const shape = mergeGeometries(raised.map((one) => one.shape));
-        let first = 0;
-        houses = raised.map(({ shape: own, ...about }) => {
-          const count = own.index!.count;
-          first += count;
-          return { ...about, first: first - count, count };
-        });
-        index = shape.index;
-        whole = index!.array.slice();
+        const shape = mergeGeometries(raised);
         const shadow = new Mesh(shape, solidShadow(shade));
         shadow.layers.set(SUN_LAYER);
         group.add(new Mesh(shape, solidMaterial(shade)), shadow);
@@ -122,17 +85,6 @@ export function createTown(scene: Scene, low: boolean): Town {
         group.add(new Mesh(shape, new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, uMirrorOn: { value: 0 }, uGrip: { value: SALTED } }, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -30 })));
       }
       for (const part of group.children) part.frustumCulled = false;
-    },
-    open(view) {
-      if (!index) return;
-      (index.array as Uint32Array).set(whole);
-      if (view) {
-        const [hides, eye] = [blocker(view.stand, view.spots), eyeOf(view.stand)];
-        for (const { x, y, radius, tall, first, count } of houses) {
-          if (Math.hypot(x - eye.x, y - eye.y) < view.stand.distance * CLOSE + radius || hides(x, y, radius + 2, tall)) (index.array as Uint32Array).fill(0, first, first + count);
-        }
-      }
-      index.needsUpdate = true;
     },
     covers(x, y) {
       const [cx, cy] = [Math.floor(x / 16), Math.floor(y / 16)];
@@ -159,7 +111,7 @@ function past(road: Road, { x, y }: Point): number {
 const pickFrom = ({ x, y }: Point) => Math.abs(Math.sin(Math.round(x) * 12.9898 + Math.round(y) * 78.233) * 43758.5453) % 1;
 
 // ---- buildings ----
-function raise({ corners, area }: Building, road: Road, heightAt: HeightAt, take: Take): (Omit<House, 'first' | 'count'> & { shape: BufferGeometry }) | null {
+function raise({ corners, area }: Building, road: Road, heightAt: HeightAt, take: Take): BufferGeometry | null {
   const gap = Math.min(...corners.map((p) => past(road, p)));
   if (gap < CLEAR || area < 12) return null;
   const dice = pickFrom(corners[0]);
@@ -178,7 +130,7 @@ function raise({ corners, area }: Building, road: Road, heightAt: HeightAt, take
   plain.forEach((a, i) => {
     const b = plain[(i + 1) % plain.length];
     solid.face([[a.x, a.y, foot], [b.x, b.y, foot], [b.x, b.y, top], [a.x, a.y, top]], wall);
-    windows(solid, a, b, top - tall, tall);
+    windows(solid, a, b, top - tall, tall, dice + i * 0.37);
   });
   if (area < 320) gable(solid, plain, top, wall);
   else {
@@ -186,14 +138,14 @@ function raise({ corners, area }: Building, road: Road, heightAt: HeightAt, take
     for (const three of flat) solid.face(three.map((i) => [plain[i].x, plain[i].y, top + 0.25]), ROOF);
     plain.forEach((a, i) => {
       const b = plain[(i + 1) % plain.length];
-      solid.face([[a.x, a.y, top], [b.x, b.y, top], [b.x, b.y, top + 0.25], [a.x, a.y, top + 0.25]], { color: '#e6ebf1' });
+      solid.face([[a.x, a.y, top], [b.x, b.y, top], [b.x, b.y, top + 0.25], [a.x, a.y, top + 0.25]], EAVES);
     });
   }
-  return { ...centre, radius: Math.max(...corners.map((p) => Math.hypot(p.x - centre.x, p.y - centre.y))), tall: top + (area < 320 ? 2.6 : 0.3), shape: solid.build() };
+  return solid.build();
 }
 
 /** A row of windows for every floor, on walls long enough to have some. */
-function windows(solid: Solid, a: Point, b: Point, floor: number, tall: number): void {
+function windows(solid: Solid, a: Point, b: Point, floor: number, tall: number, dice: number): void {
   const long = Math.hypot(b.x - a.x, b.y - a.y);
   const count = Math.min(14, Math.floor((long - 1) / 2.9));
   if (count < 1) return;
@@ -202,7 +154,7 @@ function windows(solid: Solid, a: Point, b: Point, floor: number, tall: number):
   for (let up = floor + 1; up + 1.6 < floor + tall; up += 3) {
     for (let i = 0; i < count; i++) {
       const middle = (long * (i + 0.5)) / count;
-      solid.face([at(middle - 0.55, up), at(middle + 0.55, up), at(middle + 0.55, up + 1.35), at(middle - 0.55, up + 1.35)], GLASS);
+      solid.face([at(middle - 0.55, up), at(middle + 0.55, up), at(middle + 0.55, up + 1.35), at(middle - 0.55, up + 1.35)], (dice * 7.3 + i * 0.618 + up) % 1 < 0.4 ? LAMPLIT : GLASS);
     }
   }
 }
@@ -237,9 +189,9 @@ function gable(solid: Solid, [a, b, c, d]: readonly Point[], top: number, wall: 
     const [left, right] = [-over, long + over];
     const order = (points: number[][]) => (sign > 0 ? points : points.reverse());
     solid.face(order([eave(left, snow), eave(right, snow), peak(right, snow), peak(left, snow)]), ROOF);
-    solid.face(order([eave(left, 0), eave(right, 0), eave(right, snow), eave(left, snow)]), { color: '#dfe6ee' });
-    solid.face([eave(right, 0), peak(right, 0), peak(right, snow), eave(right, snow)], { color: '#dfe6ee' });
-    solid.face([peak(left, 0), eave(left, 0), eave(left, snow), peak(left, snow)], { color: '#dfe6ee' });
+    solid.face(order([eave(left, 0), eave(right, 0), eave(right, snow), eave(left, snow)]), EAVES);
+    solid.face([eave(right, 0), peak(right, 0), peak(right, snow), eave(right, snow)], EAVES);
+    solid.face([peak(left, 0), eave(left, 0), eave(left, snow), peak(left, snow)], EAVES);
   }
 }
 
@@ -263,8 +215,8 @@ const ROWS: readonly (readonly [side: number, share: number, copies: number])[] 
 ];
 /** Side streets start this far past the edge of the main road, so a little on it, in metres. */
 const EDGE = -0.5;
-/** Grip of what the side streets are covered in, only for its looks: salted tar, with no ice for the sun to glare on. */
-const SALTED = 0.75;
+/** Grip of what the side streets are covered in, only for its looks: packed snow with the tar showing in the tracks. */
+const SALTED = 0.4;
 const squareOf = (x: number, y: number) => Math.floor(x / 16) * 73856093 + Math.floor(y / 16);
 
 function pave({ position, normal, road: copy, index, digs }: Paving, { line, width }: SideStreet, road: Road, heightAt: HeightAt, take: Take): void {

@@ -1,0 +1,180 @@
+/**
+ * The real hills and mountains behind the road, in the same season and light as the road itself. The road is drawn flat,
+ * because that's how the cars are worked out, but the land around it rises where it really does.
+ */
+import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, type Scene, type ShaderMaterial } from 'three';
+import { metresPerUnit, TILE_UNITS, toUnits, type LatLon } from '../../core/road/geo';
+import { END } from '../../core/world/shade';
+import { loadHeights, SIDE } from '../map/heights';
+import { stageLight } from './light';
+
+/** Height above the sea in metres, at a spot in map units. */
+export type Land = (x: number, y: number) => number;
+
+/** Spokes and rings of the mesh, and where it begins and ends, in metres from the curve. */
+const FINE = { spokes: 840, rings: 104 }, COARSE = { spokes: 480, rings: 70 };
+const [NEAR, FAR] = [420, 15_000];
+/** The stage sees 6 km. Land farther than this is drawn closer and smaller, so it looks exactly the same. */
+const TRUE = 2200;
+const REACH = 3200;
+
+interface Spot { x: number; y: number }
+
+export interface Hills {
+  /** `middle` is where the curve's middle sits in the simulation's metres, and `from` is where the drawn road begins. */
+  build(land: Land, at: LatLon, middle: Spot, from: Spot): void;
+  clear(): void;
+}
+
+const VERTEX = /* glsl */ `
+  attribute vec3 slope;
+  attribute vec2 land;
+  varying vec3 vSlope, vPos;
+  varying vec2 vLand;
+  void main() {
+    vLand = land;
+    vSlope = slope;
+    vPos = position;
+    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+  }`;
+
+const FRAGMENT = /* glsl */ `
+  uniform vec3 uGrass, uGrassDark, uNeedle, uNeedleDark;
+  varying vec3 vSlope, vPos;
+  varying vec2 vLand;
+  float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
+  /** Ridges and gullies, from buttresses down to boulders. Each size runs a different way, so no pattern shows. */
+  float crags(vec2 p, float away) {
+    float sum = 0.0, size = 1.0;
+    mat2 turn = mat2(0.8, -0.6, 0.6, 0.8);
+    p /= 260.0;
+    for (int i = 0; i < 5; i++) {
+      sum += noise(p) * size * (1.0 - smoothstep(0.5, 1.6, away * exp2(float(i)) / 90000.0));
+      p = turn * p * 2.07 + 11.0;
+      size *= 0.5;
+    }
+    return sum;
+  }
+  void main() {
+    // Where this really is, however close it's drawn.
+    vec2 world = vPos.xz * vLand.y;
+    float away = vLand.x;
+    vec3 plain = normalize(vSlope * vec3(1.3, 1.0, 1.3));
+    // Steep ground is broken ground. Meadows stay smooth.
+    float rough = smoothstep(0.01, 0.14, 1.0 - plain.y), e = 2.5 + away * 0.0016, here = crags(world, away);
+    vec2 lean = vec2(crags(world + vec2(e, 0.0), away) - here, crags(world + vec2(0.0, e), away) - here) / e;
+    vec3 n = normalize(plain - vec3(lean.x, 0.0, lean.y) * (6.0 + 30.0 * rough));
+    float grain = noise(world / 23.0);
+    vec3 open = mix(mix(uGrassDark, uGrass, 0.35 + 0.65 * grain), vec3(0.84, 0.88, 0.93), uWinter);
+    float rock = smoothstep(0.2, 0.3, 1.0 - n.y + (here - 1.0) * 0.6 + (grain - 0.5) * 0.14) * rough;
+    vec3 albedo = mix(open, mix(vec3(0.3, 0.29, 0.27), vec3(0.2, 0.23, 0.28), uWinter), rock * 0.8);
+    // Nobody asked the map where the woods are. Most hills have some, and less of it up high.
+    // At the edges they thin out tree by tree.
+    float thick = smoothstep(0.34, 0.62, noise(world / 640.0) * 0.6 + noise(world / 210.0) * 0.4 + 0.06 - max(0.0, vPos.y - 260.0) * 0.0009);
+    float woods = smoothstep(-0.14, 0.14, thick * 1.3 - 0.12 - (noise(world / 11.0) * 0.6 + noise(world / 5.0) * 0.4));
+    float crowns = noise(world / 9.0) * 0.5 + noise(world / 4.0) * 0.5;
+    vec3 trees = mix(uNeedleDark * 0.7, uNeedle, smoothstep(0.25, 0.7, crowns)) * mix(1.0, 1.25, uWinter);
+    albedo = mix(albedo, trees, woods * 0.9);
+    vec3 c = albedo * (skyLight(n) + uKey * max(0.0, dot(n, uKeyDir)));
+    // As hazy as the stage's own land where that ends, and then fading slower than fog this thick would have it, or
+    // nobody would ever see a mountain.
+    vec3 d = vPos - cameraPosition;
+    float clear = (1.0 - hazeAmount(cameraPosition + d * min(1.0, 650.0 / length(d)))) * exp(-max(0.0, away - 650.0) * uFog.x * 0.1);
+    d = normalize(d);
+    gl_FragColor = finish(mix(c, hazeColor(d), 1.0 - clear), 1.0);
+    ${END}
+  }`;
+
+export function createHills(scene: Scene, low: boolean): Hills {
+  let mesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
+  const { spokes: SPOKES, rings: RINGS } = low ? COARSE : FINE;
+  const clear = (): void => {
+    mesh?.geometry.dispose();
+    mesh?.material.dispose();
+    mesh?.removeFromParent();
+    mesh = null;
+  };
+  return {
+    clear,
+    build(land, at, middle, from) {
+      clear();
+      const home = toUnits(at), unit = metresPerUnit(at.lat), level = land(home.x, home.y);
+      const back = { x: from.x - middle.x, y: from.y - middle.y };
+      const count = SPOKES * RINGS;
+      const [position, about, slope] = [new Float32Array(count * 3), new Float32Array(count * 2), new Float32Array(count * 3)];
+      const rises = new Float32Array(count);
+      const radius = Array.from({ length: RINGS }, (_, j) => NEAR * (FAR / NEAR) ** (j / (RINGS - 1)));
+      const turn = Array.from({ length: SPOKES }, (_, i) => [Math.cos((i / SPOKES) * 2 * Math.PI), Math.sin((i / SPOKES) * 2 * Math.PI)]);
+      for (let j = 0; j < RINGS; j++) {
+        const r = radius[j];
+        for (let i = 0; i < SPOKES; i++) {
+          const [east, north] = [turn[i][0] * r, turn[i][1] * r];
+          // Near the road, all of it, the land eases down to the flat the cars drive on.
+          const along = Math.max(0, Math.min(1, (east * back.x + north * back.y) / (back.x ** 2 + back.y ** 2)));
+          const away = Math.hypot(east - back.x * along, north - back.y * along);
+          const part = Math.min(1, Math.max(0, (away - NEAR) / 650));
+          const eased = part * part * (3 - 2 * part);
+          const [x, y] = [home.x + east / unit, home.y - north / unit];
+          const k = j * SPOKES + i;
+          rises[k] = (land(x, y) - level) * eased - 14 * (1 - eased);
+          const drawn = r < TRUE ? r : TRUE + (1 - Math.exp((TRUE - r) / 4500)) * REACH;
+          position.set([middle.x + (east * drawn) / r, (rises[k] * drawn) / r, -(middle.y + (north * drawn) / r)], k * 3);
+          about.set([r, r / drawn], k * 2);
+        }
+      }
+      for (let j = 0; j < RINGS; j++) {
+        const [a, b] = [Math.max(0, j - 1), Math.min(RINGS - 1, j + 1)];
+        for (let i = 0; i < SPOKES; i++) {
+          const k = j * SPOKES + i;
+          const out = (rises[b * SPOKES + i] - rises[a * SPOKES + i]) / (radius[b] - radius[a]);
+          const round = (rises[j * SPOKES + ((i + 1) % SPOKES)] - rises[j * SPOKES + ((i + SPOKES - 1) % SPOKES)]) / ((4 * Math.PI * radius[j]) / SPOKES);
+          const [c, s] = turn[i];
+          const [east, north] = [out * c - round * s, out * s + round * c];
+          const long = Math.hypot(east, north, 1);
+          slope.set([-east / long, 1 / long, north / long], k * 3);
+        }
+      }
+      const index = new Uint32Array(SPOKES * (RINGS - 1) * 6);
+      let next = 0;
+      for (let j = 0; j < RINGS - 1; j++) {
+        for (let i = 0; i < SPOKES; i++) {
+          const [a, b] = [j * SPOKES + i, j * SPOKES + ((i + 1) % SPOKES)];
+          index.set([a, b, a + SPOKES, b, b + SPOKES, a + SPOKES], next);
+          next += 6;
+        }
+      }
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(position, 3));
+      g.setAttribute('land', new BufferAttribute(about, 2));
+      g.setAttribute('slope', new BufferAttribute(slope, 3));
+      g.setIndex(new BufferAttribute(index, 1));
+      mesh = new Mesh(g, stageLight(scene, low).material({ side: DoubleSide, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    },
+  };
+}
+
+/** Level of the squares to fetch, about 10 km to a side in the US. */
+const ZOOM = 11;
+
+/** The land around a curve: four squares of heights. Null when they can't be had. */
+export async function fetchLand(at: LatLon): Promise<Land | null> {
+  const size = TILE_UNITS * 2 ** (14 - ZOOM), home = toUnits(at);
+  const [column, row] = [Math.round(home.x / size) - 1, Math.round(home.y / size) - 1];
+  const squares = await Promise.all([0, 1, 2, 3].map((i) => loadHeights(ZOOM, column + (i & 1), row + (i >> 1)).catch(() => null)));
+  if (squares.some((square) => !square)) return null;
+  return (x, y) => {
+    const [u, v] = [Math.max(0, Math.min(1.9999, x / size - column)) * SIDE, Math.max(0, Math.min(1.9999, y / size - row)) * SIDE];
+    const heights = squares[Math.floor(u / SIDE) + Math.floor(v / SIDE) * 2]!;
+    const [i, j] = [Math.min(SIDE - 2, Math.floor(u % SIDE)), Math.min(SIDE - 2, Math.floor(v % SIDE))];
+    const [fx, fy] = [Math.min(1, (u % SIDE) - i), Math.min(1, (v % SIDE) - j)];
+    const k = j * SIDE + i;
+    return (heights[k] * (1 - fx) + heights[k + 1] * fx) * (1 - fy) + (heights[k + SIDE] * (1 - fx) + heights[k + SIDE + 1] * fx) * fy;
+  };
+}

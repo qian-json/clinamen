@@ -1,5 +1,5 @@
 /**
- * What really stands around a curve: side streets, buildings, woods and the names you pass on the way in. It comes from the
+ * What really stands around a curve: side streets, buildings and woods. It comes from the
  * same map squares as the road. The road into the curve is drawn straight here (approach.ts), so everything beside it is
  * moved along, and a side street meets the road just as far from the curve as it really does.
  */
@@ -24,14 +24,9 @@ export interface Building {
   area: number;
 }
 
-/** A named street that meets the road, and how far along it. */
-export interface Crossing { name: string; s: number }
-
 export interface Neighbourhood {
   streets: SideStreet[];
   buildings: Building[];
-  /** In the order you pass them. */
-  crossings: Crossing[];
   /** How much of the land beside the road is woods, from 0 to 1. */
   woods: number;
 }
@@ -117,7 +112,7 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, drawn: Ro
     const move = mover(real, drawn);
     const toMap = (p: Point) => toUnits(grid.toLatLon({ x: p.x - middle.x, y: p.y - middle.y }));
     return {
-      ...streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, move),
+      streets: streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, move),
       buildings: buildingsFrom(found.flatMap((one) => one.buildings), toScene, move),
       woods: woodsBeside(found.flatMap((one) => one.woods), real, toMap),
     };
@@ -126,7 +121,7 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, drawn: Ro
   }
 }
 
-function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, move: Move): Pick<Neighbourhood, 'streets' | 'crossings'> {
+function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, move: Move): SideStreet[] {
   const moved = lines.map((line) => {
     const spots = [...fine(line.points, toScene)].map(move);
     const along = spots.filter((spot) => spot && Math.abs(spot.n) < ON_ROAD).length * STEP;
@@ -135,7 +130,6 @@ function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: numbe
   // Streets that meet a motorway nearly always pass over or under it.
   const fast = moved.some(({ line, along, isOwn }) => isOwn && along > 45 && (line.kind === 'motorway' || line.kind === 'trunk'));
   const streets: SideStreet[] = [];
-  const crossings = new Map<string, number>();
   for (const { line, spots, isOwn } of moved) {
     const least = fast ? 26 : isOwn ? ON_ROAD + 4 : 0;
     let piece: Point[] = [];
@@ -147,13 +141,12 @@ function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: numbe
     for (const spot of spots) {
       const apart = before && spot ? Math.hypot(spot.x - before.x, spot.y - before.y) : 0;
       if (!spot || apart > STEP * 3 || Math.abs(spot.n) < least) keep();
-      if (spot && !isOwn && !fast && line.name && Math.abs(spot.n) < ON_ROAD && !crossings.has(line.name)) crossings.set(line.name, spot.s);
       if (spot && Math.abs(spot.n) >= least) piece.push({ x: spot.x, y: spot.y });
       before = spot;
     }
     keep();
   }
-  return { streets, crossings: [...crossings].map(([name, s]) => ({ name, s })).sort((a, b) => a.s - b.s) };
+  return streets;
 }
 
 /** Share of the land beside the road that's woods on the map, from 0 to 1. */
