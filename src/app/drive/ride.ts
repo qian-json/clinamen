@@ -6,7 +6,7 @@ import {
 import type { Pull } from './control';
 import type { Course } from './course';
 import { paveAcross, pointOn } from './path';
-import { bendAhead, spareForBrake, wheelRange } from './wheel';
+import { bendAhead, spareGrip, wheelRange } from './wheel';
 
 /** What became of it: round the curve, stopped, or out of the lane for good. */
 export type Outcome = 'driving' | 'made' | 'stopped' | 'lost';
@@ -104,7 +104,7 @@ export function startRide(course: Course, watch: boolean, leftHand = false): Rid
 
     const brake = Math.max(0, pull.y - 0.06) / 0.94, gas = Math.max(0, -pull.y - 0.06) / 0.94;
     // Inside the ring the pedal asks for what the tyres have to spare. Pulling past the ring locks them.
-    const left = past + (1 - past) * spareForBrake(car.u, car.r, bend, setup.grip);
+    const left = past + (1 - past) * spareGrip(car.u, car.r, bend, setup.grip);
     ask.brake = Math.min(1, (brake * left * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
     // Gas takes the car to the speed they chose and keeps it there, uphill too, but never past it.
     ask.gas = gas > 0 ? Math.min(1, gas / 0.9) * holdSpeed(setup.speed, car.u, grade(), machine).gas : brake > 0 && car.u > 1 ? NEUTRAL : 0;

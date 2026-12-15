@@ -26,10 +26,10 @@ export function wheelRange(u: number, grip: number, bend: number): number {
 }
 
 /**
- * Like ABS: when the tyres are busy turning, and braking lifts weight off the rear ones, the brake asks only for what they
- * have to spare. Busy is whichever is more: what the road ahead asks, or what the car is doing. `yaw` is how fast it turns.
+ * Like ABS and traction control: when the tyres are busy turning, the brake and the gas ask only for what they have to
+ * spare, 0.1 to 1. Busy is whichever is more: what the road ahead asks, or what the car is doing. `yaw` is how fast it turns.
  */
-export function spareForBrake(u: number, yaw: number, bend: number, grip: number): number {
+export function spareGrip(u: number, yaw: number, bend: number, grip: number): number {
   const busy = Math.min(1, Math.max(1.1 * u * u * bend, Math.abs(u * yaw)) / (grip * G));
   return Math.max(0.1, Math.sqrt(1 - busy * busy) * (1 - 0.8 * Math.min(1, busy / 0.5)));
 }
