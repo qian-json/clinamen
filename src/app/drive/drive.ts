@@ -132,7 +132,7 @@ export function createDrive(options: DriveOptions): Drive {
     if (free) return rollFree();
     if (!place || !glider || !course) return;
     lesson = show;
-    ride = startRide(course, show);
+    ride = startRide(course, show, leftHand);
     say(null);
     place.stage.freeze(true);
     place.tidy();
@@ -148,7 +148,7 @@ export function createDrive(options: DriveOptions): Drive {
     control.start();
     if (show) {
       hint.hide();
-      say(null, button('Skip', 'plate drive-quiet', skip));
+      say(null, button('Drive it', 'plate drive-quiet', () => roll(false)), button('Skip', 'plate drive-quiet', skip));
     } else {
       hint.show(speedOf(course.setup.speed));
       say(null, button('Watch', 'plate drive-quiet', () => roll(true)));
@@ -401,7 +401,7 @@ export function createDrive(options: DriveOptions): Drive {
 
     const choices: [string, () => void][] = [];
     if (ending === 'gotAway' && worse) choices.push([`Try ${worse.surface}`, () => void tryWorse()]);
-    if (choices.length === 0 || !next) choices.push([ending === 'shown' ? 'Your turn' : 'Again', () => roll(false)]);
+    if (choices.length === 0 || !next) choices.push([ending === 'shown' ? 'Drive it' : 'Again', () => roll(false)]);
     if (!made && ending !== 'stuck' && slow.kind === 'slow') choices.push(['Watch', () => roll(true)]);
     // There's always a way on, and once you've made it, it comes first.
     if (next) choices[ending === 'made' || ending === 'comfort' ? 'unshift' : 'push'](['Next curve', next]);
@@ -418,7 +418,7 @@ export function createDrive(options: DriveOptions): Drive {
     if (mine !== visit || !showing) return;
     ({ course } = next);
     options.onSurface?.(next.surface);
-    roll(false);
+    roll(true);
   }
 
   function say(text: string | null, ...choices: HTMLElement[]): void {
@@ -573,7 +573,8 @@ export function createDrive(options: DriveOptions): Drive {
       if (!course) return;
       showing = true;
       element.hidden = false;
-      roll(false);
+      // A curve is shown first: most people only want to see where to slow down. A key or a touch takes the wheel.
+      roll(true);
       element.classList.remove('out', 'ready');
       element.inert = false;
       await new Promise((done) => setTimeout(done, FADE));
