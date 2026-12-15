@@ -4,7 +4,8 @@
  */
 import { CAR, G, laneAt, machineFor, overLine, takeWheel, type Ask, type CarState, type Player, type Road, type Setup } from '../../core/sim';
 import type { Pull } from './control';
-import { pavedOn, pointOn } from './path';
+import { paveAcross, pavedOn, pointOn } from './path';
+import { bendAhead, spareForBrake, wheelRange } from './wheel';
 import type { Ride } from './ride';
 
 export interface FreeRide extends Ride {
@@ -39,7 +40,7 @@ const between = (low: number, high: number, x: number) => Math.max(0, Math.min(1
 /** `fine` is how fast it's fine to be going, m/s, at a distance along the road. */
 export function startFreeRide(first: Road, setup0: Setup, start: CarState, curves: () => readonly Counted[], leftHand: boolean, fine: (s: number) => number = () => Infinity): FreeRide {
   let road = first, setup = setup0, machine = machineFor(setup.car, setup.surface);
-  let player: Player = takeWheel(road, start, setup);
+  let player: Player = takeWheel(paveAcross(road, leftHand), start, setup);
   const shown: CarState = { ...start }, ask: Ask = { steer: 0, brake: 0, gas: 0 };
   let started = false, outcome: Ride['outcome'] = 'driving', made = 0, turning = 0, steeredOff = false;
   /** When this run began, and when a wheel last went over the edge while it's still over. */
@@ -49,19 +50,18 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
 
   const car = () => player.state, atEnd = () => car().s > road.n * road.ds - END;
   const restart = (from: CarState) => {
-    player = takeWheel(road, from, setup);
+    player = takeWheel(paveAcross(road, leftHand), from, setup);
     runFrom = from.t;
   };
 
   function follow(pull: Pull): void {
     const now = car(), u = Math.max(0, now.u);
-    const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, u * u));
+    const bend = bendAhead(road, now.s, u), most = wheelRange(u, setup.grip, bend);
     const past = between(1, 1.15, Math.hypot(pull.x, pull.y));
     ask.steer = -pull.x * most;
     const brake = Math.max(0, pull.y - 0.06) / 0.94, gas = Math.max(0, -pull.y - 0.06) / 0.94;
     // Like ABS, as in the drive to one curve.
-    const bend = Math.abs(road.kappa[Math.max(0, Math.min(road.n - 1, Math.round(now.s / road.ds)))]);
-    const busy = Math.min(1, (1.1 * u * u * bend) / (setup.grip * G)), spare = Math.max(0.1, Math.sqrt(1 - busy * busy) * (1 - 0.8 * Math.min(1, busy / 0.5)));
+    const spare = spareForBrake(u, now.r, bend, setup.grip);
     ask.brake = Math.min(1, (brake * (past + (1 - past) * spare) * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
     // As much as the tyres can take, and that's all the engine is asked for.
     ask.gas = gas > 0 ? Math.min(1, (gas * setup.grip * G * CAR.mass) / CAR.driveForce) : 0;

@@ -180,10 +180,10 @@ function moveOn(
     advance(c, steer, brake, gas, grip, dt, 0, 0, machine, pullX, pullY);
     return;
   }
-  const sin = Math.sin(chi);
-  const front = vergeDepth(c[F.n] + machine.toFront * sin, lane, machine);
-  const rear = vergeDepth(c[F.n] - machine.toRear * sin, lane, machine);
-  advance(c, steer, brake, gas, grip, dt, front, rear, machine, pullX, pullY);
+  const sin = Math.sin(chi), front = c[F.n] + machine.toFront * sin, rear = c[F.n] - machine.toRear * sin;
+  // On the other lane's side the paving goes on, as far as it's drawn.
+  const { across } = track.road, paved = (n: number) => (across && n * across.side > 0 ? across.reach[i] : undefined);
+  advance(c, steer, brake, gas, grip, dt, vergeDepth(front, lane, machine, paved(front)), vergeDepth(rear, lane, machine, paved(rear)), machine, pullX, pullY);
 }
 
 export function overTheLine(track: Track, c: Float64Array, chi: number, machine: Machine = USUAL): number {

@@ -221,9 +221,13 @@ export function overLine(n: number, chi: number, kappa: number, lane: number, ma
 /** The most the centre of mass can be off the lane centre while the body still fits. Used by the proof. */
 export const centreRoom = (lane: number, machine: Machine = USUAL): number => lane / 2 + LINE - machine.width / 2;
 
-/** How deep one axle sits in the snow or grass beside the road, 0 to 1, from its sideways offset. */
-export function vergeDepth(offset: number, lane: number, machine: Machine): number {
-  const past = Math.abs(offset) + machine.width / 2 - lane / 2 - VERGE.shoulder;
+/** Past the paving of the other lane, the ground is still firm for this many metres. */
+const FIRM = 0.25;
+
+/** How deep one axle sits in the snow or grass beside the road, 0 to 1, from its sideways offset. `paved` is how far the paving reaches on that side, when it's more than your lane. */
+export function vergeDepth(offset: number, lane: number, machine: Machine, paved?: number): number {
+  const firm = paved === undefined ? lane / 2 + VERGE.shoulder : paved + FIRM;
+  const past = Math.abs(offset) + machine.width / 2 - firm;
   return past <= 0 ? 0 : Math.min(1, past / VERGE.ramp);
 }
 

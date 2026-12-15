@@ -25,6 +25,12 @@ export interface Road {
   lane: number;
   /** Distance along the road where the curve we care about starts and ends. */
   curve: { start: number; end: number; radius: number; left: boolean };
+  /**
+   * The other lane, for a car someone drives: its side, 1 for left and -1 for right, and how far its paving reaches from
+   * the middle of your lane at each point, metres. Without it everything past your lane is verge, which is all the signs
+   * need, since a drive that leaves its lane is over.
+   */
+  across?: { side: 1 | -1; reach: Float64Array };
   name?: string;
 }
 

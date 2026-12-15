@@ -1,0 +1,35 @@
+/**
+ * What hands and feet ask of the car, the same in the drive to one curve and in free drive: how far a full pull turns the
+ * front wheels, and how hard the brake may press while the tyres are busy turning. Nothing here steers or brakes for
+ * anyone. It only sets how far each control reaches.
+ */
+import { CAR, G, type Road } from '../../core/sim';
+
+/** Share of the grip a full pull uses: nearly all of it at town speeds, less on the open road, where more only throws the back out. */
+const share = (u: number) => 0.95 - 0.1 * Math.min(1, Math.max(0, (u - 13) / 7));
+
+/** The sharpest bend between here and where the car is in `seconds`, 1 / metres. */
+export function bendAhead(road: Road, s: number, u: number, seconds = 0.6): number {
+  let bend = 0;
+  const from = Math.max(0, Math.round(s / road.ds)), to = Math.min(road.n - 1, Math.round((s + seconds * Math.max(0, u)) / road.ds));
+  for (let i = Math.min(from, road.n - 1); i <= to; i += 2) bend = Math.max(bend, Math.abs(road.kappa[i]));
+  return bend;
+}
+
+/**
+ * How far the front wheels turn for a full pull, radians: enough to go round on that share of the grip, and never less than
+ * the bend just ahead needs, so the road can always be followed at a speed it allows.
+ */
+export function wheelRange(u: number, grip: number, bend: number): number {
+  const needed = 1.25 * CAR.wheelbase * bend + 0.02;
+  return Math.min(0.45, Math.max(needed, 0.01 + (share(u) * CAR.wheelbase * grip * G) / Math.max(9, u * u)));
+}
+
+/**
+ * Like ABS: when the tyres are busy turning, and braking lifts weight off the rear ones, the brake asks only for what they
+ * have to spare. Busy is whichever is more: what the road ahead asks, or what the car is doing. `yaw` is how fast it turns.
+ */
+export function spareForBrake(u: number, yaw: number, bend: number, grip: number): number {
+  const busy = Math.min(1, Math.max(1.1 * u * u * bend, Math.abs(u * yaw)) / (grip * G));
+  return Math.max(0.1, Math.sqrt(1 - busy * busy) * (1 - 0.8 * Math.min(1, busy / 0.5)));
+}

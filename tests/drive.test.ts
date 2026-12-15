@@ -8,7 +8,8 @@ import { startRide, type Ride } from '../src/app/drive/ride';
 import { townAt } from '../src/app/drive/town';
 import { STARTERS } from '../src/core/cars';
 import { builtInCurve } from '../src/core/road';
-import { CAR, G, hopeless, mphToMps, slowDown, startState, SURFACES, type Road, type Setup, type SurfaceId } from '../src/core/sim';
+import { CAR, hopeless, mphToMps, slowDown, startState, SURFACES, type Road, type Setup, type SurfaceId } from '../src/core/sim';
+import { bendAhead, wheelRange } from '../src/app/drive/wheel';
 
 const PICTURE = 1 / 60;
 
@@ -39,7 +40,7 @@ function steer(course: Course, ride: Ride, pull: Pull): void {
   const ahead = pointOn(road, s + far), here = pointOn(road, s, n);
   const x = ahead.x - here.x, y = ahead.y - here.y, aside = -Math.sin(psi) * x + Math.cos(psi) * y;
   const angle = Math.atan((2 * CAR.wheelbase * aside) / (x * x + y * y));
-  const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, u * u));
+  const most = wheelRange(u, setup.grip, bendAhead(road, s, u));
   pull.x = Math.max(-1, Math.min(1, -angle / most));
 }
 

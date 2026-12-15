@@ -31,3 +31,14 @@ export function momentOf(drive: Drive, seconds: number): CarState {
   state.t = Math.min(seconds, (drive.frames - 1) * drive.dt);
   return state;
 }
+
+/** Lets a car someone drives use the other lane's paving, as far as it's drawn. Once for each road. */
+export function paveAcross(road: Road, leftHand: boolean): Road {
+  if (road.across) return road;
+  const reach = Float64Array.from({ length: road.n }, (_, i) => {
+    const edges = edgesAt(road, leftHand, i * road.ds);
+    return leftHand ? -edges.right : edges.left;
+  });
+  road.across = { side: leftHand ? -1 : 1, reach };
+  return road;
+}

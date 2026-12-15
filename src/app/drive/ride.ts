@@ -5,7 +5,8 @@ import {
 } from '../../core/sim';
 import type { Pull } from './control';
 import type { Course } from './course';
-import { pointOn } from './path';
+import { paveAcross, pointOn } from './path';
+import { bendAhead, spareForBrake, wheelRange } from './wheel';
 
 /** What became of it: round the curve, stopped, or out of the lane for good. */
 export type Outcome = 'driving' | 'made' | 'stopped' | 'lost';
@@ -58,9 +59,10 @@ const between = (low: number, high: number, x: number) => Math.max(0, Math.min(1
  * and from their first touch it's theirs alone: their wheel, their gas, their brake, and time as it really goes. Gas holds
  * the speed they chose, and no more. Without it the car rolls on and slows by itself, as a real one does.
  */
-export function startRide(course: Course, watch: boolean): Ride {
+/** `leftHand` says which side the other lane is on, so the car can use it as the road it is. */
+export function startRide(course: Course, watch: boolean, leftHand = false): Ride {
   const { road, setup, slow, from, most: allowed } = course, { curve } = road;
-  const player = takeWheel(road, startState(road, { ...setup, speed: course.begins }, from), setup);
+  const player = takeWheel(paveAcross(road, leftHand), startState(road, { ...setup, speed: course.begins }, from), setup);
   const machine = machineFor(setup.car, setup.surface);
   const { state: car } = player, shown: CarState = { ...car };
   const c = new Float64Array(STRIDE);
@@ -95,17 +97,14 @@ export function startRide(course: Course, watch: boolean): Ride {
 
   /** The person's hands and feet, as steering angle and pedals. Nothing is added and nothing held back. */
   function follow(pull: Pull): void {
-    // The most the front wheels can turn at this speed and still bite: enough for the curve, plus the few degrees a tyre slips at its best.
-    const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, car.u * car.u));
+    const bend = bendAhead(road, car.s, car.u), most = wheelRange(car.u, setup.grip, bend);
     if (Math.abs(pull.x) > 0.3) steered = time;
     const past = between(1, 1.15, Math.hypot(pull.x, pull.y));
     ask.steer = -pull.x * most;
 
     const brake = Math.max(0, pull.y - 0.06) / 0.94, gas = Math.max(0, -pull.y - 0.06) / 0.94;
-    // Like ABS: in a bend the tyres are busy, and braking lifts weight off the rear ones, so inside the ring the pedal asks
-    // for what the tyres have to spare. Pulling past the ring locks them.
-    const busy = Math.min(1, 1.1 * turning(0.6)), spare = Math.max(0.1, Math.sqrt(1 - busy * busy) * (1 - 0.8 * Math.min(1, busy / 0.5)));
-    const left = past + (1 - past) * spare;
+    // Inside the ring the pedal asks for what the tyres have to spare. Pulling past the ring locks them.
+    const left = past + (1 - past) * spareForBrake(car.u, car.r, bend, setup.grip);
     ask.brake = Math.min(1, (brake * left * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
     // Gas takes the car to the speed they chose and keeps it there, uphill too, but never past it.
     ask.gas = gas > 0 ? Math.min(1, gas / 0.9) * holdSpeed(setup.speed, car.u, grade(), machine).gas : brake > 0 && car.u > 1 ? NEUTRAL : 0;
