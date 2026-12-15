@@ -4,7 +4,7 @@ import './style.css';
 import type { OwnCar } from '../../core/cars';
 import { toRoad, type RealCurve } from '../../core/road';
 import { createSim, kmhToMps, mphToMps, mpsToKmh, mpsToMph, paceFor, roughSlowDown, type Road, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
-import { questionOf, settleRoad, wholeRoad } from '../drive/course';
+import { likelyQuestions, questionOf, settleRoad, wholeRoad } from '../drive/course';
 import { fetchNeighbourhood } from '../drive/neighbourhood';
 import { climateAt, type Climate } from '../../core/world/climate';
 import { createCredits } from '../ui/credits';
@@ -41,13 +41,21 @@ export interface Table {
   show(from?: { x: number; y: number }): Promise<void>;
   /** It sinks back to where it came from. */
   hide(): Promise<void>;
+  /** The drive is being got ready after a press of Drive it, so the button says it heard. */
+  starting(on: boolean): void;
   dispose(): void;
 }
 
 export interface TableOptions {
   onDrive(choice: TableChoice): void;
+  /** Drive the whole road as you like, from this curve. Without it there's no button for it. */
+  onFree?(choice: TableChoice): void;
   onBack(): void;
   onChange(choice: TableChoice): void;
+  /** Nobody on this device has tapped the car yet, so the board says it can be. */
+  nudge?: boolean;
+  /** The car was tapped for the first time. */
+  onCarTapped?(): void;
 }
 
 const SCALES: Record<'us' | 'metric', Scale> = {
@@ -74,11 +82,15 @@ const within = (time: number, what: Promise<unknown>) => Promise.race([what, new
 export function createTable(options: TableOptions): Table {
   const canvas = el('canvas', { 'aria-hidden': 'true' });
   const paper = el('div', 'table-paper');
-  const back = button(icon('back'), 'table-back', () => options.onBack(), 'Back to the map');
+  const back = button(icon('back'), 'disc table-back', () => options.onBack(), 'Back to the map');
   const name = el('b');
   const place = el('span');
   const line = createLine(() => said && tell({ ...said, jump: false }));
-  const drive = button('Drive it', 'table-drive', () => options.onDrive(choice()));
+  const drive = button('Drive it', 'plate go table-drive', () => {
+    // It answers in the same moment, before anything is asked of the drive.
+    starting(true);
+    options.onDrive(choice());
+  });
   const credit = createCredits('table-credit');
   const model = createModel(canvas);
   const hands = createHands(model, canvas, {
@@ -92,11 +104,17 @@ export function createTable(options: TableOptions): Table {
       changed(0);
     },
     onCar() {
+      if (nudging) {
+        nudging = false;
+        hands.nudge(false);
+        options.onCarTapped?.();
+      }
       if (picker.element.open) return picker.close();
       picker.open(state.car, state.tyres);
       choosing(true);
     },
   });
+  let nudging = !!options.nudge;
   const sim = createSim();
   const picker = createPicker({
     onCar(car) {
@@ -118,7 +136,11 @@ export function createTable(options: TableOptions): Table {
     },
   });
   const header = el('header', 'table-top', back, el('h2', '', name, place));
-  const say = el('div', 'table-say', line.element, picker.element, drive);
+  const free = options.onFree && button('Free drive', 'plate table-free', () => {
+    starting(true);
+    options.onFree!(choice());
+  });
+  const say = el('div', 'table-say', line.element, picker.element, free ? el('div', 'table-go', drive, free) : drive);
   /** Lies inside the part of the screen that no notch or home bar covers. */
   const safe = el('div', 'table-safe');
   const element = el('section', { class: 'table', 'aria-label': 'Where to slow down' },
@@ -144,13 +166,23 @@ export function createTable(options: TableOptions): Table {
     layOut(true);
   }
   picker.element.addEventListener('close', () => choosing(false));
-  element.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !(picker.element.open || line.open)) return;
+  function starting(on: boolean): void {
+    element.classList.toggle('starting', on);
+    drive.setAttribute('aria-busy', `${on}`);
+  }
+
+  /** Escape closes what's open on the board before it leaves the board. */
+  function escape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || element.hidden || !(picker.element.open || line.open)) return;
     event.preventDefault();
     if (picker.element.open) return picker.close();
     line.close();
     if (said) tell({ ...said, jump: false });
-  });
+  }
+  element.addEventListener('keydown', escape);
+  // Also when the focus was left somewhere outside, after a tap on the board itself.
+  const outside = (event: KeyboardEvent) => !element.contains(event.target as Node) && escape(event);
+  document.addEventListener('keydown', outside);
 
   let state: TableVisit;
   let road: Road | null = null;
@@ -215,6 +247,8 @@ export function createTable(options: TableOptions): Table {
 
   function settled(asked: Road, best: SlowDown, dry: SlowDown, jump: boolean): void {
     tell({ answer: best, dry, full: true, jump });
+    // The answers the knob and the dial will want next are worked out off the page meanwhile.
+    void sim.roughAhead(asked, likelyQuestions(state.curve, state, state.surface));
     clearTimeout(idle);
     idle = window.setTimeout(() => {
       // Nobody could drive this one, so the little car doesn't either.
@@ -246,6 +280,8 @@ export function createTable(options: TableOptions): Table {
     const top = header.offsetTop + header.offsetHeight;
     const [left, right, bottom] = [safe.offsetLeft / w, (safe.offsetLeft + safe.offsetWidth) / w, (safe.offsetTop + safe.offsetHeight) / h];
     if (shape === 'tall') return model.setFree([left + 0.005, (top + 4) / h, right - 0.005, (say.offsetTop - 8) / h], undefined, glide);
+    // Words right across the bottom leave no corner, so the board sits in the middle of what's above them.
+    if (say.offsetWidth > w * 0.6) return model.setFree([left + 0.012, (top + 4) / h, right - 0.012, (say.offsetTop - 12) / h], undefined, glide);
     // The words take the corner the board leaves free: a right bend leaves the left one, and a left bend the right one.
     const side = state.curve.left ? 'right' : 'left';
     const inner = side === 'left' ? say.offsetLeft + say.offsetWidth + 16 : say.offsetLeft - 16;
@@ -337,6 +373,7 @@ export function createTable(options: TableOptions): Table {
     },
     async show(from) {
       shown = true;
+      hands.nudge(nudging);
       element.hidden = false;
       element.classList.remove('out');
       layOut();
@@ -346,6 +383,7 @@ export function createTable(options: TableOptions): Table {
       if (said?.full) settled(road, said.answer, said.dry, false);
       else answer();
     },
+    starting,
     async hide() {
       shown = false;
       clearTimeout(idle);
@@ -364,6 +402,7 @@ export function createTable(options: TableOptions): Table {
       seen?.removeEventListener('resize', makeWay);
       seen?.removeEventListener('scroll', makeWay);
       units.listeners.delete(measure);
+      document.removeEventListener('keydown', outside);
       sim.dispose();
       model.dispose();
       element.remove();

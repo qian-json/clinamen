@@ -14,6 +14,8 @@ export interface Hands {
   /** The numbers on the knob changed, or something else set a value. */
   show(speed: number, id: SurfaceId, car: string): void;
   setScale(scale: Scale): void;
+  /** Says once that the car can be tapped, the way the map does for its biggest sign. */
+  nudge(on: boolean): void;
 }
 
 export interface HandsOptions {
@@ -29,10 +31,10 @@ const MIDDLE = 0.3;
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 
 export function createHands(model: Model, canvas: HTMLCanvasElement, options: HandsOptions): Hands {
-  const speed = el('input', { type: 'range', step: '1', 'aria-label': 'Speed' });
+  const speed = el('input', { type: 'range', step: '1', 'aria-label': 'Your speed' });
   const road = el('input', { type: 'range', min: '0', max: `${SURFACES.length - 1}`, step: '1', 'aria-label': 'Road' });
   const car = el('button', { type: 'button' });
-  const patches = { speed: el('div', 'table-hand round', speed), road: el('div', 'table-hand round', road), car: el('div', 'table-hand', car) };
+  const patches = { speed: el('div', 'table-hand round', speed), road: el('div', 'table-hand round', road), car: el('div', 'table-hand table-car-hand', car) };
   /** Says what's being set, above the finger that hides it. */
   const says = el('div', { class: 'table-says', 'aria-hidden': 'true' });
   const element = el('div', 'table-hands', patches.speed, patches.road, patches.car, says);
@@ -176,7 +178,10 @@ export function createHands(model: Model, canvas: HTMLCanvasElement, options: Ha
       speed.setAttribute('aria-valuetext', `${Math.round(next)} ${scale.unit === 'mph' ? 'miles an hour' : 'kilometers an hour'}`);
       road.value = `${stop}`;
       road.setAttribute('aria-valuetext', SURFACES[stop].name);
-      car.setAttribute('aria-label', `Your car: ${name}. Change it.`);
+      car.setAttribute('aria-label', `Change car and tires: ${name}`);
+    },
+    nudge(on) {
+      patches.car.classList.toggle('nudge', on);
     },
     setScale(next) {
       scale = next;

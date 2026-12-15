@@ -2,6 +2,7 @@
  * Takes a curve and turns it to face you: the start of the curve at 0, 0 and the road into it along the block. The
  * simulation doesn't care which way a road points, so everything on the board shares these axes.
  */
+import { nearestOf, type Nearest } from '../../../core/nearest';
 import type { Road } from '../../../core/sim';
 import { BLOCKS, EVERY, FARTHEST, viewFor, type Block, type Needs, type Shape } from './view';
 
@@ -138,12 +139,16 @@ function boxesFor(road: Road, lean: number): Float32Array {
   const first = Math.round(curve.start / ds);
   const side = curve.left ? 1 : -1;
   const [c, s, cl, sl] = [Math.cos(psi[first]), Math.sin(psi[first]), Math.cos(lean), Math.sin(lean)];
-  const box = [0, 10, 0, 10];
+  // Plain numbers rather than a list, because this runs for every few metres of road a hundred times over.
+  let [u0, u1, v0, v1] = [0, 10, 0, 10];
   const add = (i: number) => {
-    const [dx, dy] = [x[i] - x[first], y[i] - y[first]];
-    const [along, inside] = [dx * c + dy * s, (dy * c - dx * s) * side];
-    const [u, v] = [along * cl + inside * sl, inside * cl - along * sl];
-    [box[0], box[1], box[2], box[3]] = [Math.min(box[0], u), Math.max(box[1], u), Math.min(box[2], v), Math.max(box[3], v)];
+    const dx = x[i] - x[first], dy = y[i] - y[first];
+    const along = dx * c + dy * s, inside = (dy * c - dx * s) * side;
+    const u = along * cl + inside * sl, v = inside * cl - along * sl;
+    if (u < u0) u0 = u;
+    if (u > u1) u1 = u;
+    if (v < v0) v0 = v;
+    if (v > v1) v1 = v;
   };
   const end = Math.min(road.n - 1, Math.round((curve.end + 10) / ds));
   // Every few metres is plenty for a box, and this is done for a hundred ways to lie.
@@ -153,7 +158,7 @@ function boxesFor(road: Road, lean: number): Float32Array {
   const boxes = new Float32Array(count * 4);
   for (let k = 0, i = first; k < count; k++) {
     for (const to = Math.max(0, first - Math.round((k * EVERY) / ds)); i >= to; i -= skip) add(i);
-    boxes.set(box, k * 4);
+    [boxes[k * 4], boxes[k * 4 + 1], boxes[k * 4 + 2], boxes[k * 4 + 3]] = [u0, u1, v0, v1];
   }
   return boxes;
 }
@@ -228,13 +233,14 @@ export function spotAt({ road }: Pick<Cut, 'road'>, s: number, n = 0): Spot {
   return { x: mid(road.x) - n * Math.sin(psi), y: mid(road.y) + n * Math.cos(psi), psi };
 }
 
+/** Every third point of a road on the board, filed for `beside`, which is asked about every tree and house. */
+const near = new WeakMap<Road, Nearest>();
+
 /** How far across the road a spot is, left of the lane's middle, and which way is straight away from the road there. */
 export function beside({ road }: Pick<Cut, 'road'>, x: number, y: number): { n: number; out: { x: number; y: number } } {
-  let [best, nearest] = [0, Infinity];
-  for (let i = 0; i < road.n; i += 3) {
-    const d = (road.x[i] - x) ** 2 + (road.y[i] - y) ** 2;
-    if (d < nearest) [best, nearest] = [i, d];
-  }
+  let find = near.get(road);
+  if (!find) near.set(road, (find = nearestOf(road.x, road.y, road.n, 3)));
+  const { i: best, d2: nearest } = find(x, y);
   const [dx, dy, psi] = [x - road.x[best], y - road.y[best], road.psi[best]];
   const side = Math.sign(dy * Math.cos(psi) - dx * Math.sin(psi)) || 1;
   return { n: side * Math.sqrt(nearest), out: { x: -Math.sin(psi) * side, y: Math.cos(psi) * side } };

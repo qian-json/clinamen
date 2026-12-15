@@ -3,6 +3,7 @@
  * on. Pines are cut to a cone, leafy ones to a ball that drops its leaves in the snow and ice. They stand on the land at several sizes, one for each zoom, and
  * grow or shrink away as the land moves under them, so the block is never bare and never crowded.
  */
+import type { Work } from '../../../core/world/pieces';
 import {
   BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, MeshDepthMaterial, MeshStandardMaterial, Object3D, type Group, type IUniform,
 } from 'three';
@@ -47,7 +48,10 @@ const LEAVES_FALL = /* glsl */ `
 
 export interface Trees {
   /** `woods` is how much of the land here is woods, 0 to 1. `taken` says where something else stands. */
-  plant(block: Block, cut: Cut, woods: number, climate: Climate, taken: (x: number, y: number) => boolean): void;
+  /** A few at a time. The trees that were there stay until the new ones are all planted. */
+  plant(block: Block, cut: Cut, woods: number, climate: Climate, taken: (x: number, y: number) => boolean): Work;
+  /** None at all, until the next ones are planted. */
+  clear(): void;
   /** Stand them where the land has them now. */
   place(view: View, season: Season): void;
   /** True while some are growing or going. */
@@ -103,34 +107,37 @@ export function makeTrees(parent: Group, season: Season): Trees {
   const spot = new Object3D();
 
   return {
-    plant(next, cut, woods, climate, taken) {
-      for (const key of ['trees', 'treesDark'] as const) dry(colours[key], key, climate.dry);
-      [block, other, trees] = [next, cut.other, []];
+    clear: () => void (trees = []),
+    *plant(next, cut, woods, climate, taken) {
+      const grown: Tree[] = [], side = cut.other;
       const roll = dice(11);
-      const closest = viewFor(block, cut, 0);
+      const closest = viewFor(next, cut, 0);
       for (let level = 0, back = 0; level < ZOOMS; level++) {
         const zoom = closest.zoom / STEP ** level;
-        while (viewFor(block, cut, back).zoom > zoom * 1.001 && back < 2400) back += 4;
-        const view = { ...viewFor(block, cut, back), zoom };
+        while (viewFor(next, cut, back).zoom > zoom * 1.001 && back < 2400) back += 4;
+        const view = { ...viewFor(next, cut, back), zoom };
         let made = 0;
         for (let tries = 0; tries < 1500 && made < EACH * Math.min(1, climate.trees * (0.62 + 0.38 * Math.min(1, woods * 2))); tries++) {
-          const [bx, by] = [(roll() - 0.5) * block.width, (roll() - 0.5) * block.depth];
+          if (tries % 60 === 59) yield;
+          const [bx, by] = [(roll() - 0.5) * next.width, (roll() - 0.5) * next.depth];
           const [size, lean] = [4.6 + 5.4 * roll() ** 1.5, roll()];
           // They grow in little groups, with open land between. Where the map has woods, the groups run together.
           const group = Math.sin(bx * 0.11 + 0.6 + level * 2) + Math.cos(by * 0.16 - 0.9 + level) + Math.sin((bx + by) * 0.07);
           if (group < 0.35 + lean * 0.9 - woods * 1.6) continue;
           const [x, y] = [(bx - view.x) / zoom, (by - view.y) / zoom];
           const { n, out } = beside(cut, x, y);
-          const past = pastEdge(view, n, other);
+          const past = pastEdge(view, n, side);
           // Clear of the road, and low and well back in front of it, so they never hide it.
-          const front = block.shape !== 'tall' && out.y < -0.4;
+          const front = next.shape !== 'tall' && out.y < -0.4;
           if (past < (front ? size * 1.3 : 3.5 + size * 0.5) || (front && size > 6.2) || taken(x, y)) continue;
-          const close = (t: Tree) => Math.hypot(t.x - x, t.y - y) * zoom < (t.size * (t.zoom === zoom ? 1 : 0.8) + size) * 0.25;
-          if (trees.some(close)) continue;
-          trees.push({ x, y, n, out, size, zoom, late: 0.85 + 0.3 * roll(), up: 0, wanted: false, leafy: 0.5 + 0.3 * Math.sin(bx * 0.06 - 1) * Math.cos(by * 0.08 + level) + 0.4 * (roll() - 0.5) >= climate.pines });
+          const close = (t: Tree) => ((t.x - x) ** 2 + (t.y - y) ** 2) * zoom ** 2 < ((t.size * (t.zoom === zoom ? 1 : 0.8) + size) * 0.25) ** 2;
+          if (grown.some(close)) continue;
+          grown.push({ x, y, n, out, size, zoom, late: 0.85 + 0.3 * roll(), up: 0, wanted: false, leafy: 0.5 + 0.3 * Math.sin(bx * 0.06 - 1) * Math.cos(by * 0.08 + level) + 0.4 * (roll() - 0.5) >= climate.pines });
           made++;
         }
       }
+      for (const key of ['trees', 'treesDark'] as const) dry(colours[key], key, climate.dry);
+      [block, other, trees] = [next, cut.other, grown];
     },
     place(view, now) {
       const counts = [0, 0];

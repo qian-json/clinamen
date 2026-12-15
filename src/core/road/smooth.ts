@@ -198,7 +198,18 @@ function average(values: Float64Array, reach: number): Float64Array {
 
 /** The largest value within `reach` points each way. */
 function tightestNearby(values: Float64Array, reach: number): Float64Array {
-  return values.map((_, i) => Math.max(...values.subarray(Math.max(0, i - reach), i + reach + 1)));
+  // A sliding window that keeps only the points that could still be the largest, so each point is looked at twice at most.
+  const n = values.length, out = new Float64Array(n), keep = new Int32Array(n);
+  let [head, tail, next] = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    for (; next < n && next <= i + reach; next++) {
+      while (tail > head && values[keep[tail - 1]] <= values[next]) tail--;
+      keep[tail++] = next;
+    }
+    while (keep[head] < i - reach) head++;
+    out[i] = values[keep[head]];
+  }
+  return out;
 }
 
 /** Bell-shaped average whose width, in points, can change along the line. A steady slope passes through untouched. */
@@ -210,16 +221,23 @@ function blend(values: Float64Array, width: (i: number) => number): Float64Array
     if (i >= n) return 2 * values[n - 1] - values[Math.max(0, 2 * n - 2 - i)];
     return values[i];
   };
-  return values.map((_, i) => {
-    const w = width(i);
-    const reach = Math.ceil(3 * w);
-    let total = 0;
-    let weight = 0;
-    for (let k = -reach; k <= reach; k++) {
-      const g = Math.exp((-k * k) / (2 * w * w));
-      total += g * at(i + k);
-      weight += g;
+  // Many points share a width, so each bell is worked out once.
+  const bells = new Map<number, { g: Float64Array; weight: number }>();
+  const bellOf = (w: number) => {
+    let bell = bells.get(w);
+    if (!bell) {
+      const reach = Math.ceil(3 * w), g = new Float64Array(2 * reach + 1);
+      let weight = 0;
+      for (let k = -reach; k <= reach; k++) weight += g[k + reach] = Math.exp((-k * k) / (2 * w * w));
+      bells.set(w, (bell = { g, weight }));
     }
+    return bell;
+  };
+  return values.map((_, i) => {
+    const { g, weight } = bellOf(width(i)), reach = (g.length - 1) / 2;
+    let total = 0;
+    if (i >= reach && i + reach < n) for (let k = 0; k < g.length; k++) total += g[k] * values[i - reach + k];
+    else for (let k = 0; k < g.length; k++) total += g[k] * at(i - reach + k);
     return total / weight;
   });
 }

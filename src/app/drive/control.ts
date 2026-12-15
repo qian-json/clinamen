@@ -2,8 +2,6 @@
 export interface Pull {
   x: number;
   y: number;
-  /** The brake is a key or a finger that only rests there. It says when, but not how hard. */
-  held?: boolean;
 }
 
 /**
@@ -37,7 +35,7 @@ const KEYS: Record<string, 'left' | 'right' | 'gas' | 'brake'> = {
 };
 
 export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () => void): Control {
-  const pull = { x: 0, y: 0, held: false };
+  const pull = { x: 0, y: 0 };
   const held = new Set<string>();
   const dot = ring.firstElementChild as HTMLElement;
   const over = new AbortController(), { signal } = over;
@@ -112,7 +110,6 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
       touched = false;
       press = null;
       pull.x = pull.y = 0;
-      pull.held = false;
       pad.hidden = false;
       ring.hidden = true;
     },
@@ -126,7 +123,6 @@ export function createControl(pad: HTMLElement, ring: HTMLElement, onTouch: () =
       const each = turn && foot > 0 ? SHARED : ALONE;
       const pressing = press && !press.pulled && performance.now() - press.since > HELD;
       const x = press ? press.dx : turn * each, y = pressing ? ALONE : press ? press.dy : foot * each;
-      pull.held = press ? !!pressing : foot > 0;
       // A finger is followed at once. A key turns the wheel over about a third of a second.
       pull.x += (x - pull.x) * (1 - Math.exp(-dt * (press ? 22 : 7)));
       pull.y += (y - pull.y) * (1 - Math.exp(-dt * (press ? 22 : 12)));

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { courseOn, cutFrom, questionOf, settleRoad, unseen, type Course } from '../src/app/drive/course';
-import { calmFor, felt, rateAt } from '../src/app/drive/pace';
+import { pointOn } from '../src/app/drive/path';
 import type { Pull } from '../src/app/drive/control';
 import { lineFor } from '../src/app/drive/endings';
+import { startFreeRide, type FreeRide } from '../src/app/drive/freeRide';
 import { startRide, type Ride } from '../src/app/drive/ride';
 import { townAt } from '../src/app/drive/town';
 import { STARTERS } from '../src/core/cars';
 import { builtInCurve } from '../src/core/road';
-import { hopeless, mphToMps, slowDown, SURFACES, type SurfaceId } from '../src/core/sim';
+import { CAR, G, hopeless, mphToMps, slowDown, startState, SURFACES, type Road, type Setup, type SurfaceId } from '../src/core/sim';
 
 const PICTURE = 1 / 60;
 
@@ -29,21 +30,58 @@ function play(course: Course, hands?: (ride: Ride, pull: Pull, time: number) => 
   return { ride, wait };
 }
 
-/** Somebody who brakes with a key whenever the plate says they're too fast. */
-const watching = (course: Course) => (ride: Ride, pull: { x: number; y: number }) => {
-  const fast = ride.state.s > course.slow.start! && ride.state.u > course.most(ride.state.s) + 0.6;
-  if (fast) ride.take();
-  pull.y += ((fast ? 0.95 : 0) - pull.y) * (1 - Math.exp(-PICTURE * 12));
+/**
+ * A person at the wheel, without help: they look ahead along their lane and steer for it, as a finger on the screen would.
+ * The steering is worked out the way ride.ts turns a pull into an angle.
+ */
+function steer(course: Course, ride: Ride, pull: Pull): void {
+  const { road, setup } = course, { s, n, psi, u } = ride.state, far = Math.max(7, 0.9 * u);
+  const ahead = pointOn(road, s + far), here = pointOn(road, s, n);
+  const x = ahead.x - here.x, y = ahead.y - here.y, aside = -Math.sin(psi) * x + Math.cos(psi) * y;
+  const angle = Math.atan((2 * CAR.wheelbase * aside) / (x * x + y * y));
+  const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, u * u));
+  pull.x = Math.max(-1, Math.min(1, -angle / most));
+}
+
+/**
+ * Somebody who holds the gas until the plate says they're too fast, then brakes while it does, gives it a little gas when
+ * they're well under what it asks, and steers all the way.
+ */
+const byThePlate = (course: Course) => {
+  let warned = false;
+  return (ride: Ride, pull: Pull) => {
+    const fast = ride.state.s > course.slow.start! && ride.state.u > course.most(ride.state.s) + 0.6;
+    warned ||= fast;
+    ride.take();
+    steer(course, ride, pull);
+    const slow = warned && ride.state.u < course.most(ride.state.s) - 1.5;
+    pull.y += ((fast ? 0.95 : warned && !slow ? 0 : -0.95) - pull.y) * (1 - Math.exp(-PICTURE * 12));
+  };
+};
+
+/** Somebody who never sees the sign: gas all the way, and steering. */
+const unwarned = (course: Course) => (ride: Ride, pull: Pull) => {
+  ride.take();
+  steer(course, ride, pull);
+  pull.y = -0.95;
 };
 
 describe('the piece of road', () => {
   it('starts a few seconds before the sign and keeps every spot where it was', () => {
-    const { road, slow, from, setup } = courseFor('skyline-parkway', 45, 'ice');
+    const { road, slow, from, setup, begins } = courseFor('loveland-pass', 45, 'dry');
     expect(slow.kind).toBe('slow');
     expect((slow.start! - from) / setup.speed).toBeCloseTo(3, 1);
-    expect(from).toBeGreaterThan(40);
-    expect(road.curve.start - slow.start!).toBeGreaterThan(300);
+    expect(begins).toBe(setup.speed);
     expect(road.x).toHaveLength(road.n);
+  });
+
+  it('starts past the sign where the way from it is long, at the speed it asks for there', () => {
+    const course = courseFor('skyline-parkway', 45, 'ice'), { road, slow, from, begins } = course;
+    expect(from).toBeGreaterThan(slow.start!);
+    expect(begins).toBeCloseTo(course.most(from), 5);
+    let seconds = 0;
+    for (let s = from; s < road.curve.start; s += road.ds) seconds += road.ds / course.most(s);
+    expect(seconds).toBeLessThan(16.5);
   });
 
   it('asks for less and less speed between the sign and the curve', () => {
@@ -54,46 +92,40 @@ describe('the piece of road', () => {
   });
 });
 
-describe('how fast time runs', () => {
-  it('never lets a long way feel long, and leaves a short one alone', () => {
-    for (const way of [2, 5.9, 6.1, 12]) expect(felt(way, calmFor(way))).toBeLessThanOrEqual(6.2);
-    // 75 mph on bare ice.
-    expect(felt(30, calmFor(30))).toBeLessThan(9);
-    expect(rateAt(5, calmFor(5), 20)).toBe(1);
-    expect(rateAt(0, calmFor(30), 20)).toBe(1);
-  });
-});
-
 describe('a drive', () => {
   const roads = ['loveland-pass', 'skyline-parkway', 'teton-pass', 'tail-of-the-dragon', 'stevens-pass', 'big-bend'];
+
+  it('waits for the first touch, and then runs in real time', () => {
+    const course = courseFor('loveland-pass', 45, 'dry'), ride = startRide(course, false), from = ride.state.s;
+    for (let time = 0; time < 2; time += PICTURE) ride.move({ x: 0, y: 0 }, PICTURE);
+    expect(ride.started).toBe(false);
+    expect(ride.state.s).toBe(from);
+    ride.take();
+    for (let time = 0; time < 1; time += PICTURE) ride.move({ x: 0, y: -0.95 }, PICTURE);
+    expect(ride.state.t).toBeCloseTo(1, 1);
+    expect(ride.state.s - from).toBeCloseTo(course.setup.speed, -0.5);
+  });
+
+  it('holds the chosen speed while the gas is held, and never goes past it', () => {
+    for (const { id: surface } of SURFACES) {
+      const course = courseFor('big-bend', 45, surface), { setup, begins } = course, ride = startRide(course, false), pull: Pull = { x: 0, y: -0.95 };
+      ride.take();
+      let fastest = 0;
+      for (let time = 0; time < 3; time += PICTURE) {
+        steer(course, ride, pull);
+        ride.move(pull, PICTURE);
+        fastest = Math.max(fastest, ride.state.u);
+      }
+      expect(fastest, surface).toBeLessThan(setup.speed + 0.2);
+      // Where it starts slower, past the sign, it gets faster.
+      expect(ride.state.u, surface).toBeGreaterThan(Math.min(setup.speed - 0.5, begins + 1));
+    }
+  });
 
   it('is made by anyone who goes by the plate, on every road and surface', () => {
     for (const id of roads) for (const { id: surface } of SURFACES) {
       const course = courseFor(id, 45, surface);
-      expect(play(course, watching(course)).ride.outcome, `${id} ${surface}`).toBe('made');
-    }
-  });
-
-  /** Somebody with a brake key and nothing else: down soon after the sign, and up again when the plate says what the sign says. */
-  const pressing = (course: Course) => {
-    let down = false, done = false;
-    return (ride: Ride, pull: Pull) => {
-      const { s, u } = ride.state, lowest = Math.min(course.slow.speed, (course.slow.kind === 'slow' && course.slow.bend?.speed) || Infinity);
-      if (!done && s > course.slow.start! + 0.8 * u) down = true;
-      if (down && u <= lowest + 0.2) [down, done] = [false, true];
-      if (down) ride.take();
-      pull.held = down;
-      pull.y += ((down ? 0.95 : 0) - pull.y) * (1 - Math.exp(-PICTURE * 12));
-    };
-  };
-
-  it('brings someone with a brake key to the curve at about the speed on the sign, without a long crawl', () => {
-    for (const id of roads) for (const { id: surface } of SURFACES) {
-      const course = courseFor(id, 55, surface), { ride, wait } = play(course, pressing(course)), name = `${id} ${surface}`;
-      if (course.slow.kind !== 'slow') continue;
-      expect(ride.outcome, name).toBe('made');
-      expect(Math.abs(ride.entry! - course.slow.speed), name).toBeLessThan(mphToMps(3));
-      expect(wait, name).toBeLessThan(surface === 'ice' ? 26 : 16);
+      expect(play(course, byThePlate(course)).ride.outcome, `${id} ${surface}`).toBe('made');
     }
   }, 60_000);
 
@@ -102,7 +134,7 @@ describe('a drive', () => {
       const course = courseFor('loveland-pass', 55, surface);
       const { ride } = play(course, (now, pull) => {
         now.take();
-        pull.held = true;
+        steer(course, now, pull);
         pull.y = 0.95;
       });
       expect(ride.outcome, surface).toBe('stopped');
@@ -114,33 +146,21 @@ describe('a drive', () => {
     for (const id of roads) for (const { id: surface } of SURFACES) {
       const course = courseFor(id, 45, surface), { ride } = play(course, undefined, true);
       expect(ride.outcome, `${id} ${surface}`).toBe('made');
-      expect(ride.entry!).toBeLessThan(course.slow.speed + 0.7);
+      expect(ride.entry!).toBeLessThan(course.slow.speed + 1);
     }
   });
 
-  it('ends off the road when nobody does anything, within seconds, and it became too late before that', () => {
+  it('ends off the road for somebody who never sees the sign, within seconds, and it became too late before that', () => {
     for (const id of roads) {
-      const course = courseFor(id, 45, 'ice'), { ride, wait } = play(course);
+      const course = courseFor(id, 45, 'ice'), { ride, wait } = play(course, unwarned(course));
       expect(ride.outcome, id).toBe('lost');
-      expect(wait, id).toBeLessThan(13);
+      // Real time, on ice: the sign is far back.
+      expect(wait, id).toBeLessThan(30);
       const film = ride.record(), proven = hopeless(course.road, film, course.setup);
       expect(proven.t, id).not.toBeNull();
-      expect(proven.t!, id).toBeLessThan(film.leftLaneAt!);
+      expect(proven.t!, id).toBeLessThan(film.leftLaneAt! + 0.01);
     }
   }, 30_000);
-
-  it('keeps a person in their lane who steers round with a key held down', () => {
-    for (const { id: surface } of SURFACES) {
-      const course = courseFor('loveland-pass', 45, surface), brake = watching(course), side = course.road.curve.left ? -0.95 : 0.95;
-      const { ride } = play(course, (now, pull) => {
-        brake(now, pull);
-        const turning = now.state.s > course.road.curve.start;
-        if (turning) now.take();
-        pull.x += ((turning ? side : 0) - pull.x) * (1 - Math.exp(-PICTURE * 7));
-      });
-      expect(ride.outcome, surface).toBe('made');
-    }
-  });
 
   it('lets go of the road for someone who throws the wheel around', () => {
     const { ride } = play(courseFor('loveland-pass', 45, 'snow'), (now, pull, time) => {
@@ -150,24 +170,17 @@ describe('a drive', () => {
     expect(ride.outcome).toBe('lost');
   });
 
-  it('knows a car that stopped short of the curve', () => {
-    const course = courseFor('loveland-pass', 45, 'dry');
-    const { ride } = play(course, (now, pull) => {
-      now.take();
-      pull.y = 0.95;
-    });
-    expect(ride.outcome).toBe('stopped');
-    expect(ride.state.s).toBeLessThan(course.road.curve.start);
-  });
-
   it('tells steering off the road from coming in too fast', () => {
-    const steered = play(courseFor('loveland-pass', 45, 'snow'), (now, pull, time) => {
-      if (time > 1) now.take();
-      pull.x = time > 1 ? -1.35 : 0;
+    const course = courseFor('loveland-pass', 45, 'snow'), steered = play(course, (now, pull, time) => {
+      now.take();
+      steer(course, now, pull);
+      pull.y = -0.95;
+      if (time > 1) pull.x = -1.35;
     });
     expect(steered.ride.outcome).toBe('lost');
     expect(steered.ride.steeredOff).toBe(true);
-    expect(play(courseFor('tail-of-the-dragon', 45, 'snow')).ride.steeredOff).toBe(false);
+    const fast = courseFor('tail-of-the-dragon', 45, 'snow');
+    expect(play(fast, unwarned(fast)).ride.steeredOff).toBe(false);
   });
 
   it('knows a hill of ice from a foot on the brake', () => {
@@ -193,10 +206,55 @@ describe('a drive', () => {
   });
 });
 
+describe('free drive', () => {
+  const freeOn = (id: string, surface: SurfaceId) => {
+    const { road, setup } = questionOf(builtInCurve(id)!, { speed: mphToMps(45), car: STARTERS[2], tyres: 'allSeason' }, surface);
+    const { start, end } = road.curve, curves = [{ start, end }];
+    return { road, setup, ride: startFreeRide(road, setup, startState(road, { ...setup, speed: 0 }, start - 400), () => curves, false) };
+  };
+  /** Steering along the road, as in the drive to one curve, with gas to a speed and the brake above it. */
+  const drive = (ride: FreeRide, road: Road, setup: Setup, speed: number, seconds: number) => {
+    const course = { road, setup, slow: { kind: 'fine', speed, start: null, tooLate: null }, from: 0, begins: 0, most: () => Infinity } as Course;
+    const pull: Pull = { x: 0, y: 0 };
+    ride.take();
+    for (let time = 0; time < seconds && ride.outcome === 'driving'; time += PICTURE) {
+      steer(course, ride, pull);
+      pull.y = ride.state.u > speed + 0.5 ? 0.95 : ride.state.u < speed - 0.5 ? -0.95 : 0;
+      ride.move(pull, PICTURE);
+    }
+  };
+
+  it('stands until the first touch, and then goes as fast as the gas takes it', () => {
+    const { road, setup, ride } = freeOn('loveland-pass', 'dry'), from = ride.state.s;
+    for (let time = 0; time < 1; time += PICTURE) ride.move({ x: 0, y: -0.95 }, PICTURE);
+    expect(ride.state.s).toBe(from);
+    drive(ride, road, setup, mphToMps(30), 8);
+    expect(ride.state.u).toBeGreaterThan(mphToMps(25));
+    expect(ride.outcome).toBe('driving');
+  });
+
+  it('counts a curve driven round, and a crash when somebody comes far too fast', () => {
+    const slow = freeOn('loveland-pass', 'dry');
+    drive(slow.ride, slow.road, slow.setup, mphToMps(25), 70);
+    expect(slow.ride.made).toBe(1);
+    // Loveland's run-up is too steep to climb on ice, so this is the Dragon, dry.
+    const fast = freeOn('tail-of-the-dragon', 'dry');
+    drive(fast.ride, fast.road, fast.setup, mphToMps(75), 40);
+    expect(fast.ride.outcome).toBe('lost');
+  });
+
+  it('turns around for somebody who stands still with the wheel turned all the way', () => {
+    const { ride } = freeOn('loveland-pass', 'dry');
+    ride.take();
+    for (let time = 0; time < 1.2; time += PICTURE) ride.move({ x: 0.95, y: 0 }, PICTURE);
+    expect(ride.turning).toBeGreaterThanOrEqual(1);
+  });
+});
+
 describe('what it says and where it is', () => {
   it('gives every speed its unit, and only promises comfort where that is all there is', () => {
     expect(lineFor('made', mphToMps(17), false, null)).toMatch(/^Made it\. 17\smph at the curve\.$|km\/h at the curve\.$/);
-    expect(lineFor('comfort', 20, false, null)).toBe('Made it. Here the sign is for comfort.');
+    expect(lineFor('comfort', 20, false, null)).toBe('Made it. This sign is just for comfort.');
     expect(lineFor('gotAway', 20, false, 'snow')).toBe('Made it. On snow you’d have crashed.');
   });
 

@@ -5,6 +5,8 @@ import type { OwnCar } from '../../core/cars';
 import type { LatLon } from '../../core/road';
 import type { CarState, Road, SurfaceId } from '../../core/sim';
 import { climateAt, createStage, days, type Scenery, type Stage } from '../../core/world';
+import { breath, inPieces } from '../../core/world/pieces';
+import { someone } from '../ui/parked';
 import { metresPerUnit, toUnits } from '../../core/road/geo';
 import { plateFor } from '../table/words';
 import { createClods, type Clods } from './clods';
@@ -13,7 +15,7 @@ import { createHills, type Land, type RealLand } from './hills';
 import type { Neighbourhood } from './neighbourhood';
 import { joltOf, pastRoad } from './jolt';
 import { pavedOn, pointOn } from './path';
-import { createPost } from './post';
+import { createPost, type Post } from './post';
 import { createRoadPaint, type RoadPaint } from './roadPaint';
 import { createRuts, type Ruts } from './ruts';
 import { createTown, streetsAt, townAt } from './town';
@@ -32,10 +34,18 @@ const TINT = 0.5;
 /** Seconds for one season to turn into another. */
 const TURNS = 1.5;
 
-/** Lets the page draw a picture in between. */
-const breath = () => new Promise<void>((done) => setTimeout(done));
 
 const isWinter = (surface: SurfaceId) => surface === 'snow' || surface === 'ice';
+
+/** One curve's sign and paint in free drive, in metres along the road. */
+export interface Mark {
+  /** Where the sign stands, from where it's too late, and where the curve begins. */
+  start: number;
+  late: number;
+  to: number;
+  speed: number;
+  left: boolean;
+}
 
 export interface Around {
   neighbours: Neighbourhood | null;
@@ -43,6 +53,8 @@ export interface Around {
   at?: LatLon;
   /** True where people drive on the left. */
   leftHand: boolean;
+  /** The same road, longer, under a car that's driving: the camera, the light, the marks on the ground and the season stay. */
+  keepView?: boolean;
 }
 
 export interface Place {
@@ -54,6 +66,11 @@ export interface Place {
   load(course: Course, surface: SurfaceId, around: Around, seed: number): Promise<boolean>;
   /** Turns everything into another of the five roads, around the car, and puts the sign and the paint where that one needs them. */
   change(course: Course, surface: SurfaceId): Promise<void>;
+  /**
+   * For free drive: a sign and the lane's colours for each curve ahead, on `road`, in place of what was there. `course` is
+   * what everything else goes by from now on, also a road the other way on the stage as it is.
+   */
+  marks(course: Course, list: readonly Mark[]): void;
   /** Shows the car at one moment. A `live` one is new, and leaves its marks on the ground. */
   show(state: CarState, live?: boolean): void;
   /** Before another drive: no marks, no lumps of earth, posts up again. */
@@ -108,12 +125,17 @@ function sceneryOf({ neighbours, land: real, at, leftHand }: Around, { road, set
 }
 
 export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
-  const stage = createStage(canvas, days.snow, { restAfter: 8 });
+  // Getting ready out of sight, with nobody waiting to drive yet.
+  const unseen = () => !someone.driving && !!canvas.closest('[inert]');
+  const stage = createStage(canvas, days.snow, { restAfter: 8, behind: unseen });
   const scene: Scene = stage.scene, low = stage.detail === 'low';
   const car = createCar({ ...mine, paint: PAINT, contactShadow: false, changed: () => stage.redraw() });
   stage.addCar(car.object, car.measures);
   const [town, hills, post] = [createTown(scene, low), createHills(scene, low), createPost(scene)];
   let paint: RoadPaint | null = null;
+  /** More signs and paint, for the curves ahead in free drive. The first ones are `post` and `paint`. */
+  const posts: Post[] = [], paints: RoadPaint[] = [];
+  let marked = 0;
   let clods: Clods | null = null, ruts: Ruts | null = null;
   let course: Course | null = null;
   let leftHand = false, winter = true, shake = 0;
@@ -125,7 +147,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
 
   // The air only moves with the car's own time: forwards, backwards, or not at all.
   stage.freeze(true);
-  stage.onFrame((dt) => post.step(dt));
+  stage.onFrame((dt) => [post, ...posts].map((one) => one.step(dt)).some(Boolean));
 
   const drawn = () => new Promise<void>((done) => {
     const stop = stage.onDrawn(() => (stop(), done()));
@@ -135,6 +157,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
   /** The sign and the yellow and red of the lane, where this course wants them. */
   function mark(next: Course): void {
     course = next;
+    unmark();
     const { road, slow } = next;
     if (slow.kind === 'slow') {
       // The very sign that stands on the table, which can be about a bend that comes first.
@@ -143,6 +166,15 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       post.stand({ road, s: slow.start, speed, left, leftHand }, heightAt);
     } else post.hide();
     place.tint(1);
+  }
+
+  /** Takes away the free drive's signs and paint. */
+  function unmark(): void {
+    for (let i = 0; i < marked; i++) {
+      [post, ...posts][i].hide();
+      [paint, ...paints][i]?.fadeTint(0);
+    }
+    marked = 0;
   }
 
   const place: Place = {
@@ -154,27 +186,25 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       await car.setBuild(next);
       stage.measureCar(car.measures);
     },
-    async load(next, surface, { neighbours, land, at, leftHand: onLeft }, seed) {
+    async load(next, surface, { neighbours, land, at, leftHand: onLeft, keepView = false }, seed) {
       const { road } = next;
       leftHand = onLeft;
       winter = isWinter(surface);
       // First, because the ground beside the road lies lower when there's no snow.
-      stage.setSurface(surface, 0);
+      if (!keepView) stage.setSurface(surface, 0);
       const scenery = sceneryOf({ neighbours, land, at, leftHand }, next);
-      if (!(await stage.loadRoad(road, { ...scenery, seed }))) return false;
+      if (!(await stage.loadRoad(road, { ...scenery, seed, keepView }))) return false;
       // A little at a time, because somebody may be looking at the table meanwhile.
-      const mine = ++loading;
-      await breath();
-      if (mine !== loading) return false;
-      town.build(neighbours, road, leftHand, heightAt);
-      await breath();
-      if (mine !== loading) return false;
+      const mine = ++loading, wanted = () => mine === loading;
+      if (!(await inPieces(town.build(neighbours, road, leftHand, heightAt), wanted, unseen))) return false;
       if (neighbours) stage.keepClear(town.covers);
       await breath();
       if (mine !== loading) return false;
       const spot = (s: number) => spotOn(road, s);
-      if (land && at) hills.build(land.height, at, scenery.pines ?? 0.5, middleOf(road), Array.from({ length: Math.ceil((road.n * road.ds) / 120) }, (_, i) => spot(i * 120)), !!scenery.land);
-      else hills.clear();
+      if (land && at) {
+        const along = Array.from({ length: Math.ceil((road.n * road.ds) / 120) }, (_, i) => spot(i * 120));
+        if (!(await inPieces(hills.build(land.height, at, scenery.pines ?? 0.5, middleOf(road), along, !!scenery.land), wanted, unseen))) return false;
+      } else hills.clear();
       await breath();
       if (mine !== loading) return false;
       paint ??= createRoadPaint(scene, low, heightAt);
@@ -182,7 +212,10 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       ruts ??= createRuts(scene, low);
       lateAt = null;
       mark(next);
-      place.tidy();
+      if (!keepView) place.tidy();
+      // Every new shader is made before the first picture that needs it, or that picture waits for each in turn.
+      await stage.compileNew();
+      if (mine !== loading) return false;
       stage.redraw();
       return true;
     },
@@ -195,6 +228,20 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       await drawn();
     },
     clearOf: (state) => (course ? pastRoad(state, pavedOn(course.road, leftHand, state.s), car.measures.width) - car.measures.width : 0),
+    marks(next, list) {
+      unmark();
+      course = next;
+      list.forEach(({ start, late, to, speed, left }, i) => {
+        if (i && !posts[i - 1]) posts.push(createPost(scene));
+        if (i && !paints[i - 1]) paints.push(createRoadPaint(scene, low, heightAt));
+        const [sign, lane] = [[post, ...posts][i], [paint, ...paints][i]];
+        lane?.tint(next.road, start, late, to);
+        lane?.fadeTint(TINT);
+        sign.stand({ road: next.road, s: start, speed, left, leftHand }, heightAt);
+      });
+      marked = list.length;
+      stage.redraw();
+    },
     show(state, live = false) {
       const brake = state.brake > 0.02 ? 1 : 0;
       const paved = course && pavedOn(course.road, leftHand, state.s), past = paved ? pastRoad(state, paved, car.measures.width) : 0;
@@ -228,7 +275,8 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       stage.redraw();
     },
     tint(strength) {
-      paint?.fadeTint(course?.slow.kind === 'slow' ? strength * TINT : 0);
+      if (marked) for (let i = 0; i < marked; i++) [paint, ...paints][i]?.fadeTint(strength * TINT);
+      else paint?.fadeTint(course?.slow.kind === 'slow' ? strength * TINT : 0);
       stage.redraw();
     },
     clear() {
@@ -236,6 +284,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       course = null;
       town.clear();
       hills.clear();
+      unmark();
       place.late(null);
       place.tint(0);
       post.hide();
@@ -244,6 +293,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
     dispose() {
       place.clear();
       paint?.dispose();
+      for (const one of [...posts, ...paints]) one.dispose();
       clods?.dispose();
       ruts?.dispose();
       post.dispose();

@@ -25,6 +25,8 @@ interface Standing {
   up: boolean;
 }
 
+/** The road in a few words, for screen readers. */
+const WHEN: Record<SurfaceId, string> = { dry: 'when dry', rain: 'in rain', gravel: 'on gravel', snow: 'on snow', ice: 'on ice' };
 /** How wide the drawing is, in pixels, before it's made bigger or smaller. */
 const SIDE = 44;
 /** Pixels from the middle of the road to the foot of the pole. */
@@ -111,8 +113,8 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
         sign.button.classList.toggle('first', rank === 0 && goal > 0);
         // The same two ways of saying it as on the table: it matters where holding on would throw you off, and it's only nicer where it wouldn't.
         const verb = surface === 'ice' || spot.late[surface] > 0 ? 'Start slowing' : 'Ease off';
-        const what = !goal ? 'Fine' : spot.back[surface] === NOWHERE ? 'Nobody could slow down here in time' : goal < spot.back[surface] - 1 ? `${verb} before the bend on the way` : `${verb} ${distance(goal)} before`;
-        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${what} on ${surface} at ${speedOf(spot.speed)}.`);
+        const what = !goal ? 'No need to slow down' : spot.back[surface] === NOWHERE ? 'Nobody could slow down here in time' : goal < spot.back[surface] - 1 ? `${verb} before an earlier bend` : `${verb} ${distance(goal)} before`;
+        sign.button.setAttribute('aria-label', `${spot.road.name}, ${spot.curve.left ? 'left' : 'right'} curve. ${what}, at ${speedOf(spot.speed)} ${WHEN[surface]}.`);
         sign.button.dataset.at = speedOf(spot.speed);
       }
       // Signs that matter most get their place first.

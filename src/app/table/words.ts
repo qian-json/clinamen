@@ -21,16 +21,17 @@ export function plateFor(answer: SlowDown, left: boolean): Plate {
   return bend && bend.speed < answer.speed - 0.1 ? { speed: bend.speed, left: bend.left, before: true } : { speed: answer.speed, left, before: false };
 }
 
-/** `feet` is the distance in the middle of it, when there is one. */
+/** `feet` is the distance in the middle of it, when there is one. `spare` says what the room for a worse day is for. */
 export interface Line {
   start: string;
   feet?: string;
   end?: string;
+  spare?: string;
 }
 
 /** The surfaces can be worse than usual, and the answer has to hold then too. */
 const WORST: Record<SurfaceId, string> = {
-  dry: 'On the worst day', rain: 'In the worst rain', gravel: 'On the worst gravel', snow: 'On the worst snow', ice: 'On the worst ice',
+  dry: 'On the worst dry road', rain: 'In the worst rain', gravel: 'On the worst gravel', snow: 'On the worst snow', ice: 'On the worst ice',
 };
 
 /**
@@ -44,7 +45,10 @@ export function lineFor(answer: SlowDown, { back, red, dry, speed, surface }: { 
     if (!answer.nobody && (answer.why === 'notFound' || dry.kind === 'unsure')) return { start: `We’re not sure about this one.${slower}` };
     return { start: `${WORST[surface]}, ${answer.nobody ? 'nobody could slow down here in time' : 'even careful drivers could slide off here'}.${slower}` };
   }
-  return { start: red ? 'Start slowing ' : 'Ease off ', feet: distance(back), end: answer.bend ? ' out. A bend comes first.' : ' before the curve.' };
+  return {
+    start: red ? 'Start slowing ' : 'Ease off ', feet: distance(back), end: answer.bend ? ' out. A bend comes first.' : ' before the curve.',
+    spare: `${WORST[surface]}, braking hard, you’d still slow down in time.`,
+  };
 }
 
 export const PARTS = ['notice', 'slowing', 'spare', 'after'] as const satisfies readonly (keyof Parts)[];

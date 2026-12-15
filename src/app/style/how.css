@@ -1,12 +1,21 @@
-.how { width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 34px 40px 36px; border: 0; border-radius: 20px; overflow: auto; overscroll-behavior: contain; color: var(--ink); background: var(--lacquer); box-shadow: 0 30px 80px -20px rgb(20 33 43 / 0.7); user-select: text; -webkit-user-select: text; }
-.how[open] { animation: rise 0.4s var(--out); }
-.how::backdrop { background: rgb(20 33 43 / 0.35); }
-@keyframes rise { from { transform: translateY(30px); opacity: 0; } }
-.how-close { position: sticky; float: right; top: 0; margin: -8px -14px 0 8px; background: var(--lacquer); }
-.how h2 { margin-bottom: 16px; font-weight: 850; font-size: 34px; line-height: 1.05; letter-spacing: -0.03em; }
-.how p { margin-bottom: 12px; line-height: 1.45; text-wrap: pretty; }
+/* The one place with more than a line to read: a white sheet, set like a page, with room around the words. */
+.how { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: var(--s6) var(--s7) var(--s6); border: 0; border-radius: var(--r-sheet); overflow: auto; overscroll-behavior: contain; color: var(--ink); background: var(--lacquer); box-shadow: 0 30px 80px -20px rgb(20 33 43 / 0.7); user-select: text; -webkit-user-select: text; }
+.how[open] { animation: rise 0.35s var(--out); }
+.how::backdrop { background: rgb(20 33 43 / 0.4); }
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+.how-close { position: sticky; float: right; top: 0; margin: -12px -24px 0 var(--s2); background: var(--lacquer); }
+.how h2 { margin-bottom: var(--s4); font-weight: 850; font-size: 34px; line-height: 1.05; letter-spacing: -0.03em; }
+.how p { max-width: 62ch; margin-bottom: var(--s3); line-height: 1.5; text-wrap: pretty; }
 .how-model { font-weight: 750; }
 .how .link { min-height: 44px; }
-.how h3 { margin: 14px 0 8px; padding-top: 18px; border-top: 2px solid #d3dde5; font-weight: 800; font-size: 18px; }
-.how ul { padding: 0; list-style: none; display: grid; gap: 7px; font-size: 14px; line-height: 1.35; }
-@media (max-width: 760px) { .how { padding: 24px 22px 30px; } .how-close { margin-right: -10px; } .how h2 { font-size: 30px; } }
+.how h3 { margin: var(--s3) 0 var(--s2); padding-top: var(--s5); border-top: 2px solid var(--rule); font-weight: 800; font-size: var(--t-body); }
+.how ul { padding: 0; list-style: none; display: grid; gap: var(--s2); color: var(--ink-soft); font-size: var(--t-small); line-height: 1.4; }
+.how ul a { color: var(--ink); }
+/* On a phone it comes up from the bottom edge, where the thumb is. */
+@media (max-width: 760px) {
+  .how { width: 100vw; max-width: 100vw; max-height: 90dvh; margin: auto 0 0; padding: var(--s5) var(--s5) calc(var(--s6) + env(safe-area-inset-bottom)); border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+  .how[open] { animation-name: rise-phone; }
+  .how-close { margin: -10px -12px 0 var(--s2); }
+  .how h2 { font-size: 28px; }
+}
+@keyframes rise-phone { from { transform: translateY(40%); } }

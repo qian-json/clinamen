@@ -205,8 +205,44 @@ const lower = ({ speed }: SlowDown, setup: Setup): boolean => speed > (setup.ste
 /** Share of the grip that holds a lane without a try. On loose gravel a car can run wide from about half. */
 const SURELY = 0.45;
 
-/** The answer by formula alone, in well under a millisecond, for while a knob turns. */
+/**
+ * The answer by formula alone, for while a knob turns. Usually a few milliseconds, but tens on a long icy road, so every
+ * answer is kept: a knob turned back and forth asks the same questions again. `keepRough` fills it in from elsewhere.
+ */
 export function roughSlowDown(road: Road, setup: Setup): SlowDown {
+  const kept = roughKept(road), key = setupKey(setup);
+  let answer = kept.get(key);
+  if (!answer) keepRough(road, setup, (answer = roughFor(road, setup)));
+  return answer;
+}
+
+/** Rough answers worked out so far, for each road, by what was asked. A road nobody holds on to lets go of its own. */
+const roughs = new WeakMap<Road, Map<string, SlowDown>>();
+/** More than enough for every speed on the knob on all five roads, and a couple of cars. */
+const KEPT = 800;
+const specs = new WeakMap<object, string>();
+const setupKey = ({ speed, grip, car, surface, step, least }: Setup): string => {
+  let spec = car ? specs.get(car) : '';
+  if (spec === undefined) specs.set(car!, (spec = JSON.stringify(car)));
+  return `${speed} ${grip} ${surface} ${step} ${least} ${spec}`;
+};
+function roughKept(road: Road): Map<string, SlowDown> {
+  let kept = roughs.get(road);
+  if (!kept) roughs.set(road, (kept = new Map()));
+  return kept;
+}
+
+/** Remembers a rough answer that was worked out somewhere else, such as in a worker, so asking for it again is instant. */
+export function keepRough(road: Road, setup: Setup, answer: SlowDown): void {
+  const kept = roughKept(road);
+  if (kept.size >= KEPT) kept.delete(kept.keys().next().value!);
+  kept.set(setupKey(setup), answer);
+}
+
+/** Whether `roughSlowDown` already knows this one. */
+export const knowsRough = (road: Road, setup: Setup): boolean => !!roughs.get(road)?.has(setupKey(setup));
+
+function roughFor(road: Road, setup: Setup): SlowDown {
   const byFormula = (asked: Setup): SlowDown =>
     formulaFor(road, asked, machineFor(setup.car, setup.surface)).answer;
   let answer = byFormula(setup);

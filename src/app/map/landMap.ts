@@ -7,6 +7,7 @@ import { listen } from '../../core/road/map/gestures';
 import { RoadError, wasStopped } from '../../core/road/net';
 import { snapAll, type Snap } from '../../core/road/network';
 import { pickRoad } from '../../core/road/pick';
+import { primeShaders } from '../../core/shaders';
 import { toLatLon, toUnits, type LatLon, type Point } from '../../core/road/geo';
 import type { MapTile } from '../../core/road/tiles';
 import type { SurfaceId } from '../../core/sim/surfaces';
@@ -136,6 +137,8 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     options.onNear(spot);
   });
   scene.add(sky.mesh, land.mesh, roads.group, route.group);
+  // The shaders are made while the page's own land is still on its way, so the first picture doesn't wait for them.
+  void renderer.compileAsync(scene, eye.camera).then(() => primeShaders(renderer), () => {});
   const pin = document.createElement('div');
   pin.className = 'map-pin';
   const aimMark = document.createElement('div');

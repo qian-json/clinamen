@@ -30,6 +30,8 @@ import { createKnob } from './ui/knob';
 import { createSearch } from './ui/search';
 import { far, roundSpeed, units } from './units';
 
+/** The site's name, in the one place it's written. */
+const NAME = 'Already Crashed';
 const choices = loadChoices();
 const home = homeRoad();
 /** The roads that stand out on the map, their curves, and the same curves with their answers once those are worked out. */
@@ -83,12 +85,21 @@ const air = createAir();
 const foot = el('footer', 'foot', createCredits());
 const howLink = button('How we know', 'link how-link', () => how.open());
 const headline = el('h1', '', 'See where to slow down');
-const top = el('header', 'top', button('Already Crashed', 'name', goHome), headline, search.element);
+// Straight onto the road of the curve that matters most, to drive it as you like.
+const freeDrive = button('Free drive', 'plate map-free', () => {
+  const [first] = ranked(spots, map.season);
+  if (!first) return;
+  choices.tapped = true;
+  remember();
+  trips.freeDrive(first);
+});
+freeDrive.hidden = true;
+const top = el('header', 'top', button(NAME, 'name', goHome), headline, search.element, freeDrive);
 const page = el('main', 'map-page', haze, top, dial.element, host, air.element, cloud, howLink, foot);
 const toast = el('p', { class: 'toast', role: 'status' });
 // On the table and the drive it's only a small mark in the corner, and on the table there's one for sending the curve to somebody.
-const sender = button(icon('share'), 'aside-mark', () => void share(), 'Share this curve');
-const aside = el('div', { class: 'aside', hidden: '' }, sender, button('?', 'aside-mark', () => how.open(), 'How we know'));
+const sender = button(icon('share'), 'disc aside-mark', () => void share(), 'Share this curve');
+const aside = el('div', { class: 'aside', hidden: '' }, sender, button('?', 'disc aside-mark', () => how.open(), 'How we know'));
 document.body.prepend(page, toast, aside, how.element);
 
 const map = drawn(() => createLandMap(host, {
@@ -166,18 +177,29 @@ const trips = createTrips({
     refresh();
   },
   onCloud: (on) => cloud.classList.toggle('on', on),
+  onCarTapped() {
+    choices.carTapped = true;
+    remember();
+  },
+  onDrove(free) {
+    if (choices.freeLast === free) return;
+    choices.freeLast = free;
+    remember();
+  },
   onTrouble: tell,
 });
-let asking = 0;
+let [asking, telling] = [0, 0];
+/** A second message gets its own few seconds, not what was left of the first one's. */
 function tell(message: string): void {
   toast.textContent = message;
-  setTimeout(() => (toast.textContent = ''), 6000);
+  clearTimeout(telling);
+  telling = window.setTimeout(() => (toast.textContent = ''), 4000);
 }
 
 // ---- the tab, the link, and what a reload brings back ----
 function entitle(): void {
   const [first] = says.split('.');
-  document.title = trips.at !== 'map' && first ? `${trips.name}: ${first[0].toLowerCase()}${first.slice(1)}` : 'Already Crashed';
+  document.title = trips.at !== 'map' && first ? `${trips.name}: ${first[0].toLowerCase()}${first.slice(1)}` : NAME;
   sender.hidden = trips.at !== 'table';
 }
 
@@ -189,7 +211,7 @@ async function share(): Promise<void> {
     await navigator.clipboard.writeText(url);
     tell('Link copied.');
   } catch (error) {
-    if ((error as Error).name !== 'AbortError') tell('Copy the address of this page to share it.');
+    if ((error as Error).name !== 'AbortError') tell('Copy this page’s address to share it.');
   }
 }
 
@@ -224,7 +246,7 @@ function drawn<T>(draw: () => T): T {
   try {
     return draw();
   } catch (error) {
-    page.replaceChildren(haze, el('header', 'top', el('p', 'name', 'Already Crashed'), headline, el('p', { class: 'note', role: 'alert' }, 'This browser can’t draw in 3D. Try another one, or turn on graphics acceleration.')));
+    page.replaceChildren(haze, el('header', 'top', el('p', 'name', NAME), headline, el('p', { class: 'note', role: 'alert' }, 'This browser can’t draw in 3D. Try another one, or turn on graphics acceleration.')));
     throw error;
   }
 }
@@ -288,6 +310,7 @@ function mark(): void {
   if (!landed) return;
   map.mark(spots);
   hint();
+  freeDrive.hidden = !ranked(spots, map.season).length;
 }
 /** It waits until the biggest sign is sure to lead somewhere. */
 function hint(): void {
@@ -335,7 +358,7 @@ function travel(place: LatLon, zoom: number): void {
   const away = Math.hypot(pose.x - map.eye.pose.x, pose.y - map.eye.pose.y) * map.eye.unit;
   if (away < 60_000) {
     map.goOnline();
-    return void map.fly(pose, 1.3);
+    return void map.fly(pose, 1.1);
   }
   cloud.classList.add('on');
   setTimeout(() => {
@@ -345,7 +368,7 @@ function travel(place: LatLon, zoom: number): void {
     const began = performance.now();
     const clear = () => {
       if (map.ready < 0.6 && performance.now() - began < 2500) return void setTimeout(clear, 80);
-      if (!framed) void map.fly(pose, 1.8, { ease: (t) => 1 - (1 - t) ** 3 });
+      if (!framed) void map.fly(pose, 1.3, { ease: (t) => 1 - (1 - t) ** 3 });
       cloud.classList.remove('on');
     };
     setTimeout(clear, 200);
@@ -416,7 +439,7 @@ async function lookAround(place: LatLon & { name: string }, signal: AbortSignal,
     for (let tries = 0; tries < 15 && (working || !tries); tries++) await new Promise((done) => setTimeout(done, 150));
     if (signal.aborted || !framing || trips.away) return;
     const worst = ranked(spots, map.season).slice(0, WORST).map(({ curve }) => curve.at);
-    frame(isRoad || !close || !worst.length ? [place, nearest.curve.at] : together(worst), 1.6);
+    frame(isRoad || !close || !worst.length ? [place, nearest.curve.at] : together(worst), 1.2);
   } catch (error) {
     if (!signal.aborted) search.say((error as Error).message);
   } finally {
@@ -459,7 +482,7 @@ function showRoad(road: WholeRoad): void {
     stay({ name: road.name, detail: '', ...road.at, isRoad: true });
     units.follow(milesAt(road.at));
   }
-  if (framing) frame(road.path.filter((_, i, all) => i % 24 === 0 || i === all.length - 1), 1.5);
+  if (framing) frame(road.path.filter((_, i, all) => i % 24 === 0 || i === all.length - 1), 1.2);
   if (!again && !turned) void isUnpaved(road.path).then((loose) => {
     if (trips.away || !roads.includes(road) || there.loose === loose) return;
     there.loose = loose;
@@ -518,6 +541,6 @@ void homeLand().then(({ heights, squares }) => {
     const before = rememberedPlace();
     if (before) return goTo(before);
     map.jump({ ...pose, distance: pose.distance * 1.16 });
-    void map.fly(pose, 2.4, { ease: (t) => 1 - (1 - t) ** 3 });
+    void map.fly(pose, 1.8, { ease: (t) => 1 - (1 - t) ** 3 });
   });
 });

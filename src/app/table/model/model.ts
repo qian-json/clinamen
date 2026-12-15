@@ -1,6 +1,8 @@
 /** Everything on the board, put together. It draws only when something changed. */
 import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Vector2, Vector3, WebGLRenderer, type Color } from 'three';
 import { createCar, type Car } from '../../../core/car';
+import { handsOff } from '../../../core/pace';
+import { inPieces, type Work } from '../../../core/world/pieces';
 import type { OwnCar } from '../../../core/cars';
 import type { Road, SurfaceId } from '../../../core/sim';
 import type { Climate } from '../../../core/world/climate';
@@ -22,6 +24,7 @@ import { makeSeason } from './season';
 import { makeDryMark, makeSign, makeTurnMark } from './sign';
 import { angleFor } from './stand';
 import { makeStudio } from './studio';
+import type { SideStreet } from './streets';
 import { makeSurface } from './surface';
 import { makeTrees } from './trees';
 import { BLOCKS, viewFor, type Block, type Shape, type View } from './view';
@@ -42,8 +45,11 @@ const SIGN: Record<Shape, number> = { wide: 1.2, tall: 1.4, short: 1.45 };
 /** Units from the road to a sign, so its face never lies over the lane, and between the two signs, so neither hides the other. */
 const OFF: Record<Shape, number> = { wide: 3.1, tall: 6.2, short: 3.4 };
 const APART: Record<Shape, number> = { wide: 12, tall: 21, short: 15 };
-/** How long after sinking the big pictures go, and the time between two of them, in ms. */
-const LET_GO = { after: 2600, apart: 120 } as const;
+/**
+ * How long after sinking the big pictures go, and the time between two of them, in ms. Long enough for a drive and the
+ * way back: making them again on return costs a picture of a tenth of a second or more on a big, fine screen.
+ */
+const LET_GO = { after: 45_000, apart: 120 } as const;
 /** Seconds the board takes to move over when the words beside it need more room. */
 const ASIDE = 0.4;
 
@@ -102,6 +108,22 @@ export interface Model {
   warm(): Promise<void>;
   resize(): void;
   dispose(): void;
+}
+
+/** Whether a spot is on a street or right beside one. Asked for every tree that might be planted, so the points are filed by squares. */
+function streetsNear(streets: readonly SideStreet[]): (x: number, y: number) => boolean {
+  const points = streets.flatMap(({ line }) => line);
+  const size = Math.max(16, ...points.map((p) => p.half + 8)), squares = new Map<number, typeof points>();
+  const key = (i: number, j: number) => i * 65_537 + j;
+  for (const p of points) {
+    const k = key(Math.floor(p.x / size), Math.floor(p.y / size));
+    (squares.get(k) ?? squares.set(k, []).get(k)!).push(p);
+  }
+  return (x, y) => {
+    const [i, j] = [Math.floor(x / size), Math.floor(y / size)];
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const p of squares.get(key(i + di, j + dj)) ?? []) if (Math.hypot(p.x - x, p.y - y) < p.half + 8) return true;
+    return false;
+  };
 }
 
 export function createModel(canvas: HTMLCanvasElement): Model {
@@ -371,16 +393,27 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   }
   let origin: { x: number; y: number } | undefined;
 
-  function settleAround(): void {
+  /** The houses and trees being worked out, a few at a time, so a new curve never holds up a picture. */
+  let planting: Promise<unknown> = Promise.resolve();
+  let sowing = 0;
+  function settleAround(fresh = false): void {
     if (!cut) return;
-    const { streets, buildings, woods, town } = tidy(cut, around);
-    // People build where it's flat, and level what isn't.
-    hills.left = 1 - 0.7 * town;
-    field.setStreets(streets);
-    parts.houses.build(block, cut, buildings, streets);
-    const onStreet = (x: number, y: number) => streets.some(({ line }) => line.some((p) => Math.hypot(p.x - x, p.y - y) < p.half + 8));
-    parts.trees.plant(block, cut, woods, climate, (x, y) => parts.houses.covers(x, y) || onStreet(x, y));
-    moved = true;
+    // A new curve shows bare land until its own trees are in, never the last one's.
+    if (fresh) for (const part of [parts.houses, parts.trees]) part.clear();
+    const [mine, on, shape] = [++sowing, cut, block];
+    function* plant(): Work {
+      const { streets, buildings, woods, town } = tidy(on, around);
+      yield;
+      yield* parts.houses.build(shape, on, buildings, streets);
+      const onStreet = streetsNear(streets);
+      yield* parts.trees.plant(shape, on, woods, climate, (x, y) => parts.houses.covers(x, y) || onStreet(x, y));
+      // People build where it's flat, and level what isn't.
+      hills.left = 1 - 0.7 * town;
+      field.setStreets(streets);
+      moved = true;
+      model.wake();
+    }
+    planting = inPieces(plant(), () => mine === sowing && !gone);
   }
 
   const ray = new Raycaster();
@@ -406,7 +439,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       season.fit(block, cut.left);
       studio.fit(board.width, board.depth, board.middle, board.table, 16);
       demo.stop();
-      settleAround();
+      settleAround(true);
       settle();
       park();
       model.wake();
@@ -504,6 +537,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       running = requestAnimationFrame(tick);
     },
     async warm() {
+      await planting;
       if (!cut || !home) return;
       const hidden = [sign.object, dryMark.object, turnMark.object, small.object, board.object].filter((one) => !one.visible);
       for (const one of hidden) one.visible = true;
@@ -513,12 +547,16 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       arrange();
       aim(camera, home, width, height);
       await lens.warm(studio.scene, camera);
+      // That picture is a big one for the chip, so not under a finger that's moving the map.
+      await handsOff();
       if (gone) return;
       // One real picture sends every shape and picture to the chip. The canvas isn't showing yet.
       if (wasAsleep && risen === 0) {
         moved = true;
         draw(home);
         gl.clear();
+        // Nobody sees it yet, so it draws nothing more until it rises.
+        if (!trip) asleep = true;
       }
       for (const one of hidden) one.visible = false;
     },

@@ -70,6 +70,10 @@ export class Sheet {
     const quad = new Mesh(new PlaneGeometry(2, 2), this.paint);
     quad.frustumCulled = false;
     this.scene.add(quad);
+    // Made now, so painting the first square doesn't wait for its shader.
+    renderer.setRenderTarget(this.light);
+    void renderer.compileAsync(this.scene, this.lens).catch(() => {});
+    renderer.setRenderTarget(null);
   }
 
   private slot(column: number, row: number): number {

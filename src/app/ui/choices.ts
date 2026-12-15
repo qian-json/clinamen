@@ -11,10 +11,14 @@ export interface Choices {
   tyres: TyreId;
   /** They've opened a sign before, so nobody has to tell them how. */
   tapped: boolean;
+  /** The same for the toy car on the board, which opens tires and car. */
+  carTapped: boolean;
+  /** Their last drive was a free one, so that's the kind got ready next time. */
+  freeLast: boolean;
 }
 
 const KEY = 'already-crashed';
-const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason', tapped: false };
+const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason', tapped: false, carTapped: false, freeLast: false };
 /** 10 to 120 miles an hour. */
 const [SLOWEST, FASTEST] = [4.4, 54];
 
@@ -53,6 +57,8 @@ export function loadChoices(): Choices {
     car: aCar(kept.car) ?? FIRST.car,
     tyres: aTyre(kept.tyres) ?? FIRST.tyres,
     tapped: kept.tapped === true,
+    carTapped: kept.carTapped === true,
+    freeLast: kept.freeLast === true,
   };
 }
 

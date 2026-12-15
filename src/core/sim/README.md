@@ -9,7 +9,8 @@ import { createSim, gripOn, mphToMps, paceFor, roughSlowDown } from '../core/sim
 
 const sim = createSim();
 const setup = { speed: mphToMps(45), grip: gripOn('snow', 'winter'), surface: 'snow', car: mine.spec, step: mphToMps(5) };
-show(roughSlowDown(road, setup));             // at once, while a knob turns
+show(roughSlowDown(road, setup));             // at once, while a knob turns. Every answer is kept, per road
+void sim.roughAhead(road, setups);            // the ones a knob will ask for next, worked out off the page and kept
 const sign = await sim.slowDown(road, setup); // the full answer. null means a newer question replaced it
 if (sign?.kind === 'slow') {
   // sign.start: start slowing here. sign.speed: be down to this when the curve begins. sign.tooLate: the last spot.

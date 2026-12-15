@@ -1,4 +1,5 @@
 import { serve, type FromWorker, type Kind, type Port, type Questions, type ToWorker } from './serve';
+import { keepRough, knowsRough } from './slowDown';
 import type { Drive, Ending, Hopeless, LastChance, Road, Setup, SlowDown } from './types';
 
 /**
@@ -21,6 +22,11 @@ export interface Sim {
   hopeless(road: Road, drive: Drive, setup: Setup): Promise<Hopeless | null>;
   /** The same moment, plus the last one that had a way out, with that way. A long search: ask only when you show it. */
   lastChance(road: Road, drive: Drive, setup: Setup): Promise<LastChance | null>;
+  /**
+   * Works out `roughSlowDown` for all of these off the page, and keeps the answers, so asking for any of them later is
+   * instant. For the speeds a knob is likely to be turned to. Resolves once they're kept, or when it was asked again.
+   */
+  roughAhead(road: Road, setups: Setup[]): Promise<void>;
   dispose(): void;
 }
 
@@ -70,6 +76,12 @@ export function createSim(start: () => WorkerLike = startWorker, patience = PATI
     ignoring: (road, setups, from) => quick.ask('ignoring', road, { setups, from }),
     hopeless: (road, drive, setup) => quick.ask('hopeless', road, { drive, setup }),
     lastChance: (road, drive, setup) => slow.ask('lastChance', road, { drive, setup }),
+    async roughAhead(road, setups) {
+      const asked = setups.filter((setup) => !knowsRough(road, setup));
+      if (!asked.length) return;
+      const answers = await slow.ask('rough', road, { setups: asked });
+      answers?.forEach((answer, i) => keepRough(road, asked[i], answer));
+    },
     dispose() {
       for (const lane of [quick, slow]) lane.dispose();
     },

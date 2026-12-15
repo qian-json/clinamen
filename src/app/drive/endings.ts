@@ -12,7 +12,7 @@ export function lineFor(ending: Ending, entry: number, before: boolean, worse: S
   switch (ending) {
     case 'made': return `Made it. ${at}`;
     case 'gotAway': return worse ? `Made it. ${ON[worse]} you’d have crashed.` : `Made it. ${at}`;
-    case 'comfort': return 'Made it. Here the sign is for comfort.';
+    case 'comfort': return 'Made it. This sign is just for comfort.';
     case 'shown': return `That’s it. ${at}`;
     case 'stopped': return before ? 'You stopped before the curve.' : 'You stopped in the curve.';
     case 'stuck': return 'Too slippery to get up this hill.';

@@ -21,6 +21,8 @@ import { freeWidth, makeRibbon, NOWHERE, stripMap } from './ground/ribbon';
 import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
+import { handsBusy } from '../pace';
+import { primeShaders } from '../shaders';
 import { breath, finish, inPieces, type Work } from './pieces';
 import { Cover, placeFor } from './place';
 import { makeForest } from './plants/forest';
@@ -44,9 +46,19 @@ export interface StageOptions {
   calm?: boolean;
   /** Seconds without anyone touching anything before falling snow or rain comes to rest, to save battery. 20 unless you say. */
   restAfter?: number;
+  /**
+   * True while it's getting ready behind the page and nobody is waiting for it. Then it neither draws nor builds while
+   * someone is dragging, scrolling or typing, so the page they're using stays smooth.
+   */
+  behind?: () => boolean;
 }
 
 export interface Scenery extends RoadsideOptions {
+  /**
+   * The same road again, longer, swapped in under a car that's driving on it: the camera, the light and the tracks stay as
+   * they are. Points along it must lie where they did on the shorter one.
+   */
+  keepView: boolean;
   /** 0 is open fields, 1 is the usual woods. */
   trees: number;
   /** Change it for a different arrangement of the same road. */
@@ -113,6 +125,11 @@ export interface Stage {
   setSurface(surface: SurfaceId, seconds?: number): void;
   /** Nothing may grow where this is true, for a side street or a building. Forgotten with the next road. */
   keepClear(covers: (x: number, y: number) => boolean): void;
+  /**
+   * Builds the shaders of whatever was added to the scene since, without holding up the page, and resolves once they're
+   * all made. Call it before the first picture with them in it, or that picture waits for each one in turn.
+   */
+  compileNew(): Promise<void>;
 
   /**
    * Put the car model on the stage. It places itself on flat ground; the stage fits it to the hills and snow.
@@ -169,6 +186,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const detail = !options.detail || options.detail === 'auto' ? guessDetail(renderer) : options.detail;
   const low = detail === 'low';
   const calm = options.calm ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const unseen = options.behind ?? (() => false);
   const resolution = makeResolution(Math.min(devicePixelRatio || 1, options.sharpest ?? (low ? 1.25 : 1.6)), low ? 0.6 : 0.8, pictureTimer(renderer.getContext() as WebGL2RenderingContext));
 
   const noise = makeNoise(renderer);
@@ -377,6 +395,20 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     wake();
   }
 
+  /** The same for what came later: houses, hills and paint. Only the shaders that aren't there yet get made. */
+  async function compileNew() {
+    if (cold) return compile();
+    const made: Promise<unknown>[] = [];
+    for (const target of mirror ? [null, mirror.target] : [null]) {
+      renderer.setRenderTarget(target);
+      unhidden(() => made.push(renderer.compileAsync(scene, camera)));
+      renderer.setRenderTarget(null);
+    }
+    made.push(shadows.compile(renderer));
+    await Promise.all(made);
+    await primeShaders(renderer);
+  }
+
   function draw() {
     if (!width || !height || cold) return;
     renderer.info.reset();
@@ -406,7 +438,14 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     }
     // Only for this moment: code outside that copies the ground's material should get the one that can do everything.
     for (const mesh of land) mesh.material = earth.now(cover);
+    // Out of sight it only gets the chip ready, and one pixel does that as well as the whole window.
+    const hidden = unseen();
+    if (hidden) {
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setScissorTest(true);
+    }
     renderer.render(scene, camera);
+    if (hidden) renderer.setScissorTest(false);
     for (const mesh of land) mesh.material = surface;
     resolution.drawn();
     watchers.forEach((run) => run());
@@ -422,9 +461,14 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   }
 
   // ---- the loop: runs only while something moves and the page is visible ----
-  let frame = 0, last = 0, gone = false, going: 0 | 1 | 2 = 0;
+  let frame = 0, last = 0, gone = false, going: 0 | 1 | 2 = 0, later = 0;
   function tick(now: number) {
     frame = 0;
+    // A stage nobody can see yet doesn't take the graphics chip from a moving finger.
+    if (unseen() && handsBusy()) {
+      later = window.setTimeout(ask, 120);
+      return;
+    }
     const gap = now - last;
     // Snow drifting by itself looks the same at half the pictures, for half the battery.
     if (going === 1 && gap < 30) return ask();
@@ -462,9 +506,11 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   document.addEventListener('visibilitychange', onHide);
   const watcher = new ResizeObserver(() => {
     resize();
-    // Draw right away, so dragging a window edge never shows a blank canvas.
-    advance(0);
-    draw();
+    // Draw right away, so dragging a window edge never shows a blank canvas. One nobody can see waits for its turn.
+    if (!canvas.closest('[inert]')) {
+      advance(0);
+      draw();
+    }
     wake();
   });
   watcher.observe(canvas);
@@ -496,7 +542,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   }
 
   /** Builds a road a piece at a time, next to the one that's there, and then swaps it in at once, so no picture ever shows half of it. */
-  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, land: real, town = 0, ...rest }: Partial<Scenery>): Work {
+  function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, land: real, town = 0, keepView = false, ...rest }: Partial<Scenery>): Work {
     const path = makePath(road, leftHand), next = makeGround(path, seed, hills, real, town);
     yield;
     const room = yield* freeWidth(path);
@@ -528,8 +574,10 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       scene.remove(roadside.object);
       roadside.dispose();
     }
-    trace.clear();
-    trails.mesh.visible = false;
+    if (!keepView) {
+      trace.clear();
+      trails.mesh.visible = false;
+    }
 
     ground = next;
     parked = null;
@@ -554,16 +602,17 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     inMirror(roadside.object);
     scene.add(...land, roadside.object);
 
+    glowStale = true;
+    signs.forEach((spot, sign) => seat(sign, spot));
+    shadows.stale();
+    if (keepView) return applyLight();
     const p = pointAt(path, road.curve.start - 30, 0, { x: 0, y: 0, psi: 0 });
     view.subject.at.set(p.x, ground.at(p.x, p.y), -p.y);
     view.subject.heading = view.subject.travel = view.subject.road = heading = p.psi;
     for (const l of [to, from, light]) l.set(wanted, heading);
     blend = 1;
-    glowStale = true;
     applyLight();
     layMirror(road.curve.start - 30);
-    signs.forEach((spot, sign) => seat(sign, spot));
-    shadows.stale();
     view.settle();
   }
 
@@ -578,7 +627,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     async loadRoad(road, scenery = {}) {
       building?.return();
       const mine = (building = build(road, scenery)), wanted = () => building === mine && !gone;
-      if (!(await inPieces(mine, wanted))) return false;
+      if (!(await inPieces(mine, wanted, unseen))) return false;
       if (cold) await compile();
       return wanted();
     },
@@ -607,6 +656,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       // What the car threw up and left behind belongs to the road it was on.
       if (played) stage.setDrive(played);
     },
+    compileNew,
     keepClear(covers) {
       if (!ground || !strip) return;
       const spots = strip.image.data as Float32Array;
@@ -766,6 +816,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
     dispose() {
       gone = true;
       cancelAnimationFrame(frame);
+      clearTimeout(later);
       document.removeEventListener('visibilitychange', onHide);
       for (const kind of touches) removeEventListener(kind, onTouch);
       watcher.disconnect();

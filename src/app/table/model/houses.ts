@@ -1,4 +1,5 @@
 /** The real buildings around the curve, as little toy houses. They come late or never, so nothing else waits for them. */
+import type { Work } from '../../../core/world/pieces';
 import {
   BufferAttribute, BufferGeometry, Color, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, Object3D, type Group, type IUniform,
 } from 'three';
@@ -36,7 +37,10 @@ interface House extends Growing {
 }
 
 export interface Houses {
-  build(block: Block, cut: Cut, buildings: readonly Standing[], streets: readonly SideStreet[]): void;
+  /** A few at a time. The houses that were there stay until the new ones are all worked out. */
+  build(block: Block, cut: Cut, buildings: readonly Standing[], streets: readonly SideStreet[]): Work;
+  /** None at all, until the next ones are built. */
+  clear(): void;
   /** Is this spot, in real metres, inside somebody's house or garden? */
   covers(x: number, y: number): boolean;
   place(view: View, season: Season): void;
@@ -84,8 +88,8 @@ export function makeHouses(parent: Group, season: Season): Houses {
   const spot = new Object3D();
 
   return {
-    build(next, cut, buildings, streets) {
-      [block, other, age] = [next, cut.other, 0];
+    clear: () => void (houses = []),
+    *build(next, cut, buildings, streets) {
       const found = buildings.filter(({ area }) => area > 24).map(({ corners, area, real }) => {
         const box = boxAround(corners);
         const { n, out } = beside(cut, box.x, box.y);
@@ -98,6 +102,7 @@ export function makeHouses(parent: Group, season: Season): Houses {
       const kept: House[] = [];
       for (const house of found) {
         if (kept.length >= MOST) break;
+        yield;
         // How much bigger it can be drawn before it touches the road, a street or a neighbour.
         house.crowded = (Math.abs(house.n) - 6) / reachOf(house, house.out.x, house.out.y);
         for (const { line } of streets) {
@@ -110,9 +115,9 @@ export function makeHouses(parent: Group, season: Season): Houses {
         house.wait = (kept.length / MOST) * SPREAD;
         if (house.crowded > 0.9) kept.push(house);
       }
-      houses = kept;
+      [block, other, age, houses] = [next, cut.other, 0, kept];
     },
-    covers: (x, y) => houses.some((one) => Math.hypot(one.x - x, one.y - y) < 5 + Math.hypot(one.long, one.wide) * 0.6),
+    covers: (x, y) => houses.some((one) => (one.x - x) ** 2 + (one.y - y) ** 2 < (5 + Math.hypot(one.long, one.wide) * 0.6) ** 2),
     place(view, now) {
       const counts = [0, 0];
       // Toy houses are drawn bigger than the land under them, about as much as the road is.

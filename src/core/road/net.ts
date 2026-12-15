@@ -3,11 +3,11 @@
 export type Trouble = 'offline' | 'slow' | 'busy' | 'down' | 'nothing' | 'stopped';
 
 const WORDS: Record<Trouble, string> = {
-  offline: "You're offline, so the map can't load. The built-in curves still work.",
-  slow: 'The map is taking too long to answer. Try again, or use one of the built-in curves.',
-  busy: 'The map service is busy right now. Wait a few seconds and try again.',
-  down: "The map service isn't answering. Try again later, or use one of the built-in curves.",
-  nothing: "There's no road close to that spot. Zoom in and tap right on a road.",
+  offline: "You're offline. The roads in the search list still work.",
+  slow: 'The map is slow to answer. Try again.',
+  busy: 'The map is busy. Try again in a few seconds.',
+  down: "The map isn't answering. Try again soon.",
+  nothing: 'No road there. Zoom in and tap right on one.',
   stopped: 'Stopped.',
 };
 

@@ -7,6 +7,7 @@ import {
   DepthTexture, HalfFloatType, LinearFilter, LinearSRGBColorSpace, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, SRGBColorSpace, ShaderMaterial,
   UnsignedByteType, UnsignedIntType, Vector2, Vector3, WebGLRenderTarget, type PerspectiveCamera, type Scene, type WebGLRenderer,
 } from 'three';
+import { primeShaders } from '../../../core/shaders';
 
 export interface Lens {
   /** Metres from the camera that are sharp, metres either side that stay nearly so, and how strong the blur gets, 0 to 1. */
@@ -135,9 +136,16 @@ export function makeLens(renderer: WebGLRenderer): Lens {
     shrink: () => [sharp, a, b, c, d, halo, spare].map((target) => () => target.setSize(2, 2)),
     async warm(scene, camera) {
       renderer.setRenderTarget(sharp);
-      const made = renderer.compileAsync(scene, camera);
+      const made = [renderer.compileAsync(scene, camera)];
+      // The four sheets too, each for the kind of picture it draws into, or the first real picture waits for them.
+      for (const [material, target] of [[soften, a], [gather, halo], [widen, spare], [join, null]] as const) {
+        sheet.material = material;
+        renderer.setRenderTarget(target);
+        made.push(renderer.compileAsync(sheet, flat));
+      }
       renderer.setRenderTarget(null);
-      await made;
+      await Promise.all(made);
+      await primeShaders(renderer);
     },
     dispose() {
       for (const target of [sharp, a, b, c, d, halo, spare]) target.dispose();

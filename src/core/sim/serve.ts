@@ -1,6 +1,6 @@
 import { hopeless } from './bound';
 import { lastChanceInSteps } from './search';
-import { ignoring, slowDownInSteps } from './slowDown';
+import { ignoring, roughSlowDown, slowDownInSteps } from './slowDown';
 import type { Drive, Ending, Hopeless, LastChance, Road, Setup, SlowDown } from './types';
 
 /** Every question the worker can answer: what goes in and what comes back. */
@@ -9,6 +9,7 @@ export interface Questions {
   ignoring: { ask: { setups: Setup[]; from?: number }; answer: Ending[] };
   hopeless: { ask: { drive: Drive; setup: Setup }; answer: Hopeless };
   lastChance: { ask: { drive: Drive; setup: Setup }; answer: LastChance };
+  rough: { ask: { setups: Setup[] }; answer: SlowDown[] };
 }
 export type Kind = keyof Questions;
 
@@ -73,6 +74,14 @@ function* steps(road: Road, kind: Kind, ask: unknown): Generator<void, Questions
     case 'lastChance': {
       const { drive, setup } = ask as Questions['lastChance']['ask'];
       return yield* lastChanceInSteps(road, drive, setup);
+    }
+    case 'rough': {
+      const answers: SlowDown[] = [];
+      for (const setup of (ask as Questions['rough']['ask']).setups) {
+        answers.push(roughSlowDown(road, setup));
+        yield;
+      }
+      return answers;
     }
   }
 }

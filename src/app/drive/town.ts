@@ -1,9 +1,11 @@
 /** Draws the neighbourhood of a curve: side streets as openings in the ploughed bank, and buildings. The snow on their roofs goes when the winter does. */
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, ShapeUtils, Vector2, type Scene } from 'three';
+import { nearestOf } from '../../core/nearest';
 import type { Point } from '../../core/road';
 import { looksOf } from '../table/model/homes';
 import { project, type Road } from '../../core/sim';
+import type { Work } from '../../core/world/pieces';
 import { Solid, solidMaterial, solidShadow, type Finish } from '../../core/world/props/solid';
 import { groundIn, stageLight } from './light';
 import type { Building, Neighbourhood, SideStreet } from './neighbourhood';
@@ -39,8 +41,8 @@ interface Main extends Paved {
 type Take = (x: number, y: number, r: number) => void;
 
 export interface Town {
-  /** Builds it on the road that's in the scene. It replaces the last one. */
-  build(around: Neighbourhood | null, road: Road, leftHand: boolean, heightAt: HeightAt): void;
+  /** Builds it on the road that's in the scene, a house and a street at a time. It replaces the last one. */
+  build(around: Neighbourhood | null, road: Road, leftHand: boolean, heightAt: HeightAt): Work;
   clear(): void;
   /** True where a street or a building is, so no tree may stand there. */
   covers(x: number, y: number): boolean;
@@ -83,11 +85,13 @@ export function townAt({ buildings }: Neighbourhood): (x: number, y: number) => 
 export function createTown(scene: Scene, low: boolean): Town {
   const group = new Group();
   scene.add(group);
-  /** Round spots no tree may stand in, by 16 m squares. */
-  const taken = new Map<string, { x: number; y: number; r: number }[]>();
+  /** Round spots no tree may stand in, by 16 m squares, and the box they all lie in. Asked about every blade of grass, so it has to be quick. */
+  const taken = new Map<number, { x: number; y: number; r: number }[]>();
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   const take: Take = (x, y, r) => {
-    const key = `${Math.floor(x / 16)},${Math.floor(y / 16)}`;
+    const key = squareOf(x, y);
     (taken.get(key) ?? taken.set(key, []).get(key)!).push({ x, y, r });
+    [box.x0, box.y0, box.x1, box.y1] = [Math.min(box.x0, x - r), Math.min(box.y0, y - r), Math.max(box.x1, x + r), Math.max(box.y1, y + r)];
   };
 
   function clear(): void {
@@ -97,28 +101,39 @@ export function createTown(scene: Scene, low: boolean): Town {
       group.remove(part);
     }
     taken.clear();
+    Object.assign(box, { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
   }
 
   return {
     clear,
-    build(around, road, leftHand, heightAt) {
-      clear();
+    *build(around, road, leftHand, heightAt) {
       const ground = groundIn(scene);
-      if (!around || !ground.length) return;
+      if (!around || !ground.length) return clear();
       const shade = stageLight(scene, low), main = mainRoad(road, leftHand);
+      // The old town stays until the new one is all there, for a road that grows under a car that's driving on it.
+      const fresh: Mesh[] = [], spots: Parameters<Take>[] = [];
+      const later: Take = (...spot) => void spots.push(spot);
 
-      const raised = around.buildings.flatMap((building) => raise(building, main, heightAt, take) ?? []);
+      const raised: BufferGeometry[] = [];
+      for (const building of around.buildings) {
+        const made = raise(building, main, heightAt, later);
+        if (made) raised.push(made);
+        yield;
+      }
       if (raised.length) {
         const shape = mergeGeometries(raised);
         const shadow = new Mesh(shape, solidShadow(shade));
         shadow.layers.set(SUN_LAYER);
-        group.add(new Mesh(shape, solidMaterial(shade)), shadow);
+        fresh.push(new Mesh(shape, solidMaterial(shade)), shadow);
       }
 
       const paving: Paving = { position: [], normal: [], road: [], index: [], digs: new Map() };
       const joined = meetings(around.streets, main);
-      for (const street of around.streets) pave(paving, street, main, joined, heightAt, take);
-      for (const part of ground) open(part.geometry, paving.digs, main);
+      for (const street of around.streets) {
+        pave(paving, street, main, joined, heightAt, later);
+        yield;
+      }
+      for (const part of ground) yield* open(part.geometry, paving.digs, main);
       if (paving.index.length) {
         const shape = new BufferGeometry();
         shape.setAttribute('position', new BufferAttribute(new Float32Array(paving.position), 3));
@@ -127,14 +142,18 @@ export function createTown(scene: Scene, low: boolean): Town {
         shape.setIndex(paving.index);
         const { vertexShader, fragmentShader, uniforms } = ground[0].material;
         // The stage's mirror is level with the main road and would show nonsense here.
-        group.add(new Mesh(shape, new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, uMirrorOn: { value: 0 }, uGrip: { value: SALTED } }, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -30 })));
+        fresh.push(new Mesh(shape, new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, uMirrorOn: { value: 0 }, uGrip: { value: SALTED } }, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -30 })));
       }
-      for (const part of group.children) part.frustumCulled = false;
+      clear();
+      for (const spot of spots) take(...spot);
+      for (const part of fresh) part.frustumCulled = false;
+      if (fresh.length) group.add(...fresh);
     },
     covers(x, y) {
-      const [cx, cy] = [Math.floor(x / 16), Math.floor(y / 16)];
-      for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
-        if (taken.get(`${cx + dx},${cy + dy}`)?.some((spot) => (spot.x - x) ** 2 + (spot.y - y) ** 2 < spot.r ** 2)) return true;
+      if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) return false;
+      for (let dx = -16; dx <= 16; dx += 16) for (let dy = -16; dy <= 16; dy += 16) {
+        const spots = taken.get(squareOf(x + dx, y + dy));
+        if (spots) for (const spot of spots) if ((spot.x - x) ** 2 + (spot.y - y) ** 2 < spot.r ** 2) return true;
       }
       return false;
     },
@@ -142,14 +161,11 @@ export function createTown(scene: Scene, low: boolean): Town {
 }
 
 function mainRoad(road: Road, leftHand: boolean): Main {
+  const nearest = nearestOf(road.x, road.y, road.n, 6);
   return {
     road, ...pavedOn(road, leftHand),
     beside({ x, y }) {
-      let [near, least] = [0, Infinity];
-      for (let i = 0; i < road.n; i += 6) {
-        const gap = (road.x[i] - x) ** 2 + (road.y[i] - y) ** 2;
-        if (gap < least) [near, least] = [i, gap];
-      }
+      const { i: near, d2: least } = nearest(x, y);
       const { s, n } = project(road, x, y, near * road.ds);
       // Tight bends are wider.
       const { right, left } = pavedOn(road, leftHand, s), wide = Math.max(left, -right);
@@ -367,15 +383,23 @@ function pave({ position, normal, road: copy, index, digs }: Paving, street: Sid
 }
 
 /** Lowers the ground under the streets, so the bank beside the road has an opening and no snow comes through. */
-function open(ground: BufferGeometry, digs: Paving['digs'], { right, left }: Main): void {
+function* open(ground: BufferGeometry, digs: Paving['digs'], { right, left }: Main): Work {
   if (!digs.size) return;
   const [position, normal] = [ground.getAttribute('position') as BufferAttribute, ground.getAttribute('normal') as BufferAttribute];
   const p = position.array as Float32Array, across = ground.getAttribute('road') as BufferAttribute;
+  // Most of the ground is nowhere near a street.
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const near of digs.values()) for (const { a, b, half } of near) {
+    [x0, x1] = [Math.min(x0, a.x - half - 2, b.x - half - 2), Math.max(x1, a.x + half + 2, b.x + half + 2)];
+    [y0, y1] = [Math.min(y0, a.y - half - 2, b.y - half - 2), Math.max(y1, a.y + half + 2, b.y + half + 2)];
+  }
   for (let i = 0; i < p.length; i += 3) {
+    if (i % 30_000 === 0) yield;
+    const [x, y] = [p[i], -p[i + 2]];
+    if (x < x0 || x > x1 || y < y0 || y > y1) continue;
     // The main road itself stays where it is.
     const n = across.getY(i / 3);
     if (n > right - 0.1 && n < left + 0.1) continue;
-    const [x, y] = [p[i], -p[i + 2]];
     const near = digs.get(squareOf(x, y));
     if (!near) continue;
     for (const { a, b, half, level } of near) {

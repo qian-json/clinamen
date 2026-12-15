@@ -6,6 +6,7 @@ import { RoadError, timeLimit } from './net';
 import { isNameless, Network, sameRoad, snapAll, type Path, type Snap } from './network';
 import { ironed, isCurve, isRealCurve, windings, type Surroundings } from './real';
 import { GRAIN, LANE, lengthOf, type RealCurve } from './realCurve';
+import { letPageDraw } from '../pace';
 import { smooth, type SmoothedRoad } from './smooth';
 import { loadTile, ROAD_KINDS, type RoadKind, type RoadLine } from './tiles';
 
@@ -117,7 +118,7 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
   const snap = bestSnap(snapAll(lines, at, within / scale), scale, name);
   if (!snap) throw new RoadError('nothing');
   const road = snap.line;
-  const roundabout = new RoadError('nothing', "That's a roundabout. Tap one of the roads that lead into it.");
+  const roundabout = new RoadError('nothing', "That's a roundabout. Tap a road leading into it.");
   if (road.ring) throw roundabout;
 
   // Face the way the traffic goes. On a two-way road either way will do.
@@ -130,8 +131,12 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
 
   const grid = flatGrid(toLatLon(snap.at));
   const metres = [...behind.points.reverse(), ...ahead.points.slice(1)].map((p) => grid.toMetres(toLatLon(p)));
-  if (lengthOf(metres) < 60) throw new RoadError('nothing', 'That road is too short to drive. Try a longer one.');
+  if (lengthOf(metres) < 60) throw new RoadError('nothing', 'That road’s too short. Try a longer one.');
+  // Each step is tens of milliseconds on a long road, so the page draws in between.
+  await letPageDraw();
   const line = smooth(ironed(metres, distances(metres), splitsOf([behind.pieces, ahead.pieces], behind.pieces[behind.pieces.length - 1].end, scale)));
+  await letPageDraw();
+  if (signal.aborted) throw new RoadError('stopped');
   const path = Array.from(line.mapX, (x, i) => grid.toLatLon({ x, y: line.mapY[i] }));
   const length = line.ds * (line.x.length - 1);
   const index = (s: number) => Math.round(s / line.ds);
@@ -145,8 +150,13 @@ async function pick(spot: LatLon, { within = 60, reach = 1500, name, grip, usual
       return oneWay ? [side ? [along(start), along(end)] : [along(-end), along(-start)]] : [];
     }),
   );
+  await letPageDraw();
+  if (signal.aborted) throw new RoadError('stopped');
   const around = surroundings(network, grid, metres, road, length, [behind, ahead].map(({ pieces }, side) => ({ pieces, along: (units: number) => along(side ? units : -units) })));
+  await letPageDraw();
+  if (signal.aborted) throw new RoadError('stopped');
   const all = findCurves(line);
+  await letPageDraw();
   const winding = windings(all, around);
   const traps = rankTraps(all, length, { usual: usual ?? USUAL[road.kind] * (road.link ? 0.6 : 1), grip, oneWay: road.oneWay !== 0, split, winding });
   const curves = traps.flatMap((trap): RoadCurve[] => {

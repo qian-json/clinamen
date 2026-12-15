@@ -4,6 +4,8 @@
  */
 import type { RealCurve } from '../../core/road';
 import { DEEP_ZOOM, flatGrid, TILE_UNITS, toLatLon, toUnits, type Point } from '../../core/road/geo';
+import { nearestOf } from '../../core/nearest';
+import { pacer } from '../../core/pace';
 import { fetchBytes } from '../../core/road/net';
 import { loadTile, type RoadKind, type RoadLine } from '../../core/road/tiles';
 import { readTile } from '../../core/road/vectorTile';
@@ -46,14 +48,15 @@ const WIDTHS: Record<RoadKind, number> = { motorway: 11, trunk: 9, primary: 9, s
 type Find = (p: Point) => { s: number; n: number } | null;
 
 function finder(road: Road): Find {
-  const last = (road.n - 1) * road.ds;
+  const last = (road.n - 1) * road.ds, far = ASIDE + 40;
+  // Most of a map square is nowhere near the road, and that's quick to tell.
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < road.n; i += 4) [x0, y0, x1, y1] = [Math.min(x0, road.x[i]), Math.min(y0, road.y[i]), Math.max(x1, road.x[i]), Math.max(y1, road.y[i])];
+  const nearest = nearestOf(road.x, road.y, road.n, 4);
   return (p) => {
-    let [near, least] = [0, Infinity];
-    for (let i = 0; i < road.n; i += 4) {
-      const gap = (road.x[i] - p.x) ** 2 + (road.y[i] - p.y) ** 2;
-      if (gap < least) [near, least] = [i, gap];
-    }
-    if (least > (ASIDE + 40) ** 2) return null;
+    if (p.x < x0 - far || p.x > x1 + far || p.y < y0 - far || p.y > y1 + far) return null;
+    const { i: near, d2: least } = nearest(p.x, p.y);
+    if (least > far ** 2) return null;
     const { s, n } = project(road, p.x, p.y, near * road.ds);
     return s < -BEFORE || s > Math.min(last + 60, road.curve.end + AFTER) || Math.abs(n) > ASIDE ? null : { s, n };
   };
@@ -78,7 +81,11 @@ function* fine(points: ArrayLike<number>, toScene: (x: number, y: number) => Poi
 async function othersOf(column: number, row: number, signal: AbortSignal): Promise<{ buildings: Float64Array[]; open: Float64Array[][] }> {
   const bytes = await fetchBytes(`https://tiles.versatiles.org/tiles/osm-vector/${DEEP_ZOOM}/${column}/${row}`, { signal, tries: 1 });
   const { buildings, land } = readTile(bytes, ['buildings', 'land']);
-  const place = (part: ArrayLike<number>, extent: number) => Float64Array.from(part, (v, i) => (v * TILE_UNITS) / extent + (i % 2 ? row : column) * TILE_UNITS);
+  const place = (part: ArrayLike<number>, extent: number) => {
+    const out = new Float64Array(part.length);
+    for (let i = 0; i < part.length; i++) out[i] = (part[i] * TILE_UNITS) / extent + (i % 2 ? row : column) * TILE_UNITS;
+    return out;
+  };
   return {
     buildings: buildings?.features.flatMap(({ kind, parts }) => (kind === 3 && parts[0]?.length >= 8 ? [place(parts[0], buildings.extent)] : [])) ?? [],
     open: land?.features.flatMap(({ kind, tags, parts }) => (kind === 3 && tags.kind !== 'forest' ? [parts.map((part) => place(part, land.extent))] : [])) ?? [],
@@ -117,23 +124,24 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, signal: A
       const [tile, others] = await Promise.all([loadTile(DEEP_ZOOM, column, row, signal), othersOf(column, row, signal).catch(() => ({ buildings: [], open: [] }))]);
       return { roads: tile.roads, woods: tile.woods, water: tile.water, ...others };
     }));
-    const find = finder(real);
-    return {
-      streets: streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, find),
-      buildings: buildingsFrom(found.flatMap((one) => one.buildings), toScene, find),
-      ...woodsAround(found.flatMap((one) => one.woods), found.flatMap((one) => [...one.open, ...one.water]), real, toScene),
-    };
+    const find = finder(real), pace = pacer();
+    const streets = await streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, find, pace);
+    const buildings = await buildingsFrom(found.flatMap((one) => one.buildings), toScene, find, pace);
+    await pace();
+    return { streets, buildings, ...woodsAround(found.flatMap((one) => one.woods), found.flatMap((one) => [...one.open, ...one.water]), real, toScene) };
   } catch {
     return null;
   }
 }
 
-function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, find: Find): SideStreet[] {
-  const moved = lines.map((line) => {
+async function streetsFrom(lines: readonly RoadLine[], own: string, toScene: (x: number, y: number) => Point, find: Find, pace: () => Promise<void> | void): Promise<SideStreet[]> {
+  const moved = [];
+  for (const line of lines) {
+    await pace();
     const spots = [...fine(line.points, toScene)].map((p) => ({ p, at: find(p) }));
     const along = spots.filter(({ at }) => at && Math.abs(at.n) < ON_ROAD).length * STEP;
-    return { line, spots, along, isOwn: along > 45 || line.name === own || line.refs.includes(own) };
-  });
+    moved.push({ line, spots, along, isOwn: along > 45 || line.name === own || line.refs.includes(own) });
+  }
   // Streets that meet a motorway nearly always pass over or under it.
   const fast = moved.some(({ line, along, isOwn }) => isOwn && along > 45 && (line.kind === 'motorway' || line.kind === 'trunk'));
   const streets: SideStreet[] = [];
@@ -206,17 +214,25 @@ function woodsAround(woods: readonly ArrayLike<number>[][], open: readonly Array
   return { woods: wooded / all, woodsAt: (x, y) => look(x, y) ?? usual };
 }
 
-function buildingsFrom(rings: readonly Float64Array[], toScene: (x: number, y: number) => Point, find: Find): Building[] {
-  return rings.flatMap((ring) => {
-    const corners: Point[] = [];
-    // The last point repeats the first.
-    for (let i = 0; i + 3 < ring.length; i += 2) corners.push(toScene(ring[i], ring[i + 1]));
-    const centre = { x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length, y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length };
-    const walls = straightened(corners);
-    if (walls.length < 3 || !find(centre)) return [];
-    const area = areaOf(walls);
-    return [{ corners: area < 0 ? walls.reverse() : walls, area: Math.abs(area) }];
-  });
+async function buildingsFrom(rings: readonly Float64Array[], toScene: (x: number, y: number) => Point, find: Find, pace: () => Promise<void> | void): Promise<Building[]> {
+  const all: Building[][] = [];
+  for (const ring of rings) {
+    await pace();
+    all.push(buildingFrom(ring, toScene, find));
+  }
+  return all.flat();
+}
+
+function buildingFrom(ring: Float64Array, toScene: (x: number, y: number) => Point, find: Find): Building[] {
+  const corners: Point[] = [];
+  // The last point repeats the first.
+  for (let i = 0; i + 3 < ring.length; i += 2) corners.push(toScene(ring[i], ring[i + 1]));
+  const centre = { x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length, y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length };
+  if (!find(centre)) return [];
+  const walls = straightened(corners);
+  if (walls.length < 3) return [];
+  const area = areaOf(walls);
+  return [{ corners: area < 0 ? walls.reverse() : walls, area: Math.abs(area) }];
 }
 
 /** The same outline without the corners nobody would see. Some are drawn with a point every metre, and then no wall is long enough for a window. */

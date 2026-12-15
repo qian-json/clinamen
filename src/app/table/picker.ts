@@ -1,11 +1,17 @@
 /** Choosing your tyres and your car: three kinds of tyre, a search box, and five shapes. It stays open beside the board, so every tap shows on the sign. */
 import { CAR_CREDIT, findCars, STARTERS, type BodyShape, type OwnCar } from '../../core/cars';
+import { loadList } from '../../core/cars/list';
 import type { TyreId } from '../../core/sim';
 import { button, el, icon } from '../ui/dom';
+import { createInfo } from '../ui/info';
 
 const TYRES: readonly [TyreId, string][] = [['allSeason', 'All-season'], ['winter', 'Winter'], ['worn', 'Worn']];
-/** Wait this long after a letter before looking, in ms. */
-const PAUSE = 220;
+/** Wait this long after a letter before looking, in ms. Looking is quick once the list is here, so this only spares fast typists. */
+const PAUSE = 90;
+/** Grey rows that stand in for the cars until they come. */
+const WAITING = 3;
+/** On a phone the keyboard comes up with the box, so the list takes the panel at once. */
+const touch = matchMedia('(pointer: coarse)');
 
 /** Side views, nose to the right: the body, and where its wheels are. */
 const SIDES: Record<BodyShape, { body: string; glass: string; wheels: [number, number] }> = {
@@ -43,15 +49,16 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
   };
   const shapes = STARTERS.map((car) => ({ car, ...choice('table-shape', car.shape, car.name, side(car.shape)) }));
   const tyres = TYRES.map(([id, name]) => ({ id, ...choice('table-tyres', id, name) }));
-  const search = el('input', { type: 'search', placeholder: '2019 Civic', 'aria-label': 'Find your car by year and name', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+  const search = el('input', { type: 'search', placeholder: '2019 Civic', 'aria-label': 'Find your car: year and model', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
   const found = el('ul', { class: 'table-found', 'aria-label': 'Cars found' });
   const credit = el('a', { class: 'table-cars', href: CAR_CREDIT.licence, target: '_blank', rel: 'noopener' }, CAR_CREDIT.text);
+  // Opens downward, away from the answer above the panel.
+  const why = createInfo('Grip is mostly tires, so they move the sign most. Your car sets its shape and feel in the drive.', 'Why tires matter more', 'below');
   const close = el('button', { type: 'button', class: 'table-close', 'aria-label': 'Close' }, icon('close'));
   const stop = el('button', { type: 'button', class: 'table-close table-stop', 'aria-label': 'Stop searching' }, icon('close'));
-  const choices = el('div', { class: 'table-shapes', role: 'radiogroup', 'aria-label': 'Shape' }, ...shapes.map(({ label }) => label));
-  const element = el('dialog', { class: 'table-picker', 'aria-label': 'Tires and car', tabindex: '-1' },
-    el('div', { class: 'table-tyres', role: 'radiogroup', 'aria-label': 'Tires' }, ...tyres.map(({ label }) => label), close),
-    el('p', 'table-note', 'Tires move the sign. The car hardly does.'),
+  const choices = el('div', { class: 'table-shapes', role: 'radiogroup', 'aria-label': 'Car shape' }, ...shapes.map(({ label }) => label));
+  const element = el('dialog', { class: 'table-picker', 'aria-label': 'Your tires and car', tabindex: '-1' },
+    el('div', 'table-tyres', el('div', { class: 'table-tyre-choices', role: 'radiogroup', 'aria-label': 'Tires' }, ...tyres.map(({ label }) => label)), why.element, close),
     el('div', 'table-search', icon('search'), search, stop), found, choices, credit);
 
   function mark({ name, shape }: OwnCar): void {
@@ -62,6 +69,8 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
 
   let [timer, asked] = [0, 0];
   let finding = false;
+  /** The cars in the list, for Enter and the arrow keys. */
+  let listed: OwnCar[] = [];
   /** While someone looks for their car, the list takes the place of everything else in the panel, which stays as big as it was. */
   function find(on: boolean): void {
     if (finding === on) return;
@@ -71,10 +80,18 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
     if (!on) {
       clearTimeout(timer);
       asked++;
+      listed = [];
+      looking(false);
       found.replaceChildren();
       search.blur();
     }
     onFinding(on);
+  }
+  /** The moment a letter is typed: the cars already there fade a little, or grey rows stand in for them. */
+  function looking(on: boolean): void {
+    element.classList.toggle('looking', on);
+    found.setAttribute('aria-busy', `${on}`);
+    if (on && !listed.length) found.replaceChildren(...Array.from({ length: WAITING }, () => el('li', { class: 'table-wait', 'aria-hidden': 'true' })));
   }
   function take(car: OwnCar): void {
     mark(car);
@@ -87,16 +104,20 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
     const mine = ++asked;
     const cars = text.length < 2 ? [] : await findCars(text).catch(() => null);
     if (mine !== asked) return [];
+    looking(false);
+    listed = cars ?? [];
     if (!cars?.length) {
-      found.replaceChildren(...(text.length < 2 ? [] : [el('li', '', cars ? 'Not found. Try the make and model, or pick a shape.' : 'Search isn’t working. Pick a shape.')]));
+      found.replaceChildren(...(text.length < 2 ? [] : [el('li', { class: 'table-none', role: 'status' }, cars ? 'No match. Try the make and model, or pick a shape.' : 'Car search is down. Pick a shape.')]));
       return [];
     }
-    found.replaceChildren(...cars.map((car) => el('li', '', button(car.name, '', () => take(car)))), el('li', 'table-source', CAR_CREDIT.text));
+    // Each one pops in a moment after the one above it.
+    found.replaceChildren(...cars.map((car, i) => el('li', { class: 'table-car', style: `--i: ${i}` }, button(car.name, '', () => take(car)))), el('li', 'table-source', CAR_CREDIT.text));
     found.scrollTop = 0;
     return cars;
   }
   search.addEventListener('focus', () => {
-    find(true);
+    // With a mouse the shapes stay until something is typed, so the panel never stands there empty.
+    if (touch.matches || search.value.trim()) find(true);
     search.select();
   });
   search.addEventListener('blur', () => {
@@ -104,15 +125,49 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
     if (!search.value.trim()) find(false);
   });
   search.addEventListener('input', () => {
-    find(true);
+    const text = search.value.trim();
+    if (text || touch.matches) find(true);
+    else return find(false);
     clearTimeout(timer);
+    if (text.length < 2) {
+      asked++;
+      listed = [];
+      looking(false);
+      return found.replaceChildren();
+    }
+    looking(true);
     timer = window.setTimeout(look, PAUSE);
   });
   search.addEventListener('keydown', async (event) => {
+    // Escape ends the search first, and only then closes the panel.
+    if (event.key === 'Escape' && finding) {
+      event.preventDefault();
+      event.stopPropagation();
+      stop.click();
+      // So the next Escape closes the panel.
+      return element.focus();
+    }
+    if (event.key === 'ArrowDown' && finding) {
+      event.preventDefault();
+      return found.querySelector('button')?.focus();
+    }
     if (event.key !== 'Enter') return;
     event.preventDefault();
     const [best] = await look();
     if (best) take(best);
+  });
+  // Up and down walk the list, and up from the first car goes back to the box.
+  found.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      return search.focus();
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const all = [...found.querySelectorAll('button')];
+    const at = all.indexOf(document.activeElement as HTMLButtonElement) + (event.key === 'ArrowDown' ? 1 : -1);
+    (at < 0 ? search : all[Math.min(at, all.length - 1)])?.focus();
   });
   stop.addEventListener('click', () => {
     search.value = '';
@@ -125,11 +180,16 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
   });
   for (const { id, input } of tyres) input.addEventListener('change', () => onTyres(id));
   close.addEventListener('click', () => element.close());
-  element.addEventListener('close', () => find(false));
+  element.addEventListener('close', () => {
+    why.close();
+    find(false);
+  });
 
   return {
     element,
     open(car, id) {
+      // The list of cars comes before anyone types, so the first letters already find something.
+      void loadList().catch(() => {});
       mark(car);
       for (const { input } of tyres) input.checked = input.value === id;
       element.show();

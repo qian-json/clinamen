@@ -1,6 +1,7 @@
 /** The answer in words. The distance in it can be tapped, and then it says what all those metres are for. */
 import type { Parts } from '../../core/sim';
 import { el } from '../ui/dom';
+import { createInfo } from '../ui/info';
 import { partsOf, type Line } from './words';
 
 export interface Answered {
@@ -21,6 +22,8 @@ export function createLine(onOpen: () => void): Answered {
   const line = el('p', { class: 'table-line', role: 'status' }, start, feet, end);
   const list = el('ul', { class: 'table-parts', 'aria-label': 'What that distance is for' });
   const element = el('div', 'table-answer', line, list);
+  // Opens upward, so it never lies over the Drive it button.
+  const worse = createInfo('', 'What a worse day means', 'above');
   list.hidden = feet.hidden = true;
   let [wanted, possible] = [false, false];
   let said = '';
@@ -29,6 +32,7 @@ export function createLine(onOpen: () => void): Answered {
     const open = wanted && possible;
     element.classList.toggle('open', open);
     list.hidden = !open;
+    if (!open) worse.close();
     feet.setAttribute('aria-expanded', `${open}`);
   }
   // All of the line works, not only the number: it's what a thumb goes for.
@@ -53,7 +57,8 @@ export function createLine(onOpen: () => void): Answered {
       feet.hidden = !next.feet;
       const all = parts ? partsOf(parts, back) : [];
       const now = all.map(({ feet, what }) => feet + what).join();
-      if (now !== said) list.replaceChildren(...all.map(({ key, feet, what }) => el('li', key, el('b', '', feet), ` ${what}`)));
+      if (now !== said) list.replaceChildren(...all.map(({ key, feet, what }) => el('li', key, el('b', '', feet), ` ${what}`, key === 'spare' && worse.element)));
+      worse.say(next.spare ?? '');
       said = now;
       show();
     },

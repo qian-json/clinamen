@@ -3,7 +3,7 @@
  * where to slow down. Below that, the piece of road that one drive needs.
  */
 import { addHeights, toRoad, type RealCurve } from '../../core/road';
-import { extendBack, gripOn, kmhToMps, moveSpots, mphToMps, paceFor, type CarSpec, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
+import { extendBack, gripOn, kmhToMps, moveSpots, mphToMps, paceFor, SURFACES, type CarSpec, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
 import { units } from '../units';
 
 /** Straight road added in front of what the map knows, in metres. On bare ice the sign can stand more than half a mile back. */
@@ -56,13 +56,32 @@ export function questionOf(curve: RealCurve, { speed, car, tyres }: Choice, surf
   return { road: wholeRoad(curve), setup: { speed, grip: gripOn(surface, tyres), car: car.spec, surface, step } };
 }
 
+/** Every speed on the board's knob, in its own unit: whole miles or kilometres an hour. As on the table's scale. */
+const KNOB = { us: [10, 75], metric: [20, 120] } as const;
+
+/**
+ * What the table's knob and dial are likely to ask next: every speed on the knob, nearest first, on this road and on a dry
+ * one, and then the other roads at this speed. For `sim.roughAhead`, so turning them never waits for the formulas.
+ */
+export function likelyQuestions(curve: RealCurve, choice: Choice, surface: SurfaceId): Setup[] {
+  const [least, most] = KNOB[units.now], toMps = units.now === 'us' ? mphToMps : kmhToMps;
+  const here = Math.round(units.now === 'us' ? choice.speed / mphToMps(1) : choice.speed / kmhToMps(1));
+  const speeds = Array.from({ length: most - least + 1 }, (_, i) => least + i).sort((a, b) => Math.abs(a - here) - Math.abs(b - here));
+  const at = (speed: number, on: SurfaceId) => questionOf(curve, { ...choice, speed: toMps(speed) }, on).setup;
+  return [
+    ...speeds.flatMap((speed) => [at(speed, surface), ...(surface === 'dry' ? [] : [at(speed, 'dry')])]),
+    ...SURFACES.filter(({ id }) => id !== surface && id !== 'dry').map(({ id }) => questionOf(curve, choice, id).setup),
+  ];
+}
+
 export interface Course {
   road: Road;
   setup: Setup;
   /** Where to slow down, in metres along `road`. */
   slow: SlowDown;
-  /** Where the car starts. */
+  /** Where the car starts, and how fast it's going there, m/s. Past the sign when the way from it is long, at the speed it asks for there. */
   from: number;
+  begins: number;
   /** The most someone should be doing at a spot, m/s: the chosen speed up to the sign, and then what it takes to obey it. */
   most(s: number): number;
 }
@@ -90,6 +109,20 @@ export function cutFrom(road: Road, metres: number): Road {
 /** One drive on a road that was cut `metres` short. `slow` still counts along the whole road. */
 export function courseOn(road: Road, setup: Setup, slow: SlowDown, metres: number): Course {
   const here = moveSpots(slow, -metres);
-  const pace = here.kind === 'slow' ? paceFor(road, setup, here) : null;
-  return { road, setup, slow: here, from: Math.max(0, startOf(road, setup, here)), most: (s) => pace?.(s) ?? Infinity };
+  const pace = here.kind === 'slow' ? paceFor(road, setup, here) : null, most = (s: number) => pace?.(s) ?? Infinity;
+  const from = Math.max(0, startOf(road, setup, here), pace ? latest(road, most) : 0);
+  return { road, setup, slow: here, from, begins: Math.min(setup.speed, most(from)), most };
+}
+
+/** Seconds from the start to the curve, at the most, for somebody who keeps to the sign. Time runs as it really does, so a longer way starts later. */
+const LONGEST = 16;
+
+/** The farthest back a drive can start and still reach the curve in `LONGEST` seconds at the pace the sign asks for. */
+function latest(road: Road, most: (s: number) => number): number {
+  let [s, seconds] = [road.curve.start, 0];
+  while (s > 0 && seconds < LONGEST) {
+    s -= road.ds;
+    seconds += road.ds / Math.max(1, most(s));
+  }
+  return s;
 }

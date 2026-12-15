@@ -1,3 +1,4 @@
+import { nearestOf, type Nearest } from '../../nearest';
 import type { Road } from '../../sim/types';
 import { edgesAt, usualEdges } from './edges';
 
@@ -166,15 +167,24 @@ export interface Spot { s: number; n: number; dist: number }
 
 const COARSE = 8;
 
+/** Every `COARSE`th point of a road, filed so a spot far from `near` doesn't have to look at all of them. */
+const coarse = new WeakMap<Path, Nearest>();
+
 /** Nearest place on the road. Give `near` (a distance along the road) when you roughly know it: much faster. */
 export function locate(p: Path, x: number, y: number, out: Spot, near?: number): Spot {
   let best = 0, bestD = Infinity;
-  const from = near === undefined ? 0 : Math.max(0, Math.floor(near - p.first - 24));
-  const to = near === undefined ? p.count - 1 : Math.min(p.count - 1, from + 48);
   const step = near === undefined ? COARSE : 4;
-  for (let i = from; i <= to; i += step) {
-    const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2;
-    if (d < bestD) { bestD = d; best = i; }
+  if (near === undefined) {
+    let nearest = coarse.get(p);
+    if (!nearest) coarse.set(p, (nearest = nearestOf(p.x, p.y, p.count, COARSE)));
+    ({ i: best, d2: bestD } = nearest(x, y));
+  }
+  else {
+    const from = Math.max(0, Math.floor(near - p.first - 24)), to = Math.min(p.count - 1, from + 48);
+    for (let i = from; i <= to; i += step) {
+      const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
   }
   for (let i = Math.max(0, best - step), end = Math.min(p.count - 1, best + step); i <= end; i++) {
     const d = (p.x[i] - x) ** 2 + (p.y[i] - y) ** 2;

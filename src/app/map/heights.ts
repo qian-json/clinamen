@@ -15,7 +15,42 @@ export async function loadHeights(zoom: number, column: number, row: number): Pr
   return heights;
 }
 
+/** Reads pictures off the page where the browser can. Null once it turns out it can't: then the page does it. */
+let reader: Worker | null | undefined;
+const reading = new Map<number, (data: Uint8ClampedArray | null) => void>();
+let asked = 0;
+
 export async function pixels(picture: Blob, size: number): Promise<Uint8ClampedArray> {
+  if (reader === undefined) {
+    try {
+      reader = typeof OffscreenCanvas === 'function' ? new Worker(new URL('./pixelsWorker.ts', import.meta.url), { type: 'module' }) : null;
+    } catch {
+      reader = null;
+    }
+    if (reader) {
+      reader.onmessage = ({ data }: MessageEvent<{ id: number; data: Uint8ClampedArray | null }>) => {
+        reading.get(data.id)?.(data.data);
+        reading.delete(data.id);
+      };
+      reader.onerror = () => {
+        reader = null;
+        for (const done of reading.values()) done(null);
+        reading.clear();
+      };
+    }
+  }
+  if (reader) {
+    const id = ++asked, worker = reader;
+    const data = await new Promise<Uint8ClampedArray | null>((done) => {
+      reading.set(id, done);
+      worker.postMessage({ id, picture, size });
+    });
+    if (data) return data;
+  }
+  return pixelsHere(picture, size);
+}
+
+async function pixelsHere(picture: Blob, size: number): Promise<Uint8ClampedArray> {
   const bitmap = await createImageBitmap(picture, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;

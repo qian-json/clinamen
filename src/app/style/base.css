@@ -1,14 +1,8 @@
-/* Colours mean what they mean on the road: yellow warns, green guides, white informs. The same ink and yellow as on the table. */
+/* The shared colours, steps and buttons are in plates.css. These are the map's own. */
 :root {
-  --ink: #14212b;
-  --ink-soft: #3b4a57;
-  --yellow: #f7b500;
-  --green: #006747;
-  --lacquer: #f6fafd;
   /* The sky of the season, set by the page. */
   --sky: #bcd9ee;
   --edge: clamp(16px, 3vw, 44px);
-  --out: cubic-bezier(0.16, 1, 0.3, 1);
   --plant: cubic-bezier(0.3, 1.5, 0.5, 1);
 }
 
@@ -29,12 +23,14 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 a { color: inherit; text-underline-offset: 0.18em; }
 [hidden] { display: none !important; }
-:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; box-shadow: 0 0 0 3px #fff; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--ring-gap); }
 
 .icon { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .link { border: 0; background: none; padding: 0; font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 1.5px; }
-.round { width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: none; }
-.round:hover { background: rgb(20 33 43 / 0.09); }
+.round { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: none; transition: background-color 0.15s; }
+.round:hover { background: rgb(20 33 43 / 0.08); }
+.round:active { background: rgb(20 33 43 / 0.14); }
+.link:hover { text-decoration-thickness: 2.5px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }

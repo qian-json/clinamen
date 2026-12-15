@@ -9,8 +9,9 @@ import { gradeRoad } from '../../core/road/elevation';
 import type { LatLon } from '../../core/road/geo';
 import { lengthOf } from '../../core/road/realCurve';
 import type { RoadCurve } from '../../core/road/pick';
-import { roughSlowDown, slowDown, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
+import { roughSlowDown, slowDownInSteps, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
 import { questionOf, settleRoad, wholeRoad } from '../drive/course';
+import { letPageDraw } from '../../core/pace';
 import { parked, someone } from '../ui/parked';
 import { units } from '../units';
 import { usualSpeed, type WholeRoad } from './wholeRoad';
@@ -112,7 +113,16 @@ function roadFor({ real, grounded }: Cut): Road {
 }
 
 /** `speed` is how fast they come to it, when that's not up to the road. */
-export function spotFor(bend: Bend, { speed: asked, car, tyres }: Driving, ground: Ground = () => null, speed = speedOn(bend.road, asked)): Spot {
+export function spotFor(bend: Bend, driving: Driving, ground: Ground = () => null, speed = speedOn(bend.road, driving.speed)): Spot {
+  const steps = spotInSteps(bend, driving, ground, speed);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** The same in small pieces: the simulated car's check can take tens of milliseconds. */
+function* spotInSteps(bend: Bend, { car, tyres }: Driving, ground: Ground, speed: number): Generator<void, Spot, void> {
   const made = cut(bend);
   addGround(made, ground);
   const road = roadFor(made);
@@ -120,7 +130,7 @@ export function spotFor(bend: Bend, { speed: asked, car, tyres }: Driving, groun
   for (const { id } of SURFACES) {
     const { setup } = questionOf(made.real, { speed, car, tyres }, id);
     let answer: SlowDown = roughSlowDown(road, setup);
-    if (answer.kind === 'fine' && answer.speed < speed * EDGE) answer = slowDown(road, setup);
+    if (answer.kind === 'fine' && answer.speed < speed * EDGE) answer = yield* slowDownInSteps(road, setup);
     const before = (s: number) => Math.max(0, road.curve.start - s);
     if (answer.kind === 'fine') continue;
     if (answer.kind !== 'slow') {
@@ -181,17 +191,32 @@ export function createSpotFinder(ground: Ground, found: (spots: readonly Spot[])
       // Only what's still on the map is worth keeping.
       known = new Map(bends.flatMap(({ curve }) => (known.has(curve) ? [[curve, known.get(curve)!]] : [])));
       const tried = new Set<RoadCurve>();
+      /** The curve being worked out, which can take more than one go. */
+      let doing: { bend: Bend; steps: Generator<void, Spot, void> } | null = null;
       const work = () => {
         if (someone.driving) return void (timer = setTimeout(work, 250) as unknown as number);
         const until = performance.now() + SLICE;
+        const later = () => void (timer = setTimeout(work, 8) as unknown as number);
         for (const bend of bends) {
-          const before = known.get(bend.curve);
-          if (before && (before.grounded || tried.has(bend.curve))) continue;
-          // Worth asking again only when the hills have come in since.
-          if (before && !hasGround(bend, ground)) continue;
-          if (performance.now() > until) return void (timer = setTimeout(work, 8) as unknown as number);
-          tried.add(bend.curve);
-          known.set(bend.curve, spotFor(bend, driving, ground));
+          if (!doing) {
+            const before = known.get(bend.curve);
+            if (before && (before.grounded || tried.has(bend.curve))) continue;
+            // Worth asking again only when the hills have come in since.
+            if (before && !hasGround(bend, ground)) continue;
+            if (performance.now() > until) return later();
+            tried.add(bend.curve);
+            doing = { bend, steps: spotInSteps(bend, driving, ground, speedOn(bend.road, driving.speed)) };
+          }
+          if (doing.bend !== bend) continue;
+          for (;;) {
+            const { done, value } = doing.steps.next();
+            if (done) {
+              known.set(bend.curve, value);
+              doing = null;
+              break;
+            }
+            if (performance.now() > until) return later();
+          }
         }
         found(bends.map(({ curve }) => known.get(curve)!));
         // Hearing that, they may have asked for others already.
@@ -207,7 +232,19 @@ export function createSpotFinder(ground: Ground, found: (spots: readonly Spot[])
           const road = await settleRoad(made.real);
           if (mine !== round) return;
           made.grounded = road.z.some((z) => z !== 0);
-          if (made.grounded) known.set(spot.curve, spotFor(spot, driving, ground));
+          if (!made.grounded) continue;
+          const steps = spotInSteps(spot, driving, ground, speedOn(spot.road, driving.speed));
+          for (let until = performance.now() + SLICE; ;) {
+            const { done, value } = steps.next();
+            if (done) {
+              known.set(spot.curve, value);
+              break;
+            }
+            if (performance.now() < until) continue;
+            await letPageDraw();
+            if (mine !== round) return;
+            until = performance.now() + SLICE;
+          }
         }
         found(bends.map(({ curve }) => known.get(curve)!));
       };

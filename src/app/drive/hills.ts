@@ -4,6 +4,7 @@
  */
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, type Scene, type ShaderMaterial } from 'three';
 import { metresPerUnit, TILE_UNITS, toUnits, type LatLon } from '../../core/road/geo';
+import type { Work } from '../../core/world/pieces';
 import { END } from '../../core/world/shade';
 import { DEEPEST, loadHeights, SIDE } from '../map/heights';
 import { stageLight } from './light';
@@ -31,8 +32,9 @@ interface Spot { x: number; y: number; z: number }
 export interface Hills {
   /**
    * `middle` is where the curve's middle sits in the simulation's metres, `along` some spots on the whole drawn road.
-   * `pines` is the share of conifers in the woods. `met` is true when the stage's own land has the real shape too, so the two meet. */
-  build(land: Land, at: LatLon, pines: number, middle: Spot, along: readonly Spot[], met: boolean): void;
+   * `pines` is the share of conifers in the woods. `met` is true when the stage's own land has the real shape too, so the two meet.
+   * It's done a ring at a time, and the old hills stay until the new ones are all there. */
+  build(land: Land, at: LatLon, pines: number, middle: Spot, along: readonly Spot[], met: boolean): Work;
   clear(): void;
 }
 
@@ -113,8 +115,7 @@ export function createHills(scene: Scene, low: boolean): Hills {
   };
   return {
     clear,
-    build(land, at, pines, middle, along, met) {
-      clear();
+    *build(land, at, pines, middle, along, met) {
       const home = toUnits(at), unit = metresPerUnit(at.lat), level = land(home.x, home.y);
       const count = SPOKES * RINGS;
       const [position, about, slope] = [new Float32Array(count * 3), new Float32Array(count * 2), new Float32Array(count * 3)];
@@ -126,20 +127,22 @@ export function createHills(scene: Scene, low: boolean): Hills {
         for (let i = 0; i < SPOKES; i++) {
           const [east, north] = [turn[i][0] * r, turn[i][1] * r];
           // Near the road, all of it, the land goes under the stage's own.
-          let [away, lies] = [Infinity, 0];
+          let [least, lies] = [Infinity, 0];
           for (const spot of along) {
-            const gap = Math.hypot(middle.x + east - spot.x, middle.y + north - spot.y);
-            if (gap < away) [away, lies] = [gap, spot.z];
+            const gap = (middle.x + east - spot.x) ** 2 + (middle.y + north - spot.y) ** 2;
+            if (gap < least) [least, lies] = [gap, spot.z];
           }
+          const away = Math.sqrt(least);
           const part = Math.min(1, Math.max(0, met ? (away - MEET.from) / MEET.over : (away - NEAR) / 650));
           const eased = part * part * (3 - 2 * part);
           const [x, y] = [home.x + east / unit, home.y - north / unit];
           const k = j * SPOKES + i;
           rises[k] = met ? middle.z + land(x, y) - level - 1.5 - 14 * (1 - eased) : middle.z + (land(x, y) - level) * eased + (lies - middle.z - 14) * (1 - eased);
           const drawn = r < TRUE ? r : TRUE + (1 - Math.exp((TRUE - r) / 4500)) * REACH;
-          position.set([middle.x + (east * drawn) / r, (rises[k] * drawn) / r, -(middle.y + (north * drawn) / r)], k * 3);
-          about.set([r, r / drawn], k * 2);
+          [position[k * 3], position[k * 3 + 1], position[k * 3 + 2]] = [middle.x + (east * drawn) / r, (rises[k] * drawn) / r, -(middle.y + (north * drawn) / r)];
+          [about[k * 2], about[k * 2 + 1]] = [r, r / drawn];
         }
+        yield;
       }
       for (let j = 0; j < RINGS; j++) {
         const [a, b] = [Math.max(0, j - 1), Math.min(RINGS - 1, j + 1)];
@@ -150,15 +153,16 @@ export function createHills(scene: Scene, low: boolean): Hills {
           const [c, s] = turn[i];
           const [east, north] = [out * c - round * s, out * s + round * c];
           const long = Math.hypot(east, north, 1);
-          slope.set([-east / long, 1 / long, north / long], k * 3);
+          [slope[k * 3], slope[k * 3 + 1], slope[k * 3 + 2]] = [-east / long, 1 / long, north / long];
         }
+        if (j % 8 === 7) yield;
       }
       const index = new Uint32Array(SPOKES * (RINGS - 1) * 6);
       let next = 0;
       for (let j = 0; j < RINGS - 1; j++) {
         for (let i = 0; i < SPOKES; i++) {
           const [a, b] = [j * SPOKES + i, j * SPOKES + ((i + 1) % SPOKES)];
-          index.set([a, b, a + SPOKES, b, b + SPOKES, a + SPOKES], next);
+          [index[next], index[next + 1], index[next + 2], index[next + 3], index[next + 4], index[next + 5]] = [a, b, a + SPOKES, b, b + SPOKES, a + SPOKES];
           next += 6;
         }
       }
@@ -167,6 +171,7 @@ export function createHills(scene: Scene, low: boolean): Hills {
       g.setAttribute('land', new BufferAttribute(about, 2));
       g.setAttribute('slope', new BufferAttribute(slope, 3));
       g.setIndex(new BufferAttribute(index, 1));
+      clear();
       mesh = new Mesh(g, stageLight(scene, low).material({ side: DoubleSide, own: { uPines: { value: pines } }, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
       mesh.frustumCulled = false;
       scene.add(mesh);

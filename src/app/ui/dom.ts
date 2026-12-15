@@ -1,4 +1,5 @@
 /** A small helper for building the page: a tag with classes, some attributes, and what goes inside. */
+import '../style/plates.css';
 type Inside = Node | string | null | false | undefined;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, about: string | (Partial<Record<string, string>> & { class?: string }) = '', ...inside: Inside[]): HTMLElementTagNameMap[K] {

@@ -2,6 +2,7 @@
  * The place the map opens on: Loveland Pass in Colorado. It comes with the page, so the first view asks nobody else for
  * anything. US 6 over the pass is in the code. The land around it is two files that load beside it.
  */
+import { pacer } from '../../core/pace';
 import { TILE_UNITS, type Point } from '../../core/road/geo';
 import { ROAD_KINDS, type MapTile, type RoadKind } from '../../core/road/tiles';
 import { pixels, SIDE } from '../map/heights';
@@ -86,8 +87,9 @@ async function unpackHeights(stored: StoredLand, file: Blob): Promise<Map<string
     part[i] = Math.max(0, Math.min(1, at - first[i]));
   }
   const { column: left, row: top } = stored.squares[0];
-  const squares = new Map<string, Float32Array>();
+  const squares = new Map<string, Float32Array>(), pace = pacer();
   for (const { column, row } of stored.squares) {
+    await pace();
     const out = new Float32Array(SIDE * SIDE);
     for (let j = 0; j < SIDE; j++) {
       const y = (row - top) * SIDE + j;

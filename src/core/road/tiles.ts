@@ -227,7 +227,49 @@ async function download(zoom: number, column: number, row: number): Promise<MapT
   const first = Date.now() < restUntil ? 1 : 0;
   const { bytes, server } = await eitherOf(() => ask(first), () => ask(1 - first), PATIENCE);
   if (first === 0 && server === 1) restUntil = Date.now() + REST;
-  return unpackTile(bytes, zoom, column, row);
+  return unpackOffPage(bytes, zoom, column, row);
+}
+
+/** The worker that unpacks squares, once it's needed. Null where there can't be one: then it's done here. */
+let unpacker: Worker | null | undefined;
+const unpacking = new Map<number, { bytes: Uint8Array; place: [number, number, number]; done(tile: MapTile): void; failed(error: Error): void }>();
+let jobs = 0;
+
+function unpackOffPage(bytes: Uint8Array, zoom: number, column: number, row: number): Promise<MapTile> {
+  if (unpacker === undefined) {
+    try {
+      unpacker = typeof Worker === 'function' ? new Worker(new URL('./tileWorker.ts', import.meta.url), { type: 'module' }) : null;
+    } catch {
+      unpacker = null;
+    }
+    if (unpacker) {
+      unpacker.onmessage = ({ data }: MessageEvent<{ id: number; tile?: MapTile; error?: string }>) => {
+        const job = unpacking.get(data.id);
+        unpacking.delete(data.id);
+        if (data.tile) job?.done(data.tile);
+        else job?.failed(new Error(data.error));
+      };
+      // A worker that won't start leaves its squares to the page.
+      unpacker.onerror = () => {
+        unpacker?.terminate();
+        unpacker = null;
+        for (const { bytes, place, done, failed } of unpacking.values()) {
+          try {
+            done(unpackTile(bytes, ...place));
+          } catch (error) {
+            failed(error as Error);
+          }
+        }
+        unpacking.clear();
+      };
+    }
+  }
+  if (!unpacker) return Promise.resolve().then(() => unpackTile(bytes, zoom, column, row));
+  const id = ++jobs;
+  return new Promise((done, failed) => {
+    unpacking.set(id, { bytes, place: [zoom, column, row], done, failed });
+    unpacker!.postMessage({ id, bytes, zoom, column, row });
+  });
 }
 
 /** Finished tiles, oldest first. Memory only: nothing about where someone looked is saved. */

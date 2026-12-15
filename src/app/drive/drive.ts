@@ -3,15 +3,19 @@ import '@fontsource-variable/overpass/wght.css';
 import './style.css';
 import { toRoad, type RealCurve } from '../../core/road';
 import {
-  createSim, driveSeconds, roughSlowDown, SURFACES,
-  type Drive as Film, type Hopeless, type Road, type Setup, type SlowDown, type SurfaceId,
+  createSim, driveSeconds, roughSlowDown, startState, SURFACES,
+  type CarState, type Drive as Film, type Hopeless, type Road, type Setup, type SlowDown, type SurfaceId,
 } from '../../core/sim';
 import { madeUpHouses } from '../table/model/homes';
 import type { TableVisit } from '../table/table';
 import { createCredits } from '../ui/credits';
+import { distance, speed as speedOf } from '../units';
 import { button, el, icon } from '../ui/dom';
 import { createControl } from './control';
-import { courseOn, cutFrom, questionOf, settleRoad, startOf, unseen, type Course } from './course';
+import { courseOn, cutFrom, questionOf, settleRoad, startOf, unseen, wholeRoad, type Course } from './course';
+import { createFree, type Free } from './free';
+import { ahead as roadTo, along, freeRoadAt, type FreeRoad } from './freeRoad';
+import { startFreeRide, type FreeRide } from './freeRide';
 import { lineFor, type Ending } from './endings';
 import { fetchLand } from './hills';
 import { createHint } from './hint';
@@ -23,7 +27,7 @@ import { aftermath, arriving, behind, lifted, makeGlider, overPaint, type Frame,
 import { createSpeed } from './speed';
 
 /** `slow` is the table's answer for this visit. Without it the same question is asked again here. */
-export type DriveVisit = TableVisit & { slow?: SlowDown };
+export type DriveVisit = TableVisit & { slow?: SlowDown; /** Free drive: the whole road this curve is on, as far and as fast as they like. */ free?: boolean };
 
 export interface Drive {
   readonly element: HTMLElement;
@@ -62,6 +66,12 @@ const PAINTING = 1.1, READ = 0.75;
 const GAP = 1.4;
 /** Seconds the car drives on once it's round the curve, and the last part of it, where time slows to a stop. */
 const ONWARD = 3.4, SETTLING = 1.6;
+/** Free drive starts this far before the curve it came from, in metres, and puts the car back this many seconds before a crash. */
+const RUN_UP = 450, BACK = 3.5;
+/** Metres of road built ahead of where free drive starts before it shows. The rest is built while driving. */
+const FIRST = 1200;
+/** After a turn in the road, the wheel has to be let go for this long, in ms, before the next one. Keys take a moment to come back up. */
+const LET_GO = 400;
 
 const within = <T>(time: number, what: Promise<T>): Promise<T | null> => Promise.race([what, new Promise<null>((done) => setTimeout(() => done(null), time))]);
 /** One of the five roads, and where to slow down on it. */
@@ -81,18 +91,21 @@ type Act =
 export function createDrive(options: DriveOptions): Drive {
   const canvas = el('canvas', { 'aria-hidden': 'true' });
   const pad = el('div', { class: 'drive-pad', hidden: '' }), ring = el('div', { class: 'drive-ring', hidden: '' }, el('i'));
-  const back = button(icon('back'), 'drive-back', () => options.onBack(), 'Back to the table');
-  const speed = createSpeed(), hint = createHint();
+  const back = button(icon('back'), 'disc drive-back', () => options.onBack(), 'Back to the table');
+  const speed = createSpeed(), hint = createHint(), ahead = el('p', { class: 'drive-ahead', 'aria-hidden': 'true' });
+  const count = el('p', { class: 'drive-count' });
   const line = el('p', { class: 'drive-line', role: 'status' }), buttons = el('div', 'drive-buttons');
   const element = el('section', { class: 'drive out', 'aria-label': 'Drive it' },
-    canvas, pad, ring, hint.element, back, speed.element, el('div', 'drive-end', line, buttons), createCredits('drive-credit'));
+    canvas, pad, ring, hint.element, back, speed.element, ahead, count, el('div', 'drive-end', line, buttons), createCredits('drive-credit'));
   element.hidden = true;
 
   const sim = createSim();
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const frame: Frame = { tall: false, shake: 0 };
+  // The first touch starts the car, or takes it over from whoever is showing how.
   const control = createControl(pad, ring, () => {
     hint.hide();
+    if (act.name === 'drive') say(null);
     ride?.take();
     lesson = false;
   });
@@ -106,9 +119,17 @@ export function createDrive(options: DriveOptions): Drive {
   let showing = false, visit = 0, looking: AbortController | null = null;
   /** This drive is the one that shows how it's done. */
   let lesson = false;
+  /** Free drive: the road ahead and its answers, the car on it, and how it has gone so far. */
+  let free: Free | null = null, freeRide: FreeRide | null = null;
+  let made = 0, crashes = 0;
+  /** When the car last turned around, in ms, or 0. */
+  let turned = 0;
+  /** Builds the rest of free drive's road, once it's showing, and how much of it the stage has so far, in metres. */
+  let rest: (() => void) | null = null, built = Infinity;
 
   // ---- one drive, from rolling up to the sign to its end ----
   function roll(show: boolean): void {
+    if (free) return rollFree();
     if (!place || !glider || !course) return;
     lesson = show;
     ride = startRide(course, show);
@@ -124,14 +145,120 @@ export function createDrive(options: DriveOptions): Drive {
     speed.read(ride.state.u, Infinity);
     element.dataset.act = 'drive';
     act = { name: 'drive' };
-    // Somebody who's being shown how can tap to get to the curve.
-    control.start(show ? skip : undefined);
+    control.start();
     if (show) {
       hint.hide();
-      say(null, button('Skip', 'drive-quiet', skip));
-    } else hint.show();
+      say(null, button('Skip', 'plate drive-quiet', skip));
+    } else {
+      hint.show(speedOf(course.setup.speed));
+      say(null, button('Watch', 'plate drive-quiet', () => roll(true)));
+    }
+    signAhead(ride.state.s);
     place.stage.redraw();
   }
+
+  /** Free drive from where it starts, or from `from`, standing there until the first touch. */
+  function rollFree(from?: CarState): void {
+    if (!place || !glider || !free) return;
+    const { road } = free.road, setup = free.setup;
+    const start = from ?? startState(road, { ...setup, speed: 0 }, Math.max(0, free.road.from - RUN_UP));
+    if (freeRide) made += freeRide.made;
+    ahead.textContent = '';
+    ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand);
+    course = free.course;
+    say(null);
+    place.stage.freeze(true);
+    place.tidy();
+    place.late(null);
+    markAhead(start.s, true);
+    place.show(ride.state);
+    place.stage.view.settle();
+    glider.cut(from || calm.matches ? behind(frame) : arriving(frame));
+    if (!from && !calm.matches) glider.glide(behind(frame), 2.1);
+    speed.read(Math.hypot(start.u, start.v), Infinity);
+    element.dataset.act = 'drive';
+    act = { name: 'drive' };
+    control.start();
+    hint.show('gas');
+    tally();
+    place.stage.redraw();
+  }
+
+  function freeDriving(dt: number): void {
+    const { state } = freeRide!;
+    control.update(dt);
+    freeRide!.move(control.pull, dt);
+    place!.show(state, true);
+    frame.shake = calm.matches ? 0 : place!.shake;
+    speed.read(Math.hypot(state.u, state.v), free!.most(state.s));
+    markAhead(state.s);
+    tally();
+    // After a turn the wheel has to come back before the next one, or a long press would turn it straight back.
+    if (turned && performance.now() - turned > LET_GO && Math.abs(control.pull.x) < 0.5) turned = 0;
+    if (freeRide!.turning >= 1 && !turned) return turnAround();
+    if (freeRide!.atEnd && state.u < 0.3 && !line.textContent) say('End of the road.');
+    // Standing still, the way to turn around shows where the sign distance goes.
+    if (free!.road.back && state.u < 0.3 && freeRide!.started) ahead.textContent = 'Hold ← or → to turn around';
+    else if (ahead.textContent) ahead.textContent = '';
+    if (freeRide!.outcome !== 'lost') return;
+    control.stop();
+    hint.hide();
+    crashes++;
+    course = free!.crashAt(state.s);
+    slideOff();
+  }
+
+  /** A turn in the road: the same road the other way, in the other lane, standing until the next touch. */
+  function turnAround(): void {
+    const { x, y } = freeRide!.state;
+    if (!free!.turn()) return;
+    const { road } = free!.road, s = along(road, x, y);
+    course = free!.course;
+    say(null);
+    rollFree(startState(road, { ...free!.setup, speed: 0 }, s));
+    turned = performance.now();
+  }
+
+  /** The signs for the curves ahead, when they've changed. */
+  function markAhead(s: number, again = false): void {
+    const list = free!.marks(s, again, built);
+    if (list) place!.marks(free!.course, list);
+  }
+
+  /** How it's gone so far, quietly in a corner. */
+  function tally(): void {
+    const round = made + (freeRide?.made ?? 0);
+    const parts = [round ? `${round} ${round === 1 ? 'curve' : 'curves'}` : '', crashes ? `${crashes} ${crashes === 1 ? 'crash' : 'crashes'}` : ''];
+    const text = parts.filter(Boolean).join(' · ');
+    if (count.textContent !== text) count.textContent = text;
+  }
+
+  /** A few seconds before it went wrong, standing still until they touch something. */
+  function backOnRoad(): void {
+    const film = freeRide!.record(), state = momentOf(film, Math.max(0, (film.leftLaneAt ?? driveSeconds(film)) - BACK));
+    course = free!.course;
+    rollFree({ ...state, t: 0 });
+  }
+
+  /** Another of the five roads, while driving free. */
+  async function freeSurface(next: SurfaceId): Promise<void> {
+    if (!free || !freeRide || !place || act.name !== 'drive' || next === free.setup.surface) return;
+    free.surface(next);
+    course = free.course;
+    await place.change(free.course, next);
+    if (!free || !freeRide) return;
+    freeRide.switchTo(free.course.road, free.setup);
+    markAhead(freeRide.state.s, true);
+    options.onSurface?.(next);
+  }
+  // Keys 1 to 5 are the five roads, as on the dial.
+  const keys = new AbortController();
+  window.addEventListener('keydown', (event: KeyboardEvent) => {
+    const pick = /^Digit([1-5])$/.exec(event.code);
+    if (!pick || !showing || !free || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    void freeSurface(SURFACES[Number(pick[1]) - 1].id);
+  }, { signal: keys.signal });
 
   function skip(): void {
     if (act.name !== 'drive' || !ride) return;
@@ -143,6 +270,7 @@ export function createDrive(options: DriveOptions): Drive {
   }
 
   function driving(dt: number): void {
+    if (freeRide) return freeDriving(dt);
     control.update(dt);
     ride!.move(control.pull, dt);
     follow();
@@ -171,6 +299,15 @@ export function createDrive(options: DriveOptions): Drive {
     place!.show(state, true);
     frame.shake = calm.matches ? 0 : place!.shake;
     speed.read(Math.hypot(state.u, state.v), slow.kind === 'slow' && state.s > slow.start ? most(state.s) : Infinity);
+    signAhead(state.s);
+  }
+
+  /** How far it is to the sign, while it's ahead. */
+  function signAhead(s: number): void {
+    const { slow, from } = course!, left = slow.kind === 'slow' ? slow.start - s : -1;
+    // A long way from the sign starts past it, and says so until the car moves.
+    const text = left > 0 ? `Sign in ${distance(left)}` : left < 0 && from > slow.start! && !ride?.started ? `Sign ${distance(-left)} back` : '';
+    if (ahead.textContent !== text) ahead.textContent = text;
   }
 
   // ---- off the road, and back to where it was too late ----
@@ -252,6 +389,11 @@ export function createDrive(options: DriveOptions): Drive {
 
   // ---- the words at the end ----
   function end(ending: Ending): void {
+    if (free) {
+      if (ending !== 'crashed') act = { name: 'rest' };
+      element.dataset.act = ending === 'crashed' ? 'late' : 'ended';
+      return say(lineFor(ending, ride!.state.u, false, null), button('Back on the road', 'plate go drive-main', backOnRoad));
+    }
     const { entry, state } = ride!, { slow, road } = course!, next = options.next();
     const made = ending === 'made' || ending === 'shown' || ending === 'gotAway' || ending === 'comfort';
     if (!made && ending !== 'crashed') act = { name: 'rest' };
@@ -260,10 +402,10 @@ export function createDrive(options: DriveOptions): Drive {
     const choices: [string, () => void][] = [];
     if (ending === 'gotAway' && worse) choices.push([`Try ${worse.surface}`, () => void tryWorse()]);
     if (choices.length === 0 || !next) choices.push([ending === 'shown' ? 'Your turn' : 'Again', () => roll(false)]);
-    if (!made && ending !== 'stuck' && slow.kind === 'slow') choices.push(['Show me', () => roll(true)]);
+    if (!made && ending !== 'stuck' && slow.kind === 'slow') choices.push(['Watch', () => roll(true)]);
     // There's always a way on, and once you've made it, it comes first.
     if (next) choices[ending === 'made' || ending === 'comfort' ? 'unshift' : 'push'](['Next curve', next]);
-    say(lineFor(ending, entry ?? state.u, state.s < road.curve.start, worse?.surface ?? null), ...choices.map(([name, go], i) => button(name, i ? 'drive-quiet' : 'drive-main', go)));
+    say(lineFor(ending, entry ?? state.u, state.s < road.curve.start, worse?.surface ?? null), ...choices.map(([name, go], i) => button(name, i ? 'plate drive-quiet' : 'plate go drive-main', go)));
   }
 
   /** The season turns around them, and they're back before the sign, which now stands where this road needs it. */
@@ -328,9 +470,54 @@ export function createDrive(options: DriveOptions): Drive {
     say(null);
   }
 
+  /** The whole road for free drive. Without the map it's the curve's own piece of road. */
+  async function prepareFree(next: DriveVisit, mine: number, signal: AbortSignal): Promise<void> {
+    const { curve, car, surface } = next, { at } = curve, building = place!;
+    // Everything that doesn't need the road comes meanwhile.
+    const others = Promise.all([
+      at ? within(PATIENCE.around, fetchLand(at)) : null,
+      within(PATIENCE.car, building.setCar(car)),
+      within(PATIENCE.car, document.fonts.load('850 100px "Overpass Variable"')),
+    ]);
+    const found = (await freeRoadAt(curve, signal)) ?? ownRoad(curve);
+    if (mine !== visit || !place) return;
+    const [neighbours, [land]] = await Promise.all([
+      within(PATIENCE.around, fetchNeighbourhood(curve, found.road, signal).then((around) => around && withHouses(curve, around, found.road))),
+      others,
+    ]);
+    if (mine !== visit) return;
+    free = createFree(found, next, surface, sim);
+    course = free.course;
+    const seed = [...(curve.id ?? next.name)].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
+    const around = { neighbours, land, at, leftHand };
+    // The road ahead first, so it's quick to start. The rest comes once they're driving.
+    const first = roadTo(course.road, found.from - RUN_UP + FIRST);
+    built = first.n * first.ds;
+    if (!(await place.load({ ...course, road: first }, surface, around, seed)) || mine !== visit) return;
+    rest = first === course.road ? null : () => {
+      const going = free;
+      void building.load(going!.course, surface, { ...around, keepView: true }, seed).then((done) => {
+        if (!done || free !== going) return;
+        built = Infinity;
+        if (freeRide) markAhead(freeRide.state.s, true);
+      });
+    };
+    say('End of the road.', button('Back on the road', 'plate go drive-main', () => {}));
+    hint.show('gas');
+    element.classList.add('ready');
+    await rehearse(place, course, surface);
+    say(null);
+    hint.hide();
+  }
+
   return {
     element,
     async prepare(next) {
+      free?.dispose();
+      free = freeRide = null;
+      rest = null;
+      built = Infinity;
+      made = crashes = 0;
       const mine = ++visit;
       looking?.abort();
       const { signal } = (looking = new AbortController());
@@ -350,6 +537,7 @@ export function createDrive(options: DriveOptions): Drive {
         glider = makeGlider(place.stage.view);
         place.stage.onFrame(step);
       }
+      if (next.free) return prepareFree(next, mine, signal);
       const dayOf = (on: SurfaceId): Setup => questionOf(curve, next, on).setup;
       const unpaved = within(PATIENCE.road, unpavedAt(curve, toRoad(curve)).catch(() => false));
       const days = settleRoad(curve).then(async (road) => {
@@ -373,8 +561,8 @@ export function createDrive(options: DriveOptions): Drive {
       // The words promise a crash, so it has to be the one they'd really see.
       worse = worst && other && leftAlone(other) === 'lost' ? { surface: worst.surface, course: other } : null;
       // The words too: setting them for the first time takes the browser longer than one picture lasts.
-      say('Made it.', button('Again', 'drive-main', () => {}), button('Show me', 'drive-quiet', () => {}));
-      hint.show();
+      say('Made it.', button('Again', 'plate go drive-main', () => {}), button('Watch', 'plate drive-quiet', () => {}));
+      hint.show(speedOf(planned.setup.speed));
       speed.read(planned.setup.speed, Infinity);
       element.classList.add('ready');
       await rehearse(place, planned, surface, worse?.surface);
@@ -389,6 +577,9 @@ export function createDrive(options: DriveOptions): Drive {
       element.classList.remove('out', 'ready');
       element.inert = false;
       await new Promise((done) => setTimeout(done, FADE));
+      // Free drive's road, all of it, while they're getting going.
+      rest?.();
+      rest = null;
     },
     async hide() {
       showing = false;
@@ -411,6 +602,8 @@ export function createDrive(options: DriveOptions): Drive {
       looking?.abort();
       stop();
       sizes.disconnect();
+      keys.abort();
+      free?.dispose();
       control.dispose();
       sim.dispose();
       place?.dispose();
@@ -420,10 +613,24 @@ export function createDrive(options: DriveOptions): Drive {
   };
 }
 
-/** With the houses that the board makes up for a town where the map has none. */
-async function withHouses(curve: RealCurve, found: Neighbourhood): Promise<Neighbourhood> {
-  const more = await madeUpHouses(curve, found).catch(() => []);
-  return more.length ? { ...found, buildings: [...found.buildings, ...more] } : found;
+/** A curve's own piece of road, as free drive's road when the map can't be had. */
+function ownRoad(curve: RealCurve): FreeRoad {
+  const road = wholeRoad(curve), { start, end } = road.curve;
+  return { road, real: curve, name: curve.name, leftHand: !!curve.leftHand, from: start, back: null, curves: [{ real: curve, start, end, radius: curve.radius, left: curve.left, onLong: (s) => s }] };
+}
+
+/**
+ * With the houses that the board makes up for a town where the map has none. The board works on the curve's own road. `on`
+ * is another road the neighbourhood was found along, as in free drive, whose curve is the same one: the houses are moved
+ * from one to the other.
+ */
+async function withHouses(curve: RealCurve, found: Neighbourhood, on?: Road): Promise<Neighbourhood> {
+  const own = wholeRoad(curve), a = pointOn(own, own.curve.start), b = on ? pointOn(on, on.curve.start) : a;
+  const move = (dx: number, dy: number) => (p: { x: number; y: number }) => ({ x: p.x + dx, y: p.y + dy });
+  const [there, back] = [move(b.x - a.x, b.y - a.y), move(a.x - b.x, a.y - b.y)];
+  const asked = on ? { ...found, streets: found.streets.map((street) => ({ ...street, line: street.line.map(back) })), buildings: found.buildings.map((one) => ({ ...one, corners: one.corners.map(back) })) } : found;
+  const more = await madeUpHouses(curve, asked).catch(() => []);
+  return more.length ? { ...found, buildings: [...found.buildings, ...more.map((one) => ({ ...one, corners: one.corners.map(there) }))] } : found;
 }
 
 /** Draws the first picture and the last one out of sight, so the graphics chip has met everything before it counts. */

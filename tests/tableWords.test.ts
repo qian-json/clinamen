@@ -11,13 +11,17 @@ const slow = (more: Partial<Extract<SlowDown, { kind: 'slow' }>> = {}): SlowDown
   ({ kind: 'slow', speed: mphToMps(20), start: 0, tooLate: 100, parts, care: 1, ...more });
 const bend = (mph: number) => ({ start: 50, end: 70, left: false, speed: mphToMps(mph) });
 const asked = { back: 131, red: true, dry: slow(), speed: mphToMps(40), surface: 'ice' } as const;
-const said = (...about: Parameters<typeof lineFor>) => Object.values(lineFor(...about)).join('').replaceAll(' ', ' ');
+const said = (...about: Parameters<typeof lineFor>) => {
+  const { start, feet = '', end = '' } = lineFor(...about);
+  return (start + feet + end).replaceAll(' ', ' ');
+};
 
 describe('the line on the table', () => {
   it('says slowing only where holding the speed would go wrong', () => {
     units.now = 'us';
     expect(said(slow(), asked)).toBe('Start slowing 430 ft before the curve.');
     expect(said(slow(), { ...asked, red: false })).toBe('Ease off 430 ft before the curve.');
+    expect(lineFor(slow(), asked).spare).toBe('On the worst ice, braking hard, you’d still slow down in time.');
   });
   it('says nobody could only where that is so', () => {
     units.now = 'us';

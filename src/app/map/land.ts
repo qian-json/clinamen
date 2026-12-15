@@ -46,6 +46,10 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
   const make = () => new Sheet(renderer, across, light ? 256 : 512);
   let [under, over] = [make(), make()];
   const stocked = new Map<string, Square>();
+  /** Squares that came with the page and haven't been needed yet. What lies on them is painted when they are. */
+  const unpainted = new Map<string, { heights: Float32Array; tile: MapTile }>();
+  /** Painting one takes a few milliseconds, so a picture paints only this many. */
+  const PAINTS = 2;
   let stockZoom = -1;
   const asked = new Map<string, number>();
   let base: number | null = null;
@@ -85,8 +89,17 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
   }
 
   function ask(sheet: Sheet, seen: readonly string[]): void {
+    let painted = 0;
     for (const key of seen) {
       if (sheet.has(key)) continue;
+      const waiting = unpainted.get(key);
+      if (waiting && painted++ < PAINTS) {
+        unpainted.delete(key);
+        stocked.set(key, { heights: waiting.heights, cover: coverOf(waiting.tile) });
+      } else if (waiting) {
+        changed();
+        continue;
+      }
       const kept = stocked.get(key);
       if (kept) {
         sheet.add(key, kept, performance.now());
@@ -134,7 +147,7 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
       for (const tile of squares) {
         const key = `${tile.zoom}/${tile.column}/${tile.row}`;
         const data = heights.get(key);
-        if (data) stocked.set(key, { heights: data, cover: coverOf(tile) });
+        if (data) unpainted.set(key, { heights: data, tile });
         stockZoom = tile.zoom;
       }
       changed();
@@ -143,7 +156,7 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
       // Pick the finest level at which the block still covers the view.
       const squarePixels = Math.max(400, reach.width / eye.metresPerPixel / (across - 1));
       const ideal = Math.max(3, Math.min(DEEPEST, Math.floor(eye.zoom - Math.log2(squarePixels / 256))));
-      const inStock = stocked.has(keyAt(eye, stockZoom));
+      const inStock = stocked.has(keyAt(eye, stockZoom)) || unpainted.has(keyAt(eye, stockZoom));
       // The squares that came with the page are good enough one level further out, and a good way in.
       const wanted = inStock && (ideal === stockZoom - 1 || (ideal > stockZoom && eye.zoom < 14.4)) ? stockZoom : ideal;
       if (over.zoom !== wanted && (over.zoom < 0 || wanted === stockZoom || Math.abs(eye.zoom - Math.log2(squarePixels / 256) - over.zoom - 0.5) > 0.85)) {
@@ -158,7 +171,7 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
         sheet.aim(sheet.zoom, Math.round((eye.pose.x + reach.x / eye.unit) / size - across / 2), Math.round((eye.pose.y + reach.y / eye.unit) / size - across / 2));
       }
       ask(over, inView(over, eye, reach, 1));
-      if (under.zoom === stockZoom && under.zoom !== over.zoom) ask(under, inView(under, eye, reach, 1).filter((key) => stocked.has(key)));
+      if (under.zoom === stockZoom && under.zoom !== over.zoom) ask(under, inView(under, eye, reach, 1).filter((key) => stocked.has(key) || unpainted.has(key)));
 
       // Once there's land to see, one square a picture is plenty, so a moving map never waits for paint.
       const painting = over.work(now, light || ready > 0.5 ? 1 : 3);

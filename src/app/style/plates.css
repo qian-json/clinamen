@@ -1,0 +1,93 @@
+/*
+ * What every screen shares: the colours, sizes and buttons. A button is a sign plate. Green guides you on, like the
+ * search box. White is the quieter choice, like a white road sign with its black rim. Yellow stays for warnings.
+ */
+:root {
+  --ink: #14212b;
+  --ink-soft: #3b4a57;
+  --yellow: #f7b500;
+  --green: #006747;
+  --green-lit: #0b7a57;
+  --lacquer: #f6fafd;
+  --mist: #e3ebf1;
+  --rule: #d3dde5;
+  /* Spacing steps. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  /* Type steps: fine print, small, body, button, and the one big line. */
+  --t-fine: 12px; --t-small: 15px; --t-body: 17px; --t-lead: 20px;
+  /* Corners: a key, a plate, a sheet. */
+  --r-key: 8px; --r-plate: 12px; --r-sheet: 16px;
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* The focus ring: a band of the gap colour, then the ring. Dark screens swap the two. */
+  --ring: var(--ink);
+  --ring-gap: #fff;
+}
+
+.plate {
+  display: inline-grid; place-items: center; min-height: 52px; padding: 3px var(--s5) 0; border: 0; border-radius: var(--r-plate);
+  color: var(--ink); background: var(--lacquer); font-size: var(--t-lead); font-weight: 760; line-height: 1; letter-spacing: -0.005em; white-space: nowrap;
+  box-shadow: inset 0 0 0 2px var(--lacquer), inset 0 0 0 4px var(--ink), 0 2px 0 rgb(20 33 43 / 0.22), 0 10px 22px -12px rgb(20 33 43 / 0.55);
+  cursor: pointer; touch-action: manipulation; transition: background-color 0.15s, transform 0.12s var(--out), box-shadow 0.12s;
+}
+.plate.go {
+  color: #fff; background: var(--green);
+  box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 4px #fff, 0 2px 0 rgb(0 40 30 / 0.4), 0 10px 22px -12px rgb(0 40 30 / 0.7);
+}
+@media (hover: hover) {
+  .plate:hover { background: #fff; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--ink), 0 2px 0 rgb(20 33 43 / 0.22), 0 12px 24px -12px rgb(20 33 43 / 0.6); }
+  .plate.go:hover { background: var(--green-lit); box-shadow: inset 0 0 0 2px var(--green-lit), inset 0 0 0 4px #fff, 0 2px 0 rgb(0 40 30 / 0.4), 0 12px 24px -12px rgb(0 40 30 / 0.75); }
+}
+/* Pressed: the plate goes down onto its edge. */
+.plate:active { transform: translateY(2px); box-shadow: inset 0 0 0 2px var(--lacquer), inset 0 0 0 4px var(--ink), 0 0 0 rgb(20 33 43 / 0.22); }
+.plate.go:active { box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 4px #fff, 0 0 0 rgb(0 40 30 / 0.4); }
+.plate:disabled { cursor: default; opacity: 0.5; transform: none; }
+.plate:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+
+/* Shared by the loaders: a lane line running, a row waiting, a row arriving, a magnifying glass looking around. */
+@keyframes look { from { transform: translate(-2px, 1px); } to { transform: translate(3px, -2px); } }
+@keyframes lane { from { background-position: 0 0; } to { background-position: 26px 0; } }
+@keyframes waiting { from { opacity: 1; } to { opacity: 0.35; } }
+@keyframes popping { from { opacity: 0; transform: translateY(5px); } }
+
+/* A round plate for a single drawing: back, share, how we know. The finger gets 44 px, the eye a smaller disc. */
+.disc {
+  position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  color: var(--ink); background: none; font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: manipulation;
+}
+.disc::before {
+  content: ""; position: absolute; z-index: -1; inset: 3px; border-radius: 50%; background: var(--lacquer);
+  box-shadow: 0 1px 2px rgb(20 33 43 / 0.25), 0 6px 14px -8px rgb(20 33 43 / 0.5); transition: background-color 0.15s, transform 0.12s var(--out);
+}
+.disc .icon { width: 22px; height: 22px; stroke-width: 2.6; }
+@media (hover: hover) { .disc:hover::before { background: #fff; transform: scale(1.06); } }
+.disc:active::before { transform: scale(0.94); }
+.disc:focus-visible { outline: 3px solid var(--ring); outline-offset: 0; box-shadow: none; }
+
+/* A blue information sign, the kind that points to services at the roadside. Tap it for the few words behind a number. */
+.info-spot { position: relative; display: inline-block; vertical-align: middle; }
+.info {
+  position: relative; isolation: isolate; display: grid; place-items: center; width: 44px; height: 44px; margin: -10px -8px; padding: 2px 0 0; border: 0;
+  color: #fff; background: none; font: 800 15px/1 Georgia, 'Times New Roman', serif; cursor: pointer; touch-action: manipulation;
+}
+.info::before {
+  content: ""; position: absolute; z-index: -1; inset: 11px; border-radius: 4px; background: #1f5aa6;
+  box-shadow: inset 0 0 0 1.5px #1f5aa6, inset 0 0 0 2.5px #fff, 0 1px 2px rgb(20 33 43 / 0.3); transition: transform 0.12s var(--out);
+}
+.info[aria-expanded="true"]::before { transform: scale(1.1); }
+@media (hover: hover) { .info:hover::before { transform: scale(1.1); } }
+.info:focus-visible { outline: 3px solid var(--ring); outline-offset: -5px; border-radius: 9px; box-shadow: none; }
+.info-pop {
+  position: absolute; z-index: 20; left: 50%; bottom: calc(100% + 6px); translate: calc(-50% + var(--nudge, 0px)) 0; width: max-content; max-width: min(15em, calc(100vw - 24px));
+  margin: 0; padding: 10px 14px 7px; border-radius: var(--r-plate); color: var(--ink); background: var(--lacquer); text-align: left;
+  box-shadow: inset 0 0 0 2px #1f5aa6, 0 12px 28px -12px rgb(20 33 43 / 0.6);
+  font: 600 var(--t-small)/1.35 'Overpass Variable', Overpass, system-ui, sans-serif; letter-spacing: 0; white-space: normal; text-wrap: pretty;
+  animation: pop-in 0.2s var(--out);
+}
+[data-side="below"] > .info-pop { top: calc(100% + 6px); bottom: auto; --from: -4px; }
+.info-pop[hidden] { display: none; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(var(--from, 4px)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .plate, .disc::before, .info::before { transition: none; }
+  .info-pop { animation: none; }
+}

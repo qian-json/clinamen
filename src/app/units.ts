@@ -39,12 +39,15 @@ export const speedNumber = (mps: number): string => `${Math.round(units.now === 
 export const speedUnit = (): string => (units.now === 'us' ? 'mph' : 'km/h');
 export const speed = (mps: number): string => `${speedNumber(mps)}\u00a0${speedUnit()}`;
 
+/** 1,250 for 1250. By hand, because the browser's own way takes most of a tenth of a second the first time. */
+const withCommas = (whole: number): string => `${whole}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
 /** A distance someone could judge by eye. */
 export function distance(metres: number): string {
   const value = Math.max(0, units.now === 'us' ? metresToFeet(metres) : metres);
   // The way road signs give them: in tens, and in fives when it's short or in metres.
   const step = units.now === 'us' && value >= 100 ? 10 : 5;
-  return `${(Math.round(value / step) * step).toLocaleString('en-US')}\u00a0${units.now === 'us' ? 'ft' : 'm'}`;
+  return `${withCommas(Math.round(value / step) * step)}\u00a0${units.now === 'us' ? 'ft' : 'm'}`;
 }
 
 /** How far away something is: "0.8 miles" or "1.3 km", and in feet or metres when it's close by. */

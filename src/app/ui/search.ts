@@ -33,7 +33,7 @@ export interface Search {
 export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   const input = el('input', {
     type: 'search', id: 'town', placeholder: 'Your town or street', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'search',
-    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'places', 'aria-autocomplete': 'list', 'aria-label': 'Find your road. Type a town or a street.',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'places', 'aria-autocomplete': 'list', 'aria-label': 'Find your road: town or street',
   });
   const list = el('ul', { id: 'places', class: 'places', role: 'listbox', 'aria-label': 'Places' });
   const note = el('p', { class: 'note', role: 'status' });
@@ -93,16 +93,25 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     found = places;
     marked = -1;
     const rows = places.map((place, i) => {
-      const item = el('li', { role: 'option', id: `place-${i}`, 'aria-selected': 'false' }, el('b', '', place.name), el('span', '', place.detail));
+      // Each one pops in a moment after the one above it.
+      const item = el('li', { role: 'option', id: `place-${i}`, 'aria-selected': 'false', style: `--i: ${i}` }, el('b', '', place.name), el('span', '', place.detail));
       item.addEventListener('pointerdown', (event) => event.preventDefault());
       item.addEventListener('click', () => choose(i));
       return item;
     });
     list.replaceChildren(...rows);
+    list.removeAttribute('aria-busy');
     fitList();
     list.scrollTop = 0;
     input.setAttribute('aria-expanded', `${places.length > 0}`);
     input.removeAttribute('aria-activedescendant');
+  }
+
+  /** The moment there's something to look for: grey rows stand in for the places, unless some are showing already. */
+  function waiting(): void {
+    if (found.length) return;
+    list.replaceChildren(...[0, 1].map(() => el('li', { class: 'places-wait', 'aria-hidden': 'true' })));
+    list.setAttribute('aria-busy', 'true');
   }
 
   function mark(i: number): void {
@@ -137,6 +146,7 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     const known = matchKnown(input.value).places;
     if (!input.value.trim()) show(ideas);
     else if (known.length) show(known);
+    else if (input.value.trim().length > 2) waiting();
   });
   input.addEventListener('focus', () => !input.value.trim() && show(ideas));
   input.addEventListener('click', () => !input.value.trim() && !found.length && show(ideas));

@@ -9,7 +9,9 @@ import { HALF, OTHER } from './land';
 export type Shape = 'wide' | 'tall' | 'short';
 /** Windows lower than this get bigger controls and a narrower block, in pixels. */
 const LOW = 520;
-export const shapeFor = (width: number, height: number): Shape => (height > width ? 'tall' : height < LOW ? 'short' : 'wide');
+/** Windows taller than this, for their width, get the upright block. Near-square ones keep the wide block with the words under it. */
+const UPRIGHT = 1.3;
+export const shapeFor = (width: number, height: number): Shape => (height > width * UPRIGHT ? 'tall' : height < LOW ? 'short' : 'wide');
 
 /** The block's size. All in the board's own units. */
 export interface Block {

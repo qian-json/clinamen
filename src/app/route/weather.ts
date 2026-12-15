@@ -8,7 +8,7 @@ import type { SurfaceId } from '../../core/sim/surfaces';
 
 export interface Weather {
   surface: SurfaceId;
-  /** "Raining there now". */
+  /** "Raining there now". Empty when it's dry: the dial already says so. */
   line: string;
 }
 
@@ -21,7 +21,7 @@ export function roadIn(code: number, heat: number, depth: number): Weather {
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { surface: 'snow', line: 'Snowing there now' };
   if ((code >= 51 && code <= 65) || (code >= 80 && code <= 82) || code >= 95) return { surface: 'rain', line: code < 60 ? 'Drizzle there now' : 'Raining there now' };
   if (depth >= 0.03 && heat < 2) return { surface: 'snow', line: 'Snow on the ground there now' };
-  return { surface: 'dry', line: 'Dry there now' };
+  return { surface: 'dry', line: '' };
 }
 
 export async function weatherAt({ lat, lon }: LatLon, signal: AbortSignal): Promise<Weather | null> {

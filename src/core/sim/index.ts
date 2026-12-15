@@ -7,7 +7,7 @@ export { extendBack, makeCurve, type CurveOptions } from './road';
 export { laneAt, overLine, project } from './track';
 export { driveSeconds, holdSpeed, run, startState, stateAt, type Ask, type Hands, type RunOptions } from './drive';
 export { carefulDriver, driveWith, ordinaryDriver, type Driver } from './driver';
-export { ignoring, moveSpots, roughSlowDown, slowDown } from './slowDown';
+export { ignoring, moveSpots, roughSlowDown, slowDown, slowDownInSteps } from './slowDown';
 export { paceFor, sensibleDriver } from './goodRun';
 export { takeWheel, type Player } from './player';
 export { hopeless } from './bound';

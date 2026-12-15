@@ -99,7 +99,9 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
   for (let changed = true; changed;) {
     changed = false;
     yield;
+    let looked = 0;
     for (const c of leaves(root)) {
+      if (++looked % 400 === 0) yield;
       if (c.kids || c.size <= FINEST) continue;
       const tooFine = [0, 1, 2, 3].some((k) => [0.1, 0.9].some((t) => (across(c, k, t)?.size ?? c.size) < c.size / 2));
       if (tooFine) { split(c); changed = true; }
@@ -166,7 +168,7 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
   }
 
   yield;
-  if (ground.real) faceOut(position, normal, index);
+  if (ground.real) yield* faceOut(position, normal, index);
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
   g.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
@@ -177,18 +179,21 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
 }
 
 /** Fills in the directions that are still missing: the average of the triangles around a corner, big ones counting more. */
-function faceOut(position: number[], normal: number[], index: number[]): void {
+function* faceOut(position: number[], normal: number[], index: number[]): Work {
   const sum = new Float64Array(normal.length);
   for (let i = 0; i < index.length; i += 3) {
-    const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
-    const [ux, uy, uz] = [0, 1, 2].map((k) => position[b + k] - position[a + k]), [vx, vy, vz] = [0, 1, 2].map((k) => position[c + k] - position[a + k]);
-    const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], up = ny < 0 ? -1 : 1;
+    if (i % 60_000 === 0) yield;
+    const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
+    const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2];
+    const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, up = ny < 0 ? -1 : 1;
     for (const o of [a, b, c]) {
       sum[o] += nx * up;
       sum[o + 1] += ny * up;
       sum[o + 2] += nz * up;
     }
   }
+  yield;
   for (let o = 0; o < normal.length; o += 3) {
     if (normal[o + 1]) continue;
     const l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]) || 1;
