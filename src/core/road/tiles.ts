@@ -234,6 +234,8 @@ async function download(zoom: number, column: number, row: number): Promise<MapT
 let unpacker: Worker | null | undefined;
 const unpacking = new Map<number, { bytes: Uint8Array; place: [number, number, number]; done(tile: MapTile): void; failed(error: Error): void }>();
 let jobs = 0;
+/** How long the worker may keep quiet about one square, in ms. Starting it takes well under a second. */
+const QUIET_WORKER = 2000;
 
 function unpackOffPage(bytes: Uint8Array, zoom: number, column: number, row: number): Promise<MapTile> {
   if (unpacker === undefined) {
@@ -269,6 +271,21 @@ function unpackOffPage(bytes: Uint8Array, zoom: number, column: number, row: num
   return new Promise((done, failed) => {
     unpacking.set(id, { bytes, place: [zoom, column, row], done, failed });
     unpacker!.postMessage({ id, bytes, zoom, column, row });
+    // A worker that started but never answers would hold the road up for good: after a while the page does it.
+    setTimeout(() => {
+      if (!unpacking.has(id)) return;
+      // It won't answer the rest either: they're done here, and so is every square after.
+      unpacker?.terminate();
+      unpacker = null;
+      for (const { bytes, place, done, failed } of unpacking.values()) {
+        try {
+          done(unpackTile(bytes, ...place));
+        } catch (error) {
+          failed(error as Error);
+        }
+      }
+      unpacking.clear();
+    }, QUIET_WORKER);
   });
 }
 

@@ -3,7 +3,7 @@ import type { Scene } from 'three';
 import { createCar, type Car } from '../../core/car';
 import type { OwnCar } from '../../core/cars';
 import type { LatLon } from '../../core/road';
-import type { CarState, Road, SurfaceId } from '../../core/sim';
+import { project, type CarState, type Road, type SurfaceId } from '../../core/sim';
 import { climateAt, createStage, days, type Scenery, type Stage } from '../../core/world';
 import { breath, inPieces } from '../../core/world/pieces';
 import { someone } from '../ui/parked';
@@ -143,7 +143,30 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
   let outAt: number | null = null;
   let lateAt: number | null = null;
   let loading = 0;
-  const heightAt = (x: number, y: number, near?: number) => stage.heightAt(x, y, near);
+  /** The road the stage was built along. Free drive's way back is the same road counted from the other end. */
+  let built: Road | null = null;
+  /** Whether metres along the road being driven are metres along the stage's road too. */
+  const counted = () => {
+    const road = course?.road;
+    return !built || !road || road === built || (road.x[0] === built.x[0] && road.y[0] === built.y[0]);
+  };
+  // `near` is metres along the road being driven. Where the stage counts another way, it looks over the whole road.
+  const heightAt = (x: number, y: number, near?: number) => stage.heightAt(x, y, counted() ? near : undefined);
+  /** The car as the stage counts it: metres along and across the road it was built along, not the one being driven. */
+  function onStage(state: CarState): { state: CarState; backwards: boolean } {
+    const road = course?.road;
+    let near = 0;
+    if (counted() || !built || !road) return { state, backwards: false };
+    // Roughly first, over all of it: from a stale guess the nearest spot can be on the wrong bend.
+    let least = Infinity;
+    for (let k = 0; k < built.n; k += 6) {
+      const gap = (built.x[k] - state.x) ** 2 + (built.y[k] - state.y) ** 2;
+      if (gap < least) [least, near] = [gap, k * built.ds];
+    }
+    const spot = project(built, state.x, state.y, near);
+    const i = Math.max(0, Math.min(road.n - 1, Math.round(state.s / road.ds))), j = Math.max(0, Math.min(built.n - 1, Math.round(spot.s / built.ds)));
+    return { state: { ...state, s: spot.s, n: spot.n }, backwards: Math.cos(road.psi[i] - built.psi[j]) < 0 };
+  }
 
   // The air only moves with the car's own time: forwards, backwards, or not at all.
   stage.freeze(true);
@@ -188,12 +211,15 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
     },
     async load(next, surface, { neighbours, land, at, leftHand: onLeft, keepView = false }, seed) {
       const { road } = next;
+      // A new drive is counted along this road from the start. Loading the rest of a road keeps whichever way they're driving.
+      if (!keepView) course = next;
       leftHand = onLeft;
       winter = isWinter(surface);
       // First, because the ground beside the road lies lower when there's no snow.
       if (!keepView) stage.setSurface(surface, 0);
       const scenery = sceneryOf({ neighbours, land, at, leftHand }, next);
       if (!(await stage.loadRoad(road, { ...scenery, seed, keepView }))) return false;
+      built = road;
       // A little at a time, because somebody may be looking at the table meanwhile.
       const mine = ++loading, wanted = () => mine === loading;
       if (!(await inPieces(town.build(neighbours, road, leftHand, heightAt), wanted, unseen))) return false;
@@ -250,9 +276,12 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       shake = jolt?.shake ?? 0;
       car.setPose(jolt ? { ...state, ax: jolt.ax, ay: jolt.ay, height: jolt.height } : state);
       car.setLights({ head: 1, day: 1, tail: 1, brake });
-      stage.setCar(state, { head: 1, brake, tail: 0.7 });
+      const seen = onStage(state);
+      stage.setCar(seen.state, { head: 1, brake, tail: 0.7 });
+      // The way the road goes is the way the car drives it.
+      if (seen.backwards) stage.view.subject.road += Math.PI;
       if (live) {
-        stage.addMoment(state);
+        stage.addMoment(seen.state);
         if (paved && past > 0) {
           const [front, rear] = car.measures.axles, side = car.measures.track;
           clods?.add(state, [[front, side], [front, -side], [rear, side], [rear, -side]], paved, heightAt);
