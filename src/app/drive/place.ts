@@ -55,6 +55,8 @@ export interface Around {
   leftHand: boolean;
   /** The same road, longer, under a car that's driving: the camera, the light, the marks on the ground and the season stay. */
   keepView?: boolean;
+  /** The whole road, when only its start is being built: `at` is on it, maybe past the end of the start. */
+  whole?: Road;
 }
 
 export interface Place {
@@ -99,7 +101,7 @@ function onRoad(land: Land, at: LatLon, road: Road): (x: number, y: number) => n
 }
 
 /** What the world beside the road is like, going by the map where it knows and by the climate where it doesn't. */
-function sceneryOf({ neighbours, land: real, at, leftHand }: Around, { road, setup: { speed } }: Course): Partial<Scenery> {
+function sceneryOf({ neighbours, land: real, at, leftHand, whole }: Around, { road, setup: { speed } }: Course): Partial<Scenery> {
   const houses = neighbours?.buildings.length ?? 0, built = houses > BUILT, land = real?.height;
   const home = at && toUnits(at), altitude = home && land?.(home.x, home.y);
   const climate = at ? climateAt(at.lat, at.lon, altitude ?? undefined) : null;
@@ -113,7 +115,7 @@ function sceneryOf({ neighbours, land: real, at, leftHand }: Around, { road, set
   return {
     leftHand, hills, town: neighbours ? townAt(neighbours) : 0,
     // On a plain the road's own height says it all.
-    land: at && real?.sharp && (reliefWithin(CLOSE) ?? 0) > RELIEF.flat ? onRoad(real.height, at, road) : undefined,
+    land: at && real?.sharp && (reliefWithin(CLOSE) ?? 0) > RELIEF.flat ? onRoad(real.height, at, whole ?? road) : undefined,
     pines: climate?.pines, dry: climate?.dry,
     // With a map, the map says where they stand, and the climate how many there can be.
     trees: (neighbours ? 1 : 0.5) * (climate?.trees ?? 1), woods: neighbours?.woodsAt,
@@ -209,7 +211,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       await car.setBuild(next);
       stage.measureCar(car.measures);
     },
-    async load(next, surface, { neighbours, land, at, leftHand: onLeft, keepView = false }, seed) {
+    async load(next, surface, { neighbours, land, at, leftHand: onLeft, keepView = false, whole }, seed) {
       const { road } = next;
       // A new drive is counted along this road from the start. Loading the rest of a road keeps whichever way they're driving.
       if (!keepView) course = next;
@@ -217,7 +219,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       winter = isWinter(surface);
       // First, because the ground beside the road lies lower when there's no snow.
       if (!keepView) stage.setSurface(surface, 0);
-      const scenery = sceneryOf({ neighbours, land, at, leftHand }, next);
+      const scenery = sceneryOf({ neighbours, land, at, leftHand, whole }, next);
       if (!(await stage.loadRoad(road, { ...scenery, seed, keepView }))) return false;
       built = road;
       // A little at a time, because somebody may be looking at the table meanwhile.
@@ -229,7 +231,7 @@ export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
       const spot = (s: number) => spotOn(road, s);
       if (land && at) {
         const along = Array.from({ length: Math.ceil((road.n * road.ds) / 120) }, (_, i) => spot(i * 120));
-        if (!(await inPieces(hills.build(land.height, at, scenery.pines ?? 0.5, middleOf(road), along, !!scenery.land), wanted, unseen))) return false;
+        if (!(await inPieces(hills.build(land.height, at, scenery.pines ?? 0.5, middleOf(whole ?? road), along, !!scenery.land), wanted, unseen))) return false;
       } else hills.clear();
       await breath();
       if (mine !== loading) return false;

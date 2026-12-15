@@ -493,7 +493,7 @@ export function createDrive(options: DriveOptions): Drive {
     // The road ahead first, so it's quick to start. The rest comes once they're driving.
     const first = roadTo(course.road, found.from - RUN_UP + FIRST);
     built = first.n * first.ds;
-    if (!(await place.load({ ...course, road: first }, surface, around, seed)) || mine !== visit) return;
+    if (!(await place.load({ ...course, road: first }, surface, { ...around, whole: course.road }, seed)) || mine !== visit) return;
     rest = first === course.road ? null : () => {
       const going = free;
       void building.load(going!.course, surface, { ...around, keepView: true }, seed).then((done) => {
