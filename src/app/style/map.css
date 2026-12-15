@@ -38,7 +38,8 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .search input:focus-visible { box-shadow: none; }
 .search input::placeholder { color: #fff; opacity: 0.9; }
 .search input::-webkit-search-cancel-button { display: none; }
-.search:focus-within { outline: 3px solid var(--ring); outline-offset: 2px; }
+/* The ring goes round the whole sign, with a white band between, so it shows against the dark green. */
+.search:has(input:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; box-shadow: inset 0 0 0 3px var(--green), inset 0 0 0 5px #fff, 0 0 0 2px var(--ring-gap), 0 10px 26px -12px rgb(0 40 34 / 0.7); }
 .search-clear { flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #fff; background: none; visibility: hidden; width: 44px; height: 44px; }
 .filled .search-clear { visibility: visible; }
 .search-clear:hover { background: rgb(255 255 255 / 0.16); }
@@ -86,6 +87,10 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 @keyframes nudge { from { transform: none; } to { transform: translateX(5px); } }
 .sign:focus-visible { outline: none; box-shadow: none; }
 .sign:focus-visible .back { fill: #fff; stroke: var(--ink); stroke-width: 9; }
+/* The keyboard's sign stands in front, inside a round ring as big as the diamond, however small that is. */
+.sign.up:focus-visible { z-index: 9999 !important; }
+.sign::before { content: ""; position: absolute; left: 50%; top: calc(var(--size) * 22px); width: calc(var(--size) * 44px + 12px); aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; border: 3px solid var(--ring); box-shadow: 0 0 0 2px var(--ring-gap), inset 0 0 0 2px var(--ring-gap); opacity: 0; pointer-events: none; }
+.sign.up:focus-visible::before { opacity: 1; }
 /* How fast this sign thinks you come, because it isn't the knob's number on a slower road. */
 .sign.up:focus-visible::after { opacity: 1; }
 @media (hover: hover) { .sign.up:hover { z-index: 9998 !important; } .sign.up:hover svg { transform: scale(calc(var(--size) * 1.14)); } .sign.up:hover::after { opacity: 1; } }
@@ -151,7 +156,10 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 .knob-face i::before { content: ""; position: absolute; left: 50%; top: 1px; width: 4px; height: 8px; margin-left: -2px; border-radius: 2px; background: var(--ink); }
 .knob-unit { font-weight: 700; font-size: var(--t-small); line-height: 1; white-space: nowrap; }
 .knob input { position: absolute; inset: 4px 6px; width: auto; height: auto; margin: 0; opacity: 0; pointer-events: none; }
-.dial:has(:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: 18px; box-shadow: 0 0 0 2px var(--ring-gap); }
+/* Each control gets its own ring: the road round its five pictures, the speed round the knob. */
+.dial-wood::before { content: ""; position: absolute; inset: -14px calc(var(--knob) - 4px) -8px -4px; border-radius: 14px; outline: 3px solid var(--ring); outline-offset: 0; box-shadow: inset 0 0 0 2px var(--ring-gap); opacity: 0; pointer-events: none; }
+.dial:has(> input:focus-visible) .dial-wood::before { opacity: 1; }
+.knob:has(input:focus-visible) .knob-face { outline: 3px solid var(--ring); outline-offset: 2px; box-shadow: 0 0 0 1px rgb(20 33 43 / 0.12), 0 0 0 2px var(--ring-gap), 3px 7px 9px rgb(70 42 10 / 0.5), 1px 2px 3px rgb(70 42 10 / 0.5); }
 
 .foot { position: absolute; z-index: 9; right: 0; bottom: 0; display: flex; align-items: center; gap: var(--s3); height: 28px; padding: 2px var(--s3) 0; font-size: var(--t-fine); border-radius: var(--r-key) 0 0 0; background: color-mix(in srgb, var(--lacquer) 88%, transparent); }
 .foot .credits { color: var(--ink-soft); }

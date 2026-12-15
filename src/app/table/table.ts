@@ -166,6 +166,24 @@ export function createTable(options: TableOptions): Table {
     layOut(true);
   }
   picker.element.addEventListener('close', () => choosing(false));
+  // Tabbing out of the panel closes it, as Escape does. Onward, the next stop is Drive it, which comes back with it. A tap elsewhere leaves it open.
+  let tabbing = false;
+  picker.element.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    tabbing = true;
+    setTimeout(() => (tabbing = false));
+  });
+  picker.element.addEventListener('focusout', (event) => {
+    const to = event.relatedTarget as HTMLElement | null;
+    if (!tabbing || !to || picker.element.contains(to)) return;
+    const onward = !!(picker.element.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // Once the focus has landed, so the browser doesn't move it again.
+    setTimeout(() => {
+      picker.close();
+      choosing(false);
+      (onward ? drive : to).focus();
+    });
+  });
   function starting(on: boolean): void {
     element.classList.toggle('starting', on);
     drive.setAttribute('aria-busy', `${on}`);

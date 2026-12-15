@@ -39,7 +39,8 @@ export function createKnob(first: number, onTurn: (speed: number) => void, near:
     input.value = `${toScale()}`;
     number.textContent = `${toScale()}`;
     unit.textContent = `max ${name}`;
-    input.setAttribute('aria-valuetext', `${toScale()} ${name}`);
+    // Said in words, as on the table's knob.
+    input.setAttribute('aria-valuetext', `${toScale()} ${name === 'mph' ? 'miles an hour' : 'kilometers an hour'}`);
     element.style.setProperty('--turn', `${((angle === null ? toScale() : turned) - (least + most) / 2) / (most - least) * TURN}rad`);
   }
   function turnTo(value: number): void {

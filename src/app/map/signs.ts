@@ -54,6 +54,17 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
   let boxes: Box[] = [];
   const [foot, ahead] = [{ x: 0, y: 0, w: 0 }, { x: 0, y: 0, w: 0 }];
 
+  /** Moves a sign without losing the keyboard's place on it. */
+  function put(button: HTMLButtonElement, before: Element | null): void {
+    try {
+      element.moveBefore(button, before);
+    } catch {
+      const had = document.activeElement === button;
+      element.insertBefore(button, before);
+      if (had) button.focus({ preventScroll: true });
+    }
+  }
+
   /** Small signs are easier to hit than they look, so two can lie over each other. The one whose picture is nearer gets the tap. */
   function meant(made: Standing, { clientX, clientY, detail }: MouseEvent): Spot {
     if (!detail) return made.walker.spot;
@@ -119,6 +130,11 @@ export function createSigns(choose: (spot: Spot) => void, near: (spot: Spot) => 
       }
       // Signs that matter most get their place first.
       order = [...standing.values()].sort((a, b) => a.walker.rank - b.walker.rank);
+      // The keyboard meets them in the same order. Which one is in front is set by z-index, not by this.
+      order.forEach(({ button }, i) => {
+        const there = element.children[i] ?? null;
+        if (there !== button) put(button, there);
+      });
     },
     update(eye, heightAt, inSight, covered) {
       boxes = [];

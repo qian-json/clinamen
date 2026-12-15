@@ -35,7 +35,9 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
     type: 'search', id: 'town', placeholder: 'Your town or street', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'search',
     role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'places', 'aria-autocomplete': 'list', 'aria-label': 'Find your road: town or street',
   });
-  const list = el('ul', { id: 'places', class: 'places', role: 'listbox', 'aria-label': 'Places' });
+  // The arrow keys walk it from the box, so Tab never stops on it, even when it scrolls.
+  const list = el('ul', { id: 'places', class: 'places', role: 'listbox', 'aria-label': 'Places', tabindex: '-1' });
+  list.hidden = true;
   const note = el('p', { class: 'note', role: 'status' });
   const empty = () => {
     ahead.stop();
@@ -100,6 +102,7 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
       return item;
     });
     list.replaceChildren(...rows);
+    list.hidden = !rows.length;
     list.removeAttribute('aria-busy');
     fitList();
     list.scrollTop = 0;
@@ -111,6 +114,7 @@ export function createSearch({ ideas, near, onPlace }: SearchOptions): Search {
   function waiting(): void {
     if (found.length) return;
     list.replaceChildren(...[0, 1].map(() => el('li', { class: 'places-wait', 'aria-hidden': 'true' })));
+    list.hidden = false;
     list.setAttribute('aria-busy', 'true');
   }
 

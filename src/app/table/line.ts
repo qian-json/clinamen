@@ -15,13 +15,20 @@ export interface Answered {
 
 /** More letters than this wouldn't fit in the room there is, so they're smaller. */
 const LONG = 52;
+/** Quiet after the last change, in ms, before a screen reader hears the line. A turning knob would otherwise have it read every step. */
+const HEARD = 700;
+let made = 0;
 
 export function createLine(onOpen: () => void): Answered {
   const [start, end] = [document.createTextNode(''), document.createTextNode('')];
-  const feet = el('button', { class: 'table-feet', type: 'button', 'aria-expanded': 'false' });
-  const line = el('p', { class: 'table-line', role: 'status' }, start, feet, end);
-  const list = el('ul', { class: 'table-parts', 'aria-label': 'What that distance is for' });
-  const element = el('div', 'table-answer', line, list);
+  const id = `table-parts-${++made}`;
+  const feet = el('button', { class: 'table-feet', type: 'button', 'aria-expanded': 'false', 'aria-controls': id });
+  const line = el('p', 'table-line', start, feet, end);
+  const list = el('ul', { class: 'table-parts', id, 'aria-label': 'What that distance is for' });
+  /** The same line, unseen, said once it stops changing. */
+  const heard = el('p', { class: 'table-heard', role: 'status' });
+  const element = el('div', 'table-answer', line, list, heard);
+  let hearing = 0;
   // Opens upward, so it never lies over the Drive it button.
   const worse = createInfo('', 'What a worse day means', 'above');
   list.hidden = feet.hidden = true;
@@ -52,9 +59,16 @@ export function createLine(onOpen: () => void): Answered {
       possible = !!parts && !!next.feet;
       element.classList.toggle('opens', possible);
       element.classList.toggle('long', next.start.length > LONG);
-      // Only what's new, or a screen reader would say all of it again.
+      // Only what's new, so the line isn't laid out again for nothing.
       for (const [part, text] of [[start, next.start], [feet, next.feet ?? ''], [end, next.end ?? '']] as const) if (part.textContent !== text) part.textContent = text;
       feet.hidden = !next.feet;
+      // The number alone doesn't say what pressing it does.
+      if (next.feet) feet.setAttribute('aria-label', `${next.feet}: what that distance is for`);
+      clearTimeout(hearing);
+      hearing = window.setTimeout(() => {
+        const text = line.textContent ?? '';
+        if (heard.textContent !== text) heard.textContent = text;
+      }, HEARD);
       const all = parts ? partsOf(parts, back) : [];
       const now = all.map(({ feet, what }) => feet + what).join();
       if (now !== said) list.replaceChildren(...all.map(({ key, feet, what }) => el('li', key, el('b', '', feet), ` ${what}`, key === 'spare' && worse.element)));

@@ -120,9 +120,9 @@ export function createPicker({ onCar, onTyres, onFinding }: PickerOptions): Pick
     if (touch.matches || search.value.trim()) find(true);
     search.select();
   });
-  search.addEventListener('blur', () => {
-    // With nothing typed there's nothing to look at. The keyboard going away doesn't end a search.
-    if (!search.value.trim()) find(false);
+  search.addEventListener('blur', (event) => {
+    // With nothing typed there's nothing to look at. The keyboard going away doesn't end a search, and neither does Tab to the button beside it, which would vanish under it.
+    if (!search.value.trim() && !element.contains(event.relatedTarget as Node | null)) find(false);
   });
   search.addEventListener('input', () => {
     const text = search.value.trim();

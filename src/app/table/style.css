@@ -44,6 +44,8 @@
 /* The dots say there's more to it. */
 .table-feet { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; letter-spacing: inherit; text-decoration: underline dotted 0.07em rgb(20 33 43 / 0.5); text-underline-offset: 0.14em; }
 .table-feet[hidden] { display: none; }
+/* For screen readers only. */
+.table-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .opens:hover .table-feet { text-decoration-color: currentColor; }
 /* Taken apart: the line steps back, and every part gets the colour it has on the road. */
 .open .table-line { font-size: var(--t-lead); letter-spacing: -0.01em; }
