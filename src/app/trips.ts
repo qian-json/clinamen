@@ -150,7 +150,7 @@ export function createTrips(options: TripOptions): Trips {
     add(made.element);
     const line = made.element.querySelector('[role="status"]');
     // Only the curve being looked at speaks for the tab, not one laid out ahead of time.
-    if (line) new MutationObserver(() => line.textContent && want.place !== 'map' && laid?.visit.curve === want.visit.curve && options.onSays(line.textContent))
+    if (line) new MutationObserver(() => line.textContent && aboutHere() && options.onSays(line.textContent))
       .observe(line, { childList: true, characterData: true, subtree: true });
     return { table: made, line };
   }).catch((error) => {
@@ -177,6 +177,7 @@ export function createTrips(options: TripOptions): Trips {
         switched = { curve: visit.curve, surface };
         history.replaceState(page(), '', addressOf(want));
         options.onSurface(surface);
+        void speak();
       },
     });
     add(made.element);
@@ -187,6 +188,18 @@ export function createTrips(options: TripOptions): Trips {
   }));
 
   const same = (a: DriveVisit | undefined, b: DriveVisit) => !!a && !!a.free === !!b.free && (['curve', 'speed', 'surface', 'car', 'tyres'] as const).every((key) => a[key] === b[key]);
+  /** True when the board is laid out for where they are: the same curve, road, speed, car and tyres. */
+  function aboutHere(): boolean {
+    if (want.place === 'map' || !laid) return false;
+    const [board, here] = [laid.visit, want.visit];
+    return (['curve', 'speed', 'surface', 'car', 'tyres'] as const).every((key) => board[key] === here[key]);
+  }
+  /** The tab says what the board says, when the board is about where they are, and only the curve's name when it isn't. */
+  async function speak(): Promise<void> {
+    if (want.place === 'map') return;
+    const { line } = await getTable();
+    options.onSays(aboutHere() && line?.textContent ? line.textContent : '');
+  }
   function layOut(visit: TableVisit, on: Table): Promise<void> {
     if (!same(laid?.visit, visit)) laid = { visit, ready: on.prepare(visit) };
     return laid!.ready;
@@ -366,8 +379,7 @@ export function createTrips(options: TripOptions): Trips {
     await Promise.all([leaving, table.show(middle())]);
     table.element.focus({ preventScroll: true });
     // Laid out ahead of time, its words came before it was this curve's turn.
-    const { line } = await getTable();
-    if (line?.textContent) options.onSays(line.textContent);
+    await speak();
   }
 
   async function startDrive(visit: DriveVisit): Promise<void> {
@@ -384,6 +396,7 @@ export function createTrips(options: TripOptions): Trips {
       map.rest(true);
       options.onCloud(false);
       made.element.focus({ preventScroll: true });
+      void speak();
     } finally {
       board?.starting(false);
     }
@@ -424,6 +437,7 @@ export function createTrips(options: TripOptions): Trips {
       options.onCloud(false);
     }
     (await coming).table.element.focus({ preventScroll: true });
+    void speak();
     void fuelUp();
   }
 

@@ -199,7 +199,7 @@ function tell(message: string): void {
 // ---- the tab, the link, and what a reload brings back ----
 function entitle(): void {
   const [first] = says.split('.');
-  document.title = trips.at !== 'map' && first ? `${trips.name}: ${first[0].toLowerCase()}${first.slice(1)}` : NAME;
+  document.title = trips.at === 'map' ? NAME : first ? `${trips.name}: ${first[0].toLowerCase()}${first.slice(1)}` : trips.name || NAME;
   sender.hidden = trips.at !== 'table';
 }
 
