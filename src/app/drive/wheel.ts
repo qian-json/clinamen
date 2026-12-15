@@ -16,12 +16,16 @@ export function bendAhead(road: Road, s: number, u: number, seconds = 0.6): numb
   return bend;
 }
 
+/** Radians the front tyres slip at their best, which a bend needs on top of its shape, all of it by this radius, metres. */
+const SLIP = 0.04, TIGHT = 300;
+
 /**
- * How far the front wheels turn for a full pull, radians: enough to go round on that share of the grip, and never less than
- * the bend just ahead needs, so the road can always be followed at a speed it allows.
+ * How far the front wheels turn for a full pull, radians: enough to go round on that share of the grip, and in a bend never
+ * less than the bend just ahead needs, tyre slip included, so the road can always be followed at a speed it allows. On a
+ * straight there's nothing to follow, and more than the grip only slides the car.
  */
 export function wheelRange(u: number, grip: number, bend: number): number {
-  const needed = 1.25 * CAR.wheelbase * bend + 0.02;
+  const needed = 1.25 * CAR.wheelbase * bend + SLIP * Math.min(1, bend * TIGHT);
   return Math.min(0.45, Math.max(needed, 0.01 + (share(u) * CAR.wheelbase * grip * G) / Math.max(9, u * u)));
 }
 
