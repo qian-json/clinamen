@@ -88,7 +88,7 @@ export interface Place {
   dispose(): void;
 }
 
-const spotOn = (road: Road, s: number) => ({ ...pointOn(road, s), z: road.z[Math.round(s / road.ds)] });
+const spotOn = (road: Road, s: number) => ({ ...pointOn(road, s), z: road.z[Math.max(0, Math.min(road.n - 1, Math.round(s / road.ds)))] });
 /** The middle of the curve, which is the spot that's known on the map. */
 const middleOf = (road: Road) => spotOn(road, (road.curve.start + road.curve.end) / 2);
 
