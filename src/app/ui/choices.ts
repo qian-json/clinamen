@@ -15,10 +15,12 @@ export interface Choices {
   carTapped: boolean;
   /** Their last drive was a free one, so that's the kind got ready next time. */
   freeLast: boolean;
+  /** In free drive, leaving the road ends the run. Off, they drive on. */
+  crashes: boolean;
 }
 
 const KEY = 'already-crashed';
-const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason', tapped: false, carTapped: false, freeLast: false };
+const FIRST: Choices = { speed: mphToMps(40), surface: 'dry', car: STARTERS[2], tyres: 'allSeason', tapped: false, carTapped: false, freeLast: false, crashes: true };
 /** 10 to 120 miles an hour. */
 const [SLOWEST, FASTEST] = [4.4, 54];
 
@@ -59,6 +61,7 @@ export function loadChoices(): Choices {
     tapped: kept.tapped === true,
     carTapped: kept.carTapped === true,
     freeLast: kept.freeLast === true,
+    crashes: kept.crashes !== false,
   };
 }
 

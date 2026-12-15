@@ -24,6 +24,7 @@ const PATHS = {
   back: 'M14.5 5L7.5 12l7 7',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20',
   close: 'M6 6l12 12M18 6L6 18',
+  settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   share: 'M12 15V4M7.500 8L12 3.500 16.500 8M6 12v8h12v-8',
 } as const;
 

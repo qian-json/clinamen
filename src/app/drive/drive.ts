@@ -45,6 +45,9 @@ export interface DriveOptions {
   next(): (() => void) | null;
   /** They went on to another of the five roads in here, so the table should follow. */
   onSurface?(surface: SurfaceId): void;
+  /** Whether leaving the road ends a free drive, as they last set it, and their new choice. */
+  crashes?(): boolean;
+  onCrashes?(on: boolean): void;
 }
 
 /** Longest to wait for the neighbours and the hills, for the car's shape, and for what the road is made of, before going without, in ms. */
@@ -72,6 +75,8 @@ const RUN_UP = 450, BACK = 3.5;
 const FIRST = 1200;
 /** After a turn in the road, the wheel has to be let go for this long, in ms, before the next one. Keys take a moment to come back up. */
 const LET_GO = 400;
+/** With crashes off, ms off the road before the way back is offered. */
+const OFFER = 1500;
 
 const within = <T>(time: number, what: Promise<T>): Promise<T | null> => Promise.race([what, new Promise<null>((done) => setTimeout(() => done(null), time))]);
 /** One of the five roads, and where to slow down on it. */
@@ -94,9 +99,17 @@ export function createDrive(options: DriveOptions): Drive {
   const back = button(icon('back'), 'disc drive-back', () => options.onBack(), 'Back to the table');
   const speed = createSpeed(), hint = createHint(), ahead = el('p', { class: 'drive-ahead', 'aria-hidden': 'true' });
   const count = el('p', { class: 'drive-count' });
+  // Free drive's one setting: whether leaving the road ends the run.
+  const crashSwitch = el('input', { type: 'checkbox', role: 'switch', id: 'drive-crashes', 'aria-describedby': 'drive-crashes-note' });
+  const switchNote = el('span', { class: 'drive-switch-note', id: 'drive-crashes-note' });
+  const noteSwitch = () => (switchNote.textContent = crashSwitch.checked ? 'Leaving the road ends the run' : 'Leave the road and keep driving');
+  const settings = el('div', { class: 'drive-settings', role: 'group', 'aria-label': 'Free drive settings', hidden: '' },
+    el('label', { class: 'drive-switch', for: 'drive-crashes' }, crashSwitch, el('span', 'drive-switch-name', 'Crashes'), switchNote));
+  const gear = button(icon('settings'), 'disc drive-gear', () => openSettings(settings.hidden !== false), 'Free drive settings');
+  gear.setAttribute('aria-expanded', 'false');
   const line = el('p', { class: 'drive-line', role: 'status' }), buttons = el('div', 'drive-buttons');
   const element = el('section', { class: 'drive out', 'aria-label': 'The drive' },
-    canvas, pad, ring, hint.element, back, speed.element, ahead, count, el('div', 'drive-end', line, buttons), createCredits('drive-credit'));
+    canvas, pad, ring, hint.element, back, gear, settings, speed.element, ahead, count, el('div', 'drive-end', line, buttons), createCredits('drive-credit'));
   element.hidden = true;
 
   const sim = createSim();
@@ -126,6 +139,41 @@ export function createDrive(options: DriveOptions): Drive {
   let turned = 0;
   /** Builds the rest of free drive's road, once it's showing, and how much of it the stage has so far, in metres. */
   let rest: (() => void) | null = null, built = Infinity;
+  /** With crashes off: since when the car has been off the road, in ms, and whether the way back is on offer. */
+  let offSince = 0, offering = false;
+
+  // ---- free drive's settings ----
+  function openSettings(open: boolean): void {
+    settings.hidden = !open;
+    gear.setAttribute('aria-expanded', `${open}`);
+    if (open) crashSwitch.focus({ preventScroll: true });
+  }
+  // Keys in here are for the switch, not the car, and Escape closes it without leaving the drive.
+  for (const type of ['keydown', 'keyup'] as const) settings.addEventListener(type, (event) => {
+    event.stopPropagation();
+    if (type === 'keydown' && event.key === 'Escape') {
+      openSettings(false);
+      gear.focus();
+    }
+  });
+  element.addEventListener('pointerdown', (event) => {
+    const at = event.target as Node;
+    if (!settings.hidden && !settings.contains(at) && !gear.contains(at)) openSettings(false);
+  }, true);
+  crashSwitch.addEventListener('change', () => {
+    const on = crashSwitch.checked;
+    noteSwitch();
+    options.onCrashes?.(on);
+    if (freeRide) freeRide.judging = on;
+    if (on && offering) offer(false);
+    tally();
+  });
+  /** The quiet way back to the road, for when crashes are off and the car is somewhere it can't easily leave. */
+  function offer(on: boolean): void {
+    if (offering === on) return;
+    offering = on;
+    say(null, ...(on ? [button('Back on the road', 'plate drive-quiet', () => (offer(false), backOnRoad()))] : []));
+  }
 
   // ---- one drive, from rolling up to the sign to its end ----
   function roll(show: boolean): void {
@@ -165,6 +213,9 @@ export function createDrive(options: DriveOptions): Drive {
     if (freeRide) made += freeRide.made;
     ahead.textContent = '';
     ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand, (s) => free?.fine(s) ?? Infinity);
+    freeRide.judging = crashSwitch.checked;
+    [offSince, offering] = [0, false];
+    element.classList.add('free');
     course = free.course;
     say(null);
     place.stage.freeze(true);
@@ -200,6 +251,12 @@ export function createDrive(options: DriveOptions): Drive {
     // Standing still, the way to turn around shows where the sign distance goes.
     if (free!.road.back && state.u < 0.3 && freeRide!.started) ahead.textContent = matchMedia('(pointer: coarse)').matches ? 'Hold your thumb to one side to turn around' : 'Hold ← or → to turn around';
     else if (ahead.textContent) ahead.textContent = '';
+    // With crashes off, a while off the road offers the way back, and it goes once they're back on.
+    if (!freeRide!.judging) {
+      offSince = freeRide!.off ? offSince || performance.now() : 0;
+      if (offSince && performance.now() - offSince > OFFER) offer(true);
+      else if (!offSince && offering) offer(false);
+    }
     if (freeRide!.outcome !== 'lost') return;
     control.stop();
     hint.hide();
@@ -228,7 +285,7 @@ export function createDrive(options: DriveOptions): Drive {
   /** How it's gone so far, quietly in a corner. */
   function tally(): void {
     const round = made + (freeRide?.made ?? 0);
-    const parts = [round ? `${round} ${round === 1 ? 'curve' : 'curves'}` : '', crashes ? `${crashes} ${crashes === 1 ? 'crash' : 'crashes'}` : ''];
+    const parts = [round ? `${round} ${round === 1 ? 'curve' : 'curves'}` : '', crashes && crashSwitch.checked ? `${crashes} ${crashes === 1 ? 'crash' : 'crashes'}` : ''];
     const text = parts.filter(Boolean).join(' · ');
     if (count.textContent !== text) count.textContent = text;
   }
@@ -515,6 +572,10 @@ export function createDrive(options: DriveOptions): Drive {
     async prepare(next) {
       free?.dispose();
       free = freeRide = null;
+      element.classList.remove('free');
+      openSettings(false);
+      crashSwitch.checked = options.crashes?.() ?? true;
+      noteSwitch();
       rest = null;
       built = Infinity;
       made = crashes = 0;

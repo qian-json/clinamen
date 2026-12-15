@@ -17,6 +17,10 @@ export interface FreeRide extends Ride {
   readonly turning: number;
   /** The same car on another road, or another day, from where it is now. */
   switchTo(road: Road, setup: Setup, state?: CarState): void;
+  /** True when leaving the road ends the run. Without, they drive on wherever the car goes. */
+  judging: boolean;
+  /** True while the car is off the paving or sideways, whether or not that ends anything. */
+  readonly off: boolean;
 }
 
 /** A curve to count, in metres along the road. */
@@ -42,7 +46,7 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
   let road = first, setup = setup0, machine = machineFor(setup.car, setup.surface);
   let player: Player = takeWheel(paveAcross(road, leftHand), start, setup);
   const shown: CarState = { ...start }, ask: Ask = { steer: 0, brake: 0, gas: 0 };
-  let started = false, outcome: Ride['outcome'] = 'driving', made = 0, turning = 0, steeredOff = false;
+  let started = false, outcome: Ride['outcome'] = 'driving', made = 0, turning = 0, steeredOff = false, judging = true, off = false;
   /** When this run began, and when a wheel last went over the edge while it's still over. */
   let runFrom = start.t, outAt: number | null = null;
   /** The curve being driven now, so it counts once. */
@@ -76,7 +80,8 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
     if (overLine(now.n, chi, road.kappa[Math.max(0, Math.min(road.n - 1, Math.round(now.s / road.ds)))], laneAt(road, now.s), machine) > 0) outAt ??= now.t - runFrom;
     else outAt = null;
     const sideways = speed > MOVING && Math.abs(Math.atan2(now.v, now.u)) > SPIN;
-    if ((past > OFF && speed > MOVING) || sideways || player.ending === 'spun') {
+    off = past > 0 || sideways;
+    if (judging && ((past > OFF && speed > MOVING) || sideways || player.ending === 'spun')) {
       outcome = 'lost';
       // At a speed that was fine there, it was the steering, or the lack of it.
       steeredOff = !sideways && speed < 1.1 * fine(now.s) + 0.5;
@@ -114,6 +119,15 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
     },
     get turning() {
       return turning / TURN;
+    },
+    get judging() {
+      return judging;
+    },
+    set judging(on) {
+      judging = on;
+    },
+    get off() {
+      return off;
     },
     take() {
       started = true;

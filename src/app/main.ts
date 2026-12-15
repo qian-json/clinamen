@@ -181,6 +181,10 @@ const trips = createTrips({
     choices.carTapped = true;
     remember();
   },
+  onCrashes(on) {
+    choices.crashes = on;
+    remember();
+  },
   onDrove(free) {
     if (choices.freeLast === free) return;
     choices.freeLast = free;

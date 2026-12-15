@@ -42,6 +42,8 @@ export interface TripOptions {
   onCarTapped(): void;
   /** They set off on a drive, free or not, which is the kind got ready for them from now on. */
   onDrove(free: boolean): void;
+  /** Free drive's crashes were turned on or off. */
+  onCrashes(on: boolean): void;
   onTrouble(message: string): void;
 }
 
@@ -161,6 +163,8 @@ export function createTrips(options: TripOptions): Trips {
   const getDrive = () => (drive ??= import('./drive/drive').then(({ createDrive }) => {
     const made = createDrive({
       onBack: back,
+      crashes: () => options.choices().crashes,
+      onCrashes: options.onCrashes,
       next() {
         const next = here.place === 'map' ? null : options.after(here.visit.curve);
         if (next) void layAhead(next);
