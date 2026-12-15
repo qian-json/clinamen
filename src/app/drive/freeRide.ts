@@ -5,7 +5,7 @@
 import { CAR, G, laneAt, machineFor, overLine, takeWheel, type Ask, type CarState, type Player, type Road, type Setup } from '../../core/sim';
 import type { Pull } from './control';
 import { paveAcross, pavedOn, pointOn } from './path';
-import { bendAhead, spareGrip, wheelRange } from './wheel';
+import { bendAhead, spareBrake, spareGas, wheelRange } from './wheel';
 import type { Ride } from './ride';
 
 export interface FreeRide extends Ride {
@@ -61,8 +61,8 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
     ask.steer = -pull.x * most;
     const brake = Math.max(0, pull.y - 0.06) / 0.94, gas = Math.max(0, -pull.y - 0.06) / 0.94;
     // Like ABS, as in the drive to one curve.
-    const spare = spareGrip(u, now.r, bend, setup.grip);
-    ask.brake = Math.min(1, (brake * (past + (1 - past) * spare) * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
+    const here = Math.abs(road.kappa[Math.max(0, Math.min(road.n - 1, Math.round(now.s / road.ds)))]), spare = spareGas(u, now.r, bend, setup.grip);
+    ask.brake = Math.min(1, (brake * (past + (1 - past) * spareBrake(u, now.r, here, setup.grip)) * setup.grip * G) / CAR.fullBrake + Math.max(0, brake - 1) * 2);
     // As much as the tyres can take, less what they need for turning, and that's all the engine is asked for. Without it
     // a held pedal in a bend leaves the front tyres nothing to steer with.
     ask.gas = gas > 0 ? Math.min(1, (gas * spare * setup.grip * G * CAR.mass) / CAR.driveForce) : 0;
