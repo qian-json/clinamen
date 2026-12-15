@@ -228,9 +228,21 @@ export function createTrips(options: TripOptions): Trips {
     void settle();
   }
   /** One place out: from the drive to its table, and from a table to the map, however many curves ago that was. */
+  /** True from asking the browser to go back until it has, so a second click doesn't go back twice. */
+  let stepping = false, stepped = 0, arrived = -Infinity;
+  /** In case the browser had nowhere to go back to. */
+  const goingBack = () => {
+    stepping = true;
+    clearTimeout(stepped);
+    stepped = window.setTimeout(() => (stepping = false), 1500);
+  };
   function back(): void {
-    if (want.place === 'map') return;
-    if (want.place === 'drive' && page().fromTable) return history.back();
+    // The second click of a double click lands on the page that the first one brought back.
+    if (want.place === 'map' || stepping || performance.now() - arrived < 400) return;
+    if (want.place === 'drive' && page().fromTable) {
+      goingBack();
+      return history.back();
+    }
     if (want.place === 'table') return home();
     // The first page was a link, so there's nothing of ours to go back to.
     want = { place: 'table', visit: { ...want.visit, free: false } };
@@ -240,7 +252,11 @@ export function createTrips(options: TripOptions): Trips {
   /** All the way back to the map. */
   function home(): void {
     const { toMap } = page();
-    if (toMap) return history.go(-toMap);
+    if (stepping) return;
+    if (toMap) {
+      goingBack();
+      return history.go(-toMap);
+    }
     want = { place: 'map' };
     history.replaceState({}, '', addressOf(want));
     void settle();
@@ -268,6 +284,8 @@ export function createTrips(options: TripOptions): Trips {
     writing = window.setTimeout(() => want.place === 'table' && history.replaceState(page(), '', addressOf(want)), 350);
   }
   function follow(): void {
+    if (stepping) arrived = performance.now();
+    stepping = false;
     clearTimeout(writing);
     const said = readAddress(location.hash, options.choices());
     if (said && !openNow()) {
