@@ -95,7 +95,7 @@ export function createDrive(options: DriveOptions): Drive {
   const speed = createSpeed(), hint = createHint(), ahead = el('p', { class: 'drive-ahead', 'aria-hidden': 'true' });
   const count = el('p', { class: 'drive-count' });
   const line = el('p', { class: 'drive-line', role: 'status' }), buttons = el('div', 'drive-buttons');
-  const element = el('section', { class: 'drive out', 'aria-label': 'Drive it' },
+  const element = el('section', { class: 'drive out', 'aria-label': 'The drive' },
     canvas, pad, ring, hint.element, back, speed.element, ahead, count, el('div', 'drive-end', line, buttons), createCredits('drive-credit'));
   element.hidden = true;
 

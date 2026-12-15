@@ -29,7 +29,7 @@ export function createLine(onOpen: () => void): Answered {
   const heard = el('p', { class: 'table-heard', role: 'status' });
   const element = el('div', 'table-answer', line, list, heard);
   let hearing = 0;
-  // Opens upward, so it never lies over the Drive it button.
+  // Opens upward, so it never lies over the Watch it button.
   const worse = createInfo('', 'What a worse day means', 'above');
   list.hidden = feet.hidden = true;
   let [wanted, possible] = [false, false];

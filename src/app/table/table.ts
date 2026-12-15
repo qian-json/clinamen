@@ -41,7 +41,7 @@ export interface Table {
   show(from?: { x: number; y: number }): Promise<void>;
   /** It sinks back to where it came from. */
   hide(): Promise<void>;
-  /** The drive is being got ready after a press of Drive it, so the button says it heard. */
+  /** The drive is being got ready after a press of Watch it, so the button says it heard. */
   starting(on: boolean): void;
   dispose(): void;
 }
@@ -86,7 +86,8 @@ export function createTable(options: TableOptions): Table {
   const name = el('b');
   const place = el('span');
   const line = createLine(() => said && tell({ ...said, jump: false }));
-  const drive = button('Drive it', 'plate go table-drive', () => {
+  // The curve plays by itself first. Driving it by hand is one press away there.
+  const drive = button('Watch it', 'plate go table-drive', () => {
     // It answers in the same moment, before anything is asked of the drive.
     starting(true);
     options.onDrive(choice());
@@ -166,7 +167,7 @@ export function createTable(options: TableOptions): Table {
     layOut(true);
   }
   picker.element.addEventListener('close', () => choosing(false));
-  // Tabbing out of the panel closes it, as Escape does. Onward, the next stop is Drive it, which comes back with it. A tap elsewhere leaves it open.
+  // Tabbing out of the panel closes it, as Escape does. Onward, the next stop is Watch it, which comes back with it. A tap elsewhere leaves it open.
   let tabbing = false;
   picker.element.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;

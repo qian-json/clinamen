@@ -357,7 +357,7 @@ export function createTrips(options: TripOptions): Trips {
       }
     }
     busy = false;
-    // A Drive it that was called off on the way.
+    // A Watch it that was called off on the way.
     void table?.then(({ table }) => here.place === 'table' && table.starting(false), () => {});
   }
 
@@ -403,7 +403,7 @@ export function createTrips(options: TripOptions): Trips {
   async function startDrive(visit: DriveVisit): Promise<void> {
     if (here.place === 'map') options.onCloud(true);
     someone.driving = true;
-    // Drive it answers at once, however long the road takes.
+    // Watch it answers at once, however long the road takes.
     const board = here.place === 'table' ? (await getTable()).table : null;
     try {
       const made = await getDrive();

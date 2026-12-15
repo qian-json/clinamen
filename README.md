@@ -4,7 +4,7 @@ Everyone says to slow down before a curve. The advice we found doesn't say how f
 
 1. **Find your road.** Search a town or a street. A yellow sign stands where you'd start slowing down for each curve. Turn the dial and the signs walk back up the road.
 2. **Set it up.** Your curve lifts out of the map onto a wooden board. Set your speed, the road, your car and your tires, and watch the sign move.
-3. **Drive it.** Slow down at the sign and you make it. If you slide off, time runs back to the spot where nothing could have saved it.
+3. **Watch it, or drive it.** A car shows you the curve, slowing at the sign. Take the wheel and drive it yourself: slow down at the sign and you make it. If you slide off, time runs back to the spot where nothing could have saved it. Free drive lets you drive the whole road.
 
 ## Run it
 
