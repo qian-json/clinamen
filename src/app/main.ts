@@ -510,7 +510,7 @@ function goHome(): void {
   decide();
   [roads, bends] = [[home], bendsAlong(home)];
   map.show(roads);
-  map.jump(opening());
+  map.jump((opened = opening()));
   refresh();
 }
 
@@ -519,7 +519,18 @@ units.listeners.add(() => {
   remember();
   refresh();
 });
-addEventListener('resize', refresh);
+/** The opening as it was last framed. While the map still shows it, turning the phone frames it again for the new shape. */
+let opened: Pose | null = null;
+const untouched = (pose: Pose, was: Pose) => (['x', 'y', 'distance', 'tilt', 'bearing'] as const).every((key) => Math.abs(pose[key] - was[key]) < 1e-3 * Math.max(1, Math.abs(was[key])));
+/** Tall, wide, or a phone on its side: the shapes the opening is framed for. A browser's bar coming and going isn't one. */
+const shape = () => (innerWidth < innerHeight ? 'tall' : innerHeight < 520 ? 'side' : 'wide');
+let shaped = shape();
+addEventListener('resize', () => {
+  const now = shape();
+  if (now !== shaped && opened && trips.at === 'map' && !page.classList.contains('used') && untouched(map.eye.pose, opened)) map.jump((opened = opening()));
+  shaped = now;
+  refresh();
+});
 
 map.show(roads);
 dress(choices.surface);
@@ -527,7 +538,7 @@ void homeLand().then(({ heights, squares }) => {
   map.stock(heights, squares);
   refresh();
   requestAnimationFrame(() => {
-    const pose = opening();
+    const pose = (opened = opening());
     document.body.classList.add('ready');
     setTimeout(() => {
       landed = true;
