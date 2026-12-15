@@ -185,9 +185,22 @@ function goesOff(road: Road, setup: Setup, from: number): number {
     if (setup.speed ** 2 > 1.1 * setup.grip * G * radius) return start;
   }
   const plain = withoutClimbs(road);
-  const off = holdsSpeed(road, setup, begin).off;
-  return plain === road ? off : Math.min(off, holdsSpeed(plain, setup, begin).off);
+  const off = holdsSpeed(road, setup, begin, true).off;
+  return plain === road ? off : Math.min(off, holdsSpeed(plain, setup, begin, true).off);
 }
+
+/** Does someone who holds their speed, and never slows on purpose, stay in their lane on a usual day and on the worst? */
+const holdsFine = (road: Road, setup: Setup): boolean =>
+  goesOff(road, setup, Infinity) === Infinity && goesOff(road, { ...setup, grip: leastGrip(setup) }, Infinity) === Infinity;
+
+/** More care for our own curve: a sign at least a step under the one asked about, or a bit less of the speed it likes. */
+const sooner = (care: Care, { speed }: SlowDown, setup: Setup): Care =>
+  setup.step
+    ? { ...care, lower: care.lower + 1 + Math.max(0, Math.floor((speed - setup.speed) / setup.step + 1e-6)) }
+    : { ...care, own: 0.9 * care.own };
+
+/** Is there a sign below this one, under the speed they come with? Not below one step, nor below a crawl. */
+const lower = ({ speed }: SlowDown, setup: Setup): boolean => speed > (setup.step ?? CRAWL) * 1.01 && setup.speed > (setup.step ?? CRAWL) * 1.01;
 
 /** Share of the grip that holds a lane without a try. On loose gravel a car can run wide from about half. */
 const SURELY = 0.45;
@@ -196,7 +209,15 @@ const SURELY = 0.45;
 export function roughSlowDown(road: Road, setup: Setup): SlowDown {
   const byFormula = (asked: Setup): SlowDown =>
     formulaFor(road, asked, machineFor(setup.car, setup.surface)).answer;
-  const answer = byFormula(setup);
+  let answer = byFormula(setup);
+  // `fine` has to be true for someone who just holds the speed, on a usual day and on the worst one.
+  for (let care = sooner(USUAL_CARE, answer, setup); answer.kind === 'fine' && !holdsFine(road, setup); care = sooner(care, answer, setup)) {
+    if (!lower(answer, setup)) {
+      answer = { ...UNSURE, speed: answer.speed };
+      break;
+    }
+    answer = formulaFor(road, setup, machineFor(setup.car, setup.surface), care).answer;
+  }
   if (answer.kind !== 'unsure') return answer;
   const worksAt = slowerSpeeds(setup).find((speed) => byFormula({ ...setup, speed }).kind !== 'unsure') ?? null;
   return { ...answer, nobody: answer.why === 'tooSlippery' && nobodyCould(road, setup), usual: onlyUsual(byFormula({ ...setup, least: setup.grip })), worksAt };
@@ -307,7 +328,12 @@ function* planned(short: Road, setup: Setup): Generator<void, SlowDown, void> {
       care.brakes *= 0.96;
       continue;
     }
-    if (moved.kind === 'fine') return answer;
+    if (moved.kind === 'fine') {
+      if (holdsFine(real, setup)) return answer;
+      if (!lower(answer, setup)) return { ...UNSURE, speed: answer.speed };
+      Object.assign(care, sooner(care, answer, setup));
+      continue;
+    }
     yield;
     const { most } = extra === 0 ? formula : formulaFor(road, setup, machine, care);
     const aim = lowestAhead(most, nearestIndex(road, road.curve.start - READY * formula.arrive), formula.arrive);
@@ -416,18 +442,26 @@ const GRAZE = 0.1;
  */
 export const ignoring = (road: Road, setup: Setup, from = road.curve.start - SETS_OFF * setup.speed): Ending => holdsSpeed(road, setup, from).ending;
 
-/** The same, with the spot where a wheel first came within GRAZE of going over the line. Infinity when none did. */
-function holdsSpeed(road: Road, setup: Setup, from: number): { ending: Ending; off: number } {
+/**
+ * The same, with the spot where a wheel first came within GRAZE of going over the line. Infinity when none did, or when
+ * the car stalled on a climb first. `onlyOff` stops there.
+ */
+function holdsSpeed(road: Road, setup: Setup, from: number, onlyOff = false): { ending: Ending; off: number } {
   const machine = machineFor(setup.car, setup.surface);
   const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, DT, machine);
   const hands = ordinaryDriver(road, setup.speed, setup.car);
   const ask: Ask = { steer: ride.c[F.steer], brake: 0, gas: 0 };
-  const end = storyEnds(road);
+  // Going off just past the curve, where the next bend begins, is still this curve's doing.
+  const end = onlyOff ? Math.max(storyEnds(road), road.curve.end + PAST) : storyEnds(road);
   let off = Infinity;
+  // A car that can't get up the hill at all is a story no sign can change, and it doesn't go off on its way there.
+  let stalled = false;
   for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += DT) {
     hands(ride.c, ride.chi, time, DT, ask);
     ride.move(ask);
-    if (off === Infinity && (ride.over > -GRAZE || ride.spun)) off = ride.c[F.s];
+    stalled ||= ride.c[F.u] < CREEPING;
+    if (stalled && onlyOff) break;
+    if (off === Infinity && !stalled && (ride.over > -GRAZE || ride.spun)) off = ride.c[F.s];
     if (ride.spun || Math.abs(ride.c[F.n]) > laneAt(road, ride.c[F.s]) / 2) return { ending: 'crash', off: Math.min(off, ride.c[F.s]) };
   }
   return { ending: ride.leftLaneAt === null ? 'round' : 'wide', off };

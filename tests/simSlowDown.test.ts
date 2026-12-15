@@ -247,6 +247,29 @@ describe('where to start slowing down', () => {
     }
   });
 
+  it('says "fine" only when someone who holds that speed gets round, up an icy hill too', () => {
+    const wide = makeCurve({ radius: 260, angleDeg: 40, lead: 500, left: true });
+    const climb = tilted(wide, 0.06);
+    const setup = { ...setupFor({ mph: 25, surface: 'ice' }), step: mphToMps(5) };
+    for (const answer of [roughSlowDown(wide, setup), slowDown(wide, setup)]) expect(answer.kind).toBe('fine');
+    // Holding 25 up the hill takes so much of the grip that the car slides wide.
+    const from = climb.curve.start - 5.5 * setup.speed;
+    expect(ignoring(climb, setup, from)).not.toBe('round');
+    for (const answer of [roughSlowDown(climb, setup), slowDown(climb, setup)]) {
+      expect(answer.kind).not.toBe('fine');
+      if (answer.kind === 'slow') expect(answer.speed).toBeLessThan(setup.speed);
+    }
+    for (const { id } of SURFACES) {
+      for (const rise of [-0.05, 0, 0.04, 0.07]) {
+        const day = { ...setupFor({ mph: 30, surface: id }), step: mphToMps(5) };
+        const on = tilted(wide, rise);
+        for (const answer of [roughSlowDown(on, day), slowDown(on, day)]) {
+          if (answer.kind === 'fine') expect(ignoring(on, day, on.curve.start - 5.5 * day.speed)).toBe('round');
+        }
+      }
+    }
+  });
+
   it('says it is never too late exactly when nobody needs to slow', () => {
     for (const { id } of SURFACES) {
       for (let mph = 20; mph <= 75; mph += 5) {
