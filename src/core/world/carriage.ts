@@ -16,6 +16,9 @@ export interface Carriage {
   sit(state: Pick<Moving, 'x' | 'y' | 'psi' | 's' | 'n'>, ground: Ground): void;
 }
 
+/** Metres past the edge of the road where the bank beside it gives way to the field. */
+const BANK = [3, 6] as const;
+
 export function makeCarriage(size: CarSize): Carriage {
   const object = new Group();
   object.matrixAutoUpdate = false;
@@ -25,8 +28,8 @@ export function makeCarriage(size: CarSize): Carriage {
   const firm = (ground: Ground, s: number, n: number, x: number, y: number) => {
     const past = pastEdge(ground.path, s, n);
     const top = ground.on(s, n, x, y);
-    // Wheels press half-way into loose snow.
-    return past > 0 ? mix(top, roadHeight(ground.path, s), 0.5 * smoothstep(0, 1, past)) : top;
+    // Wheels press half-way into the loose snow beside the road. Farther out, in a field, they stand on it.
+    return past > 0 ? mix(top, roadHeight(ground.path, s), 0.5 * smoothstep(0, 1, past) * (1 - smoothstep(BANK[0], BANK[1], past))) : top;
   };
 
   const carriage: Carriage = {

@@ -94,11 +94,11 @@ function between(from: Shot, already: number, to: Shot, length: number): Shot {
   };
 }
 
-/** Puts the eye behind and above the car, looking `far` metres ahead of it along `way`. */
-function trail(out: Framing, { at }: Subject, way: number, back: number, up: number, far: number, aim: number): void {
+/** Puts the eye behind and above the car, looking `far` metres ahead of it along `way`. Up a hillside, the shot tilts with it. */
+function trail(out: Framing, { at, grade }: Subject, way: number, back: number, up: number, far: number, aim: number): void {
   const c = Math.cos(way), s = Math.sin(way);
-  out.eye.set(at.x - c * back, at.y + up, at.z + s * back);
-  out.look.set(at.x + c * far, at.y + aim, at.z - s * far);
+  out.eye.set(at.x - c * back, at.y + up - grade * back, at.z + s * back);
+  out.look.set(at.x + c * far, at.y + aim + grade * far, at.z - s * far);
 }
 
 /**

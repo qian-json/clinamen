@@ -177,6 +177,9 @@ export interface Stage {
   dispose(): void;
 }
 
+/** Metres ahead of and behind the car over which the camera reads the slope. */
+const SLOPE = 3;
+
 export function createStage(canvas: HTMLCanvasElement, look: Look, options: StageOptions = {}): Stage {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   // Asking about mistakes makes the page wait for the graphics chip, and the built site has none to find.
@@ -698,6 +701,9 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
       subject.heading = state.psi;
       subject.travel = state.psi + (Math.hypot(state.u, state.v) > 1 ? Math.atan2(state.v, Math.max(state.u, 0.01)) : 0);
       subject.road = headingAt(ground.path, state.s);
+      // The slope under the car, the way it's going, over a car's length or so each way.
+      const [cos, sin] = [Math.cos(subject.travel), Math.sin(subject.travel)];
+      subject.grade = Math.max(-0.7, Math.min(0.7, (ground.at(state.x + cos * SLOPE, state.y + sin * SLOPE, state.s) - ground.at(state.x - cos * SLOPE, state.y - sin * SLOPE, state.s)) / (2 * SLOPE)));
       layMirror(state.s);
       u.uCar.value.set(state.x, carriage.height, -state.y, 1);
       u.uCarDir.value.set(Math.cos(state.psi), -Math.sin(state.psi));

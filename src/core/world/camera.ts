@@ -8,6 +8,8 @@ export interface Subject {
   heading: number;
   travel: number;
   road: number;
+  /** How steeply the ground rises the way it's moving, metres a metre. Roads hardly do, a hillside beside one can. */
+  grade: number;
 }
 
 export interface Framing {
@@ -49,14 +51,16 @@ export interface Obstacles {
 
 const ease = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const follow = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
+/** Metres the camera may climb over ground in the way before it comes closer instead. */
+const CLIMB = 1.2;
 const turn = (from: number, to: number, t: number) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * t;
 
 export function makeView(fov: number, obstacles: () => Obstacles | null, wake: () => void): View {
   const camera = new PerspectiveCamera(fov, 1, 0.15, 6000);
   const framing = (): Framing => ({ eye: new Vector3(0, 2, 8), look: new Vector3(), fov });
   const now = framing(), from = framing(), goal = framing();
-  const subject: Subject = { at: new Vector3(), heading: 0, travel: 0, road: 0 };
-  const smooth: Subject = { at: new Vector3(), heading: 0, travel: 0, road: 0 };
+  const subject: Subject = { at: new Vector3(), heading: 0, travel: 0, road: 0, grade: 0 };
+  const smooth: Subject = { at: new Vector3(), heading: 0, travel: 0, road: 0, grade: 0 };
   let shot: Shot = shots.chase();
   let clock = 0, travelled = 1, duration = 1, fresh = true;
   // What the person has added by dragging.
@@ -91,6 +95,18 @@ export function makeView(fov: number, obstacles: () => Obstacles | null, wake: (
     turns.set(Math.cos(y) * Math.cos(h), Math.sin(h), Math.sin(y) * Math.cos(h)).multiplyScalar(f.inside ? r : r * hand.zoomNow).add(around);
   }
 
+  /** How far the eye has to go up to be above the ground under it and over any hump between it and the subject. */
+  function rise(f: Framing, o: { ground(x: number, z: number): number }): number {
+    let lift = Math.max(0, o.ground(f.eye.x, f.eye.z) + 0.45 - f.eye.y);
+    for (let i = 1; i < 5; i++) {
+      const t = i / 6;
+      const y = MathUtils.lerp(f.eye.y, f.look.y, t);
+      const over = o.ground(MathUtils.lerp(f.eye.x, f.look.x, t), MathUtils.lerp(f.eye.z, f.look.z, t)) + 0.15 - y;
+      lift = Math.max(lift, over / (1 - t));
+    }
+    return lift;
+  }
+
   function stayClear(f: Framing, dt: number) {
     const o = obstacles();
     if (!o) return;
@@ -99,15 +115,15 @@ export function makeView(fov: number, obstacles: () => Obstacles | null, wake: (
     a.sub(f.eye);
     push.lerp(a, fresh ? 1 : follow(6, dt));
     f.eye.add(push);
-    f.eye.y = Math.max(f.eye.y, o.ground(f.eye.x, f.eye.z) + 0.45);
-    if (f.inside) return;
-    // Rise over any hump between the camera and the subject.
-    let lift = 0;
-    for (let i = 1; i < 5; i++) {
-      const t = i / 6;
-      const y = MathUtils.lerp(f.eye.y, f.look.y, t);
-      const over = o.ground(MathUtils.lerp(f.eye.x, f.look.x, t), MathUtils.lerp(f.eye.z, f.look.z, t)) + 0.15 - y;
-      lift = Math.max(lift, over / (1 - t));
+    if (f.inside) {
+      f.eye.y = Math.max(f.eye.y, o.ground(f.eye.x, f.eye.z) + 0.45);
+      return;
+    }
+    // A hill behind: the camera comes in closer before it climbs, so it never ends up looking straight down.
+    let lift = rise(f, o);
+    for (let k = 0; lift > CLIMB && k < 6; k++) {
+      f.eye.lerp(f.look, 0.12);
+      lift = rise(f, o);
     }
     f.eye.y += lift;
   }
@@ -184,6 +200,7 @@ export function makeView(fov: number, obstacles: () => Obstacles | null, wake: (
       smooth.heading = turn(smooth.heading, subject.heading, k);
       smooth.travel = turn(smooth.travel, subject.travel, slow);
       smooth.road = turn(smooth.road, subject.road, slow);
+      smooth.grade += (subject.grade - smooth.grade) * slow;
 
       clock += dt;
       goal.fov = fov;
