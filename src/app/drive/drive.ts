@@ -164,7 +164,7 @@ export function createDrive(options: DriveOptions): Drive {
     const start = from ?? startState(road, { ...setup, speed: 0 }, Math.max(0, free.road.from - RUN_UP));
     if (freeRide) made += freeRide.made;
     ahead.textContent = '';
-    ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand);
+    ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand, (s) => free?.fine(s) ?? Infinity);
     course = free.course;
     say(null);
     place.stage.freeze(true);

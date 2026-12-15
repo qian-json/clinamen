@@ -36,13 +36,14 @@ const KEPT = 20;
 
 const between = (low: number, high: number, x: number) => Math.max(0, Math.min(1, (x - low) / (high - low)));
 
-export function startFreeRide(first: Road, setup0: Setup, start: CarState, curves: () => readonly Counted[], leftHand: boolean): FreeRide {
+/** `fine` is how fast it's fine to be going, m/s, at a distance along the road. */
+export function startFreeRide(first: Road, setup0: Setup, start: CarState, curves: () => readonly Counted[], leftHand: boolean, fine: (s: number) => number = () => Infinity): FreeRide {
   let road = first, setup = setup0, machine = machineFor(setup.car, setup.surface);
   let player: Player = takeWheel(road, start, setup);
   const shown: CarState = { ...start }, ask: Ask = { steer: 0, brake: 0, gas: 0 };
   let started = false, outcome: Ride['outcome'] = 'driving', made = 0, turning = 0, steeredOff = false;
   /** When this run began, and when a wheel last went over the edge while it's still over. */
-  let runFrom = start.t, outAt: number | null = null, steered = -Infinity;
+  let runFrom = start.t, outAt: number | null = null;
   /** The curve being driven now, so it counts once. */
   let inCurve: Counted | null = null;
 
@@ -55,7 +56,6 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
   function follow(pull: Pull): void {
     const now = car(), u = Math.max(0, now.u);
     const most = Math.min(0.45, 0.032 + 0.14 * setup.grip + (CAR.wheelbase * setup.grip * G) / Math.max(9, u * u));
-    if (Math.abs(pull.x) > 0.3) steered = now.t;
     const past = between(1, 1.15, Math.hypot(pull.x, pull.y));
     ask.steer = -pull.x * most;
     const brake = Math.max(0, pull.y - 0.06) / 0.94, gas = Math.max(0, -pull.y - 0.06) / 0.94;
@@ -77,7 +77,8 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
     const sideways = speed > MOVING && Math.abs(Math.atan2(now.v, now.u)) > SPIN;
     if ((past > OFF && speed > MOVING) || sideways || player.ending === 'spun') {
       outcome = 'lost';
-      steeredOff = now.t - steered < 2 && !sideways;
+      // At a speed that was fine there, it was the steering, or the lack of it.
+      steeredOff = !sideways && speed < 1.1 * fine(now.s) + 0.5;
       return;
     }
     const curve = curves().find((one) => now.s > one.start && now.s < one.end + 10) ?? null;

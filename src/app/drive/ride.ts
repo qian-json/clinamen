@@ -138,7 +138,8 @@ export function startRide(course: Course, watch: boolean): Ride {
     if (Math.abs(car.n) > lane / 2 || drift > 0.6) {
       outcome = 'lost';
       const inTime = slow.kind !== 'slow' || car.s < slow.tooLate, calmly = slow.kind !== 'unsure' && car.u < 1.1 * allowed(car.s) + 0.5;
-      steeredOff = time - steered < RECENT && (calmly || (inTime && turning(0.5) < BUSY));
+      // At a speed that was fine there it was the steering, even when that was never turning the wheel at all.
+      steeredOff = calmly || (time - steered < RECENT && inTime && turning(0.5) < BUSY);
     } else if (player.over) outcome = car.s > curve.end ? 'made' : 'stopped';
     else {
       const past = car.s > curve.end + 4;

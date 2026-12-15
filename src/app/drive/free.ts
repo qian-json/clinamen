@@ -31,6 +31,8 @@ export interface Free {
   marks(s: number, again?: boolean, built?: number): Mark[] | null;
   /** The most anyone should be doing here, m/s, by the curve ahead. */
   most(s: number): number;
+  /** The same, and through the curve too: faster than this, leaving the road was the speed's doing. */
+  fine(s: number): number;
   /** The long road with the curve nearest to `s` as its curve, for working out a crash there. */
   crashAt(s: number): Course;
   /** The same road the other way. False on a one-way road. */
@@ -109,6 +111,14 @@ export function createFree(first: FreeRoad, choice: Choice, surface: SurfaceId, 
       for (const curve of ahead) {
         const answer = answers.get(curve);
         if (answer?.slow.kind === 'slow' && s > curve.onLong(answer.slow.start) && s < curve.start) most = Math.min(most, answer.most(s));
+      }
+      return most;
+    },
+    fine(s) {
+      let most = Infinity;
+      // Every curve with an answer, because the one they're in is no longer ahead.
+      for (const [curve, answer] of answers) {
+        if (answer?.slow.kind === 'slow' && s > curve.onLong(answer.slow.start) && s < curve.end + 10) most = Math.min(most, answer.most(Math.min(s, curve.end)));
       }
       return most;
     },
