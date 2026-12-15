@@ -198,7 +198,7 @@ export function createDrive(options: DriveOptions): Drive {
     if (freeRide!.turning >= 1 && !turned) return turnAround();
     if (freeRide!.atEnd && state.u < 0.3 && !line.textContent) say('End of the road.');
     // Standing still, the way to turn around shows where the sign distance goes.
-    if (free!.road.back && state.u < 0.3 && freeRide!.started) ahead.textContent = 'Hold ← or → to turn around';
+    if (free!.road.back && state.u < 0.3 && freeRide!.started) ahead.textContent = matchMedia('(pointer: coarse)').matches ? 'Hold your thumb to one side to turn around' : 'Hold ← or → to turn around';
     else if (ahead.textContent) ahead.textContent = '';
     if (freeRide!.outcome !== 'lost') return;
     control.stop();
