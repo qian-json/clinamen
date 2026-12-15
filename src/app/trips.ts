@@ -299,7 +299,7 @@ export function createTrips(options: TripOptions): Trips {
       const { curve } = one;
       // Each page in the history has its own speed, road, car and tyres. The curve is the one that's already here.
       const { driving, free } = page();
-      want = { place: driving ? 'drive' : 'table', visit: { ...(said ?? one.visit), curve, name: curve.name, place: curve.place, free: !!driving && !!free } };
+      want = { place: driving ? 'drive' : 'table', visit: { ...(said ?? one.visit), curve, name: curve.name, place: curve.place || one.visit.place || said?.place, free: !!driving && !!free } };
       if (want.place === 'table' && switched?.curve === curve) {
         want.visit.surface = switched.surface;
         history.replaceState(page(), '', addressOf(want));

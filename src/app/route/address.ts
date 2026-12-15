@@ -4,6 +4,7 @@
  */
 import type { OwnCar } from '../../core/cars';
 import { addHeights, builtInCurve, decodeShare, encodeShare, type RealCurve } from '../../core/road';
+import { tidyName } from '../../core/road/share';
 import { gripOn, kmhToMps, mphToMps, mpsToKmh, mpsToMph, SURFACES } from '../../core/sim';
 import { settleRoad } from '../drive/course';
 import type { TableVisit } from '../table/table';
@@ -30,9 +31,14 @@ export async function keepHills(curve: RealCurve): Promise<void> {
   if (heights) hills.set(curve, heights);
 }
 
-export function writeAddress({ curve, name, speed, surface, car, tyres }: TableVisit): string {
+/** The longest place a link carries, in letters. */
+const LONGEST_PLACE = 80;
+
+export function writeAddress({ curve, name, place, speed, surface, car, tyres }: TableVisit): string {
   const code = encodeShare({ road: { ...curve, name, heights: curve.heights ?? hills.get(curve) }, speed, grip: gripOn(surface, tyres) });
   const rest = new URLSearchParams({ road: surface, tires: tyres, car: writeCar(car) });
+  // The county and state under the name, which the curve's own code doesn't hold.
+  if (place) rest.set('in', tidyName(place, LONGEST_PLACE));
   return `#${code}&${rest}`;
 }
 
@@ -50,7 +56,7 @@ export function readAddress(hash: string, fallback: Pick<TableVisit, 'car' | 'ty
   if (!shared || !curve) return null;
   const said = new URLSearchParams(rest.join('&'));
   return {
-    curve, name: curve.name, place: curve.place, speed: wholeSpeed(shared.speed),
+    curve, name: curve.name, place: curve.place || tidyName(said.get('in') ?? '', LONGEST_PLACE), speed: wholeSpeed(shared.speed),
     surface: aSurface(said.get('road')) ?? [...SURFACES].sort((a, b) => Math.abs(a.grip - shared.grip) - Math.abs(b.grip - shared.grip))[0].id,
     car: readCar(said.get('car')) ?? fallback.car, tyres: aTyre(said.get('tires')) ?? fallback.tyres,
   };
