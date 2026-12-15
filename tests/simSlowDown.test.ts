@@ -3,7 +3,7 @@ import { STARTERS } from '../src/core/cars';
 import { builtInCurves } from '../src/core/road/builtIn';
 import { toRoad } from '../src/core/road/realCurve';
 import { startState } from '../src/core/sim/drive';
-import { carefulDriver, driveWith, type Driver } from '../src/core/sim/driver';
+import { carefulDriver, driveWith, ordinaryDriver, type Driver } from '../src/core/sim/driver';
 import { paceFor, sensibleDriver } from '../src/core/sim/goodRun';
 import { extendBack, makeCurve } from '../src/core/sim/road';
 import { ignoring, roughSlowDown, slowDown } from '../src/core/sim/slowDown';
@@ -225,6 +225,26 @@ describe('where to start slowing down', () => {
     expect(mpsToMph(slow(slowDown(dragon, { ...setupFor({ surface: 'ice' }), step })).speed)).toBeCloseTo(10, 6);
     const tight = slowDown(curveOf(12), { ...setupFor({ mph: 20, surface: 'ice' }), step });
     expect(mpsToMph(slow(tight).speed)).toBeCloseTo(5, 6);
+  });
+
+  it('on a winding road it is too late before a bend on the way throws them off, never after', () => {
+    // A tight bend, then enough road for someone who was set down after it to still stop for ours.
+    const winding = joined(makeCurve({ radius: 35, angleDeg: 70, lead: 500, left: false, runout: 110 }), makeCurve({ radius: 70, angleDeg: 60, lead: 0, left: true }));
+    const climbing = { ...winding, z: winding.z.map((_, i) => 0.06 * i) };
+    for (const on of [winding, climbing]) {
+      for (const surface of ['dry', 'rain', 'snow'] as const) {
+        const setup = { ...setupFor({ mph: 50, surface }), step: mphToMps(5) };
+        for (const answer of [slow(roughSlowDown(on, setup)), slow(slowDown(on, setup))]) {
+          const holds = driveWith(on, startState(on, setup, answer.start - 60), setup, ordinaryDriver);
+          const off = holds.data[Math.round(holds.leftLaneAt! / holds.dt) * STRIDE + F.s];
+          expect(off).toBeLessThan(600);
+          expect(answer.tooLate).toBeLessThan(off);
+          expect(answer.tooLate).toBeGreaterThanOrEqual(answer.start);
+        }
+        const { tooLate, start, bend } = slow(slowDown(on, setup));
+        expect(makesIt(on, setup, lateAndHard(Math.max(start, tooLate - 12), bend!.speed, setup.grip), start - 60)).toBe(true);
+      }
+    }
   });
 
   it('says it is never too late exactly when nobody needs to slow', () => {

@@ -52,7 +52,8 @@ interface Formula {
 
 const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_CARE): Formula {
+function formulaFor(real: Road, setup: Setup, machine: Machine, care = USUAL_CARE): Formula {
+  const track = trackOf(withoutClimbs(real));
   const { speed } = setup;
   const { start } = track.road.curve;
   const { like, most: allowed } = curveSpeed(track, setup);
@@ -92,7 +93,8 @@ function formulaFor(track: Track, setup: Setup, machine: Machine, care = USUAL_C
   const by = normal.at - READY * curve * part < bad.at - ready ? normal : bad;
   const from = Math.min(normal.at - READY * curve * part, bad.at - ready) - late;
   const bend: EarlierBend | null = by.because === null ? null : bendBehind(track, limitsBefore(track, setup, curve, care.bends, 0), by.because, most[by.because], speed);
-  const tooLate = holdsOn(track.road, setup, from) ? start : Math.max(from, lastStamp(track, setup, machine, curve));
+  const off = goesOff(real, setup, from);
+  const tooLate = off === Infinity ? start : Math.max(from, Math.min(lastStamp(track, setup, machine, curve, from), off, start - LEAST));
   const target = bend?.start ?? start;
   // The rest of the way is for a worse day. On a dry road comfort asks for the most, and there's no rest.
   const braking = bend ? roomToSlow(track, target, speed, bend.speed, easily(setup, machine)) : start - normal.at + READY * curve * part;
@@ -144,32 +146,56 @@ function atLeastTen(road: Road, setup: Setup, sign: number): boolean {
 }
 const TEN = mphToMps(10);
 
-/** About where stamping on the brake stops working, on a normal day. */
-function lastStamp(track: Track, setup: Setup, machine: Machine, curve: number): number {
+/**
+ * About where stamping on the brake stops working, on a normal day. Someone who holds their speed from `from` on has to
+ * get through every bend before that spot as well.
+ */
+function lastStamp(track: Track, setup: Setup, machine: Machine, curve: number, from: number): number {
   const { speed, grip } = setup;
+  const { road } = track;
+  const { start } = road.curve;
+  const first = nearestIndex(road, start);
   // Someone this late uses nearly all the grip in an earlier bend, not the share a sensible driver would.
-  const stamped = slowFrom(track, limitsBefore(track, { ...setup, step: undefined, grip: 1.3 * grip }, curve), speed, hard(grip, machine));
+  const most = road.kappa.map((bend, i) => (i >= first ? curve * curve : i * road.ds < from ? Infinity : (NEARLY_ALL * grip * G) / Math.max(1e-6, Math.abs(bend))));
+  const stamped = slowFrom(track, most, speed, hard(grip, machine), Math.max(0, start - from));
   if (!stamped) return -Infinity;
-  return Math.min(track.road.curve.start, stamped.at - pedalRoom(speed) + (stamped.because === null ? straightOn(track, machine) : 0));
+  return Math.min(start, stamped.at - pedalRoom(speed) + (stamped.because === null ? straightOn(track, machine) : 0));
 }
+const NEARLY_ALL = 0.9;
+/** The curve's own start says there's no need to slow. When there is, it's at least this much sooner, metres. */
+const LEAST = 3;
 
 /**
- * Would they stay in their lane without slowing at all? It's only worth driving when the curve leaves any doubt, so this
- * stays quick enough for the instant answer.
+ * Where a car that holds its speed first goes off, in metres along the road, or Infinity when it stays in its lane to the
+ * end of the curve. A climb takes grip that a bend needs, so that's tried with the climbs and without. It sets off where a real drive with its sign at `from` does. It's only worth driving
+ * when a bend leaves any doubt, so this stays quick enough for the instant answer.
  */
-function holdsOn(road: Road, setup: Setup, start: number): boolean {
-  if (setup.speed ** 2 > 1.1 * setup.grip * G * road.curve.radius) return false;
-  let sharpest = 0;
-  const first = nearestIndex(road, start - CALM * setup.speed);
-  for (let i = first; i <= nearestIndex(road, road.curve.end); i++) sharpest = Math.max(sharpest, Math.abs(road.kappa[i]));
-  if (setup.speed ** 2 * sharpest < 0.65 * setup.grip * G) return true;
-  return ignoring(road, setup, start - CALM * setup.speed) === 'round';
+function goesOff(road: Road, setup: Setup, from: number): number {
+  const track = trackOf(road);
+  const { start, end, radius } = road.curve;
+  const sure = (first: number, last: number): boolean => {
+    for (let i = nearestIndex(road, first); i <= nearestIndex(road, last); i++) {
+      if (setup.speed ** 2 * Math.abs(road.kappa[i]) + G * Math.abs(gradeAt(track, i * road.ds)) > SURELY * setup.grip * G) return false;
+    }
+    return true;
+  };
+  const begin = setsOff(road, setup, from);
+  if (sure(begin, start)) {
+    if (sure(start, end)) return Infinity;
+    if (setup.speed ** 2 > 1.1 * setup.grip * G * radius) return start;
+  }
+  const plain = withoutClimbs(road);
+  const off = holdsSpeed(road, setup, begin).off;
+  return plain === road ? off : Math.min(off, holdsSpeed(plain, setup, begin).off);
 }
+
+/** Share of the grip that holds a lane without a try. On loose gravel a car can run wide from about half. */
+const SURELY = 0.45;
 
 /** The answer by formula alone, in well under a millisecond, for while a knob turns. */
 export function roughSlowDown(road: Road, setup: Setup): SlowDown {
   const byFormula = (asked: Setup): SlowDown =>
-    formulaFor(trackOf(withoutClimbs(road)), asked, machineFor(setup.car, setup.surface)).answer;
+    formulaFor(road, asked, machineFor(setup.car, setup.surface)).answer;
   const answer = byFormula(setup);
   if (answer.kind !== 'unsure') return answer;
   const worksAt = slowerSpeeds(setup).find((speed) => byFormula({ ...setup, speed }).kind !== 'unsure') ?? null;
@@ -233,7 +259,7 @@ function* planned(short: Road, setup: Setup): Generator<void, SlowDown, void> {
   let slower = 0;
 
   for (let tries = 0; tries < TRIES; tries++) {
-    const formula = formulaFor(trackOf(withoutClimbs(short)), setup, machine, care);
+    const formula = formulaFor(short, setup, machine, care);
     const { answer } = formula;
     first ??= answer;
     if (answer.kind === 'unsure') return answer;
@@ -283,7 +309,7 @@ function* planned(short: Road, setup: Setup): Generator<void, SlowDown, void> {
     }
     if (moved.kind === 'fine') return answer;
     yield;
-    const { most } = extra === 0 ? formula : formulaFor(trackOf(road), setup, machine, care);
+    const { most } = extra === 0 ? formula : formulaFor(road, setup, machine, care);
     const aim = lowestAhead(most, nearestIndex(road, road.curve.start - READY * formula.arrive), formula.arrive);
     const stamps = (day: Setup) => (spot: number): boolean => drives(road, day, stampsAt(spot, aim, day, machine), spot - setup.speed, day === bad ? ELBOW : 0) === null;
     if (!stamps(bad)(moved.start + formula.late)) {
@@ -294,8 +320,13 @@ function* planned(short: Road, setup: Setup): Generator<void, SlowDown, void> {
       if (stamped % 5 === 0) care.lower++;
       continue;
     }
-    const never = answer.kind === 'slow' && answer.tooLate === short.curve.start && holdsOn(road, setup, moved.start);
-    const tooLate = never ? road.curve.start : yield* lastThat(stamps(setup), moved.tooLate, road.curve.start, moved.start);
+    const off = goesOff(real, setup, moved.start);
+    if (off === Infinity) return moveSpots({ ...moved, tooLate: road.curve.start }, -extra);
+    // All the way from where they'd set off, so a bend they can't take at this speed counts, wherever the spot is.
+    const makesIt = (spot: number): boolean =>
+      grounds.every((on) => drives(on, setup, stampsAt(spot, aim, setup, machine), setsOff(on, setup, moved.start)) === null);
+    const latest = Math.max(moved.start, Math.min(off, road.curve.start - LEAST));
+    const tooLate = yield* lastThat(makesIt, Math.min(moved.tooLate, latest), latest, moved.start);
     return moveSpots({ ...moved, tooLate }, -extra);
   }
   return { ...UNSURE, speed: first!.speed, why: trouble === 'late' ? 'tooSlippery' : 'notFound' };
@@ -372,24 +403,34 @@ const stampsAt = (spot: number, aim: Float64Array, day: Setup, machine: Machine)
 
 /** Seconds before the curve where someone who ignores the sign sets off, when nobody says where. */
 const SETS_OFF = 5.5;
+/** A real drive begins there too, or this many seconds before the sign when that's sooner. */
+const BEFORE_SIGN = 3;
+const setsOff = ({ curve }: Road, { speed }: Setup, sign: number): number => Math.max(0, Math.min(sign - BEFORE_SIGN * speed, curve.start - SETS_OFF * speed));
+/** Closer to the line than this, metres, and setting off a moment sooner can end another way. */
+const GRAZE = 0.1;
 
 /**
  * What becomes of someone who holds this speed and never slows down on purpose, from a spot on the road to the end of its
  * curve. They're the ordinary driver: they steer, and only when it goes wrong do they grab more wheel and the brake. On
  * the same road and speed as a real drive, it says how that drive would have ended on another surface.
  */
-export function ignoring(road: Road, setup: Setup, from = road.curve.start - SETS_OFF * setup.speed): Ending {
+export const ignoring = (road: Road, setup: Setup, from = road.curve.start - SETS_OFF * setup.speed): Ending => holdsSpeed(road, setup, from).ending;
+
+/** The same, with the spot where a wheel first came within GRAZE of going over the line. Infinity when none did. */
+function holdsSpeed(road: Road, setup: Setup, from: number): { ending: Ending; off: number } {
   const machine = machineFor(setup.car, setup.surface);
   const ride = new Ride(trackOf(road), startState(road, setup, Math.max(0, from)), setup.grip, DT, machine);
   const hands = ordinaryDriver(road, setup.speed, setup.car);
   const ask: Ask = { steer: ride.c[F.steer], brake: 0, gas: 0 };
   const end = storyEnds(road);
+  let off = Infinity;
   for (let time = 0; !ride.stopped && ride.c[F.s] < end && time < LONGEST; time += DT) {
     hands(ride.c, ride.chi, time, DT, ask);
     ride.move(ask);
-    if (ride.spun || Math.abs(ride.c[F.n]) > laneAt(road, ride.c[F.s]) / 2) return 'crash';
+    if (off === Infinity && (ride.over > -GRAZE || ride.spun)) off = ride.c[F.s];
+    if (ride.spun || Math.abs(ride.c[F.n]) > laneAt(road, ride.c[F.s]) / 2) return { ending: 'crash', off: Math.min(off, ride.c[F.s]) };
   }
-  return ride.leftLaneAt === null ? 'round' : 'wide';
+  return { ending: ride.leftLaneAt === null ? 'round' : 'wide', off };
 }
 
 /** Where a drive went wrong: in an earlier bend, getting to the curve too fast, or in the curve itself. */
