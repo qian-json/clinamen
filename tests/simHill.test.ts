@@ -128,6 +128,26 @@ describe('hills', () => {
     expect(coast(0.08)).toBeLessThan(coast(0) - 2);
   });
 
+  it('off the road the field\'s own slope pulls, and on the road it does not', () => {
+    // Creeping straight across the road to the left, with a bank there that climbs 150% the same way.
+    const facing = (n: number) => {
+      const at = startState(straight, { speed: 0, grip: 0.8 }, 200);
+      const player = takeWheel(straight, { ...at, y: at.y + n, n, psi: at.psi + Math.PI / 2, u: 1, gas: 0 }, { speed: 0, grip: 0.8 });
+      const left = { x: -Math.sin(at.psi) * 1.5, y: Math.cos(at.psi) * 1.5 };
+      for (let i = 0; i < 60; i++) {
+        player.field = left;
+        player.drive({ steer: 0, brake: 0, gas: 0 }, 1 / 60);
+      }
+      return player.state;
+    };
+    // Deep in the field it rolls back down, nose still up the bank.
+    expect(facing(12).u).toBeLessThan(-3);
+    expect(facing(12).n).toBeLessThan(11);
+    // On the paving the road decides, and the road is flat: it carries on a little and stops.
+    expect(facing(0).u).toBeGreaterThanOrEqual(0);
+    expect(facing(0).n).toBeGreaterThan(0);
+  });
+
   it('a car that stops on a hill stays stopped and is saved', () => {
     const road = tilted(curve, -0.06);
     const chance = findWayOut(road, startState(road, { speed: 9, grip: 0.2 }), { speed: 9, grip: 0.2 });

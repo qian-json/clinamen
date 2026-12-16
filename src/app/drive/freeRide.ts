@@ -2,7 +2,7 @@
  * The car in free drive: a long road, any speed, as long as you like. Gas is gas, the brake is a pedal, the wheel is yours
  * and time runs as it really does. It only ends when the car leaves the road for good, and even then you get it back.
  */
-import { CAR, G, laneAt, machineFor, overLine, takeWheel, type Ask, type CarState, type Player, type Road, type Setup } from '../../core/sim';
+import { CAR, G, laneAt, type Field, machineFor, overLine, takeWheel, type Ask, type CarState, type Player, type Road, type Setup } from '../../core/sim';
 import type { Pull } from './control';
 import { paveAcross, pavedOn, pointOn } from './path';
 import { bendAhead, spareBrake, spareGas, wheelRange } from './wheel';
@@ -41,8 +41,22 @@ const KEPT = 20;
 
 const between = (low: number, high: number, x: number) => Math.max(0, Math.min(1, (x - low) / (high - low)));
 
-/** `fine` is how fast it's fine to be going, m/s, at a distance along the road. */
-export function startFreeRide(first: Road, setup0: Setup, start: CarState, curves: () => readonly Counted[], leftHand: boolean, fine: (s: number) => number = () => Infinity): FreeRide {
+/** Metres either side of the car where the ground's slope is measured: wide enough to skip over clods and ruts. */
+const SPAN = 1.5;
+
+/**
+ * `fine` is how fast it's fine to be going, m/s, at a distance along the road. `ground` is the height of the land at a
+ * point, given the distance along the road it's near, so off the road the car feels the hills it drives on.
+ */
+export function startFreeRide(
+  first: Road,
+  setup0: Setup,
+  start: CarState,
+  curves: () => readonly Counted[],
+  leftHand: boolean,
+  fine: (s: number) => number = () => Infinity,
+  ground?: (x: number, y: number, near: number) => number,
+): FreeRide {
   let road = first, setup = setup0, machine = machineFor(setup.car, setup.surface);
   let player: Player = takeWheel(paveAcross(road, leftHand), start, setup);
   const shown: CarState = { ...start }, ask: Ask = { steer: 0, brake: 0, gas: 0 };
@@ -51,6 +65,16 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
   let runFrom = start.t, outAt: number | null = null;
   /** The curve being driven now, so it counts once. */
   let inCurve: Counted | null = null;
+
+  const field: Field = { x: 0, y: 0 };
+  /** The slope of the field under the car, once it's near the edge of the paving. Nearer the middle the road's own hill is enough. */
+  const slope = (): Field | null => {
+    const now = car(), paved = pavedOn(road, leftHand, now.s);
+    if (!ground || (now.n < paved.left - 1 && now.n > paved.right + 1)) return null;
+    field.x = (ground(now.x + SPAN, now.y, now.s) - ground(now.x - SPAN, now.y, now.s)) / (2 * SPAN);
+    field.y = (ground(now.x, now.y + SPAN, now.s) - ground(now.x, now.y - SPAN, now.s)) / (2 * SPAN);
+    return field;
+  };
 
   const car = () => player.state, atEnd = () => car().s > road.n * road.ds - END;
   const restart = (from: CarState) => {
@@ -144,6 +168,7 @@ export function startFreeRide(first: Road, setup0: Setup, start: CarState, curve
         if (player.over && ask.gas > 0 && !atEnd()) restart({ ...car(), u: Math.max(0.5, car().u) });
         if (atEnd() && car().u > 0.3) ask.brake = 1;
       }
+      player.field = slope();
       player.drive(ask, seconds * freeze);
       Object.assign(shown, car());
       if (outcome === 'driving') judge();

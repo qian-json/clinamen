@@ -1,5 +1,5 @@
 import { DT, unpackState } from './car';
-import { FRAME_STEPS, Ride, type Ask } from './drive';
+import { FRAME_STEPS, Ride, type Ask, type Field } from './drive';
 import { machineFor } from './machine';
 import { trackOf } from './track';
 import { F, STRIDE, type CarState, type Drive, type Road, type Setup } from './types';
@@ -21,6 +21,8 @@ export interface Player {
   drive(ask: Ask, seconds: number): void;
   /** Everything so far, to draw as a trail or play back. */
   record(): Drive;
+  /** How the field slopes under the car, for when it goes off the paving. Set it as the car moves; null means flat as the road. */
+  field: Field | null;
 }
 
 /** Take the wheel from any moment. Same car and same rules as every other drive, at the same time step. */
@@ -76,6 +78,12 @@ export function takeWheel(road: Road, start: CarState, setup: Setup): Player {
       }
       unpackState(ride.c, state);
       state.t = start.t + ride.steps * DT;
+    },
+    get field() {
+      return ride.field;
+    },
+    set field(slope) {
+      ride.field = slope;
     },
     record: () => ({
       dt: FRAME_STEPS * DT,

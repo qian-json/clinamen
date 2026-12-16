@@ -212,7 +212,7 @@ export function createDrive(options: DriveOptions): Drive {
     const start = from ?? startState(road, { ...setup, speed: 0 }, Math.max(0, free.road.from - RUN_UP));
     if (freeRide) made += freeRide.made;
     ahead.textContent = '';
-    ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand, (s) => free?.fine(s) ?? Infinity);
+    ride = freeRide = startFreeRide(road, setup, start, () => free?.road.curves ?? [], leftHand, (s) => free?.fine(s) ?? Infinity, (x, y, near) => place?.stage.heightAt(x, y, near) ?? 0);
     freeRide.judging = crashSwitch.checked;
     [offSince, offering] = [0, false];
     element.classList.add('free');
