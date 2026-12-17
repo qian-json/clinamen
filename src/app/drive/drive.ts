@@ -376,7 +376,8 @@ export function createDrive(options: DriveOptions): Drive {
   function signAhead(s: number): void {
     const { slow, from } = course!, left = slow.kind === 'slow' ? slow.start - s : -1;
     // A long way from the sign starts past it, and says so until the car moves.
-    const text = left > 0 ? `Sign in ${distance(left)}` : left < 0 && from > slow.start! && !ride?.started ? `Sign ${distance(-left)} back` : '';
+    // Once it rounds to nothing the car is at the sign, which says so itself.
+    const text = left > 0 ? (distance(left) === distance(0) ? '' : `Sign in ${distance(left)}`) : left < 0 && from > slow.start! && !ride?.started ? `Sign ${distance(-left)} back` : '';
     if (ahead.textContent !== text) ahead.textContent = text;
   }
 
