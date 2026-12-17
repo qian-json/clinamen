@@ -17,7 +17,7 @@
 .how h2 + p { margin-bottom: var(--s4); font-size: var(--t-lead); font-weight: 650; line-height: 1.4; }
 /* The one thing nobody should miss, on a warning plate. */
 .how-model { position: relative; margin: var(--s5) 0 var(--s5); padding: 14px var(--s4) 10px 56px; border-radius: var(--r-plate); background: var(--yellow); box-shadow: inset 0 0 0 2px var(--yellow), inset 0 0 0 4px var(--ink); font-weight: 760; line-height: 1.4; }
-.how-model::before { content: "!" / ""; position: absolute; left: 14px; top: 50%; width: 30px; height: 30px; margin-top: -15px; display: grid; place-items: center; padding-top: 3px; color: var(--yellow); background: var(--ink); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); font-weight: 900; font-size: 16px; line-height: 1; }
+.how-model::before { content: "!"; content: "!" / ""; position: absolute; left: 14px; top: 50%; width: 30px; height: 30px; margin-top: -15px; display: grid; place-items: center; padding-top: 3px; color: var(--yellow); background: var(--ink); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); font-weight: 900; font-size: 16px; line-height: 1; }
 /* Where your data goes: fine print, but still set to be read. */
 .how-model + p { color: var(--ink-soft); font-size: var(--t-small); line-height: 1.5; }
 .how .link { min-height: 44px; }
