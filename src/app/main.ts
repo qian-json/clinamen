@@ -15,7 +15,8 @@ import { createLandMap, TILT, type Room } from './map/landMap';
 import { bendsAlong, bendsAround } from './route/around';
 import { createFullCheck, isSure } from './route/fullCheck';
 import { roadsWithCurves } from './route/nearby';
-import { createSpotFinder, NOWHERE, ranked, realCurve, spotFor, type Bend, type Spot } from './route/spots';
+import { createLessons, onward, placeOn, stepAlong, worth } from './route/lesson';
+import { createSpotFinder, ranked, realCurve, spotFor, type Bend, type Spot } from './route/spots';
 import { isUnpaved } from './route/unpaved';
 import { weatherAt, WEATHER_CREDIT, type Weather } from './route/weather';
 import { gap, type WholeRoad } from './route/wholeRoad';
@@ -83,7 +84,7 @@ const cloud = el('div', { class: 'cloud', 'aria-hidden': 'true' }, el('i'));
 const air = createAir();
 const foot = el('footer', 'foot', createCredits());
 const howLink = button('How we know', 'link how-link', () => how.open());
-const headline = el('h1', '', 'See where to slow down');
+const headline = el('h1', '', 'Learn your roads first');
 // Straight onto the road of the curve that matters most, to drive it as you like.
 const freeDrive = button('Free drive', 'plate map-free', () => {
   const [first] = ranked(spots, map.season);
@@ -147,16 +148,23 @@ const trips = createTrips({
     says = line;
     entitle();
   },
+  // On along the same road, the way you'd drive it, then on to the other roads.
   after(curve) {
-    const here = spots.find((spot) => realCurve(spot) === curve);
+    const here = spotAt(curve);
     if (here && !passed.includes(here.curve)) passed.push(here.curve);
-    const left = ranked(spots, map.season).filter((spot) => !passed.includes(spot.curve));
-    for (const spot of left) {
-      const next = paced ? spotFor(spot, choices, (at) => map.groundAt(at), choices.speed) : spot;
-      // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps, or where the table has no answer.
-      if (next.back[map.season] && next.back[map.season] !== NOWHERE && isSure(next, map.season, choices)) return next;
-    }
-    return null;
+    // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps, or where the table has no answer.
+    return onward(lessons.with(spots, here, choices), here ?? null, map.season, passed, (spot) => {
+      const next = atTheirSpeed(spot);
+      return worth(next, map.season) && isSure(next, map.season, choices) ? next : null;
+    });
+  },
+  onRoad(curve) {
+    const here = spotAt(curve);
+    return here ? placeOn(lessons.with(spots, here, choices), here, map.season) : null;
+  },
+  step(curve, by) {
+    const here = spotAt(curve), next = here && stepAlong(lessons.with(spots, here, choices), here, map.season, by);
+    return next ? atTheirSpeed(next) : null;
   },
   onLast: () => search.say('That’s every curve here. Try another road.'),
   onAway(away) {
@@ -191,6 +199,18 @@ const trips = createTrips({
   },
   onTrouble: tell,
 });
+/** The rest of an open curve's road, the way round it's driven, for going along it curve by curve. */
+const lessons = createLessons((at) => map.groundAt(at), () => trips.retell());
+/** The map's answer for a curve that's open, also for one a link brought, once its road is on the map. */
+function spotAt(curve: RealCurve): Spot | undefined {
+  const all = lessons.with(spots, undefined, choices);
+  return all.find((spot) => realCurve(spot) === curve) ?? (curve.at ? all.find((spot) => {
+    const real = realCurve(spot);
+    return real.left === curve.left && !!real.at && gap(real.at, curve.at!) < 20;
+  }) : undefined);
+}
+/** At the speed they set on the board, once they have. */
+const atTheirSpeed = (spot: Spot): Spot => (paced ? spotFor(spot, choices, (at) => map.groundAt(at), choices.speed) : spot);
 let [asking, telling] = [0, 0];
 /** A second message gets its own few seconds, not what was left of the first one's. */
 function tell(message: string): void {
@@ -310,6 +330,8 @@ function check(): void {
   fullCheck.look(spots, map.season, { ...choices }, mark);
 }
 function mark(): void {
+  // A curve that's open says where it is on its road, and that can change with the answers.
+  trips.retell();
   if (!landed) return;
   map.mark(spots);
   hint();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { lineFor, partsOf, plateFor } from '../src/app/table/words';
+import { lineFor, partsOf, plateFor, roadWords } from '../src/app/table/words';
 import { distance, units } from '../src/app/units';
 import { mphToMps, type SlowDown } from '../src/core/sim';
 
@@ -44,5 +44,13 @@ describe('the line on the table', () => {
         expect(partsOf(scaled, back).reduce((sum, { feet }) => sum + value(feet), 0)).toBe(value(distance(back)));
       }
     }
+  });
+});
+
+describe('where a curve is on its road', () => {
+  it('counts the curves to slow down for, and only those', () => {
+    expect(roadWords({ at: 3, of: 11 })).toBe('Curve 3 of 11');
+    expect(roadWords({ at: 0, of: 11 })).toBe('11 curves');
+    expect(roadWords({ at: 0, of: 1 })).toBe('1 curve');
   });
 });

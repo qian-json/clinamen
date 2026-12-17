@@ -19,7 +19,8 @@ import { createModel } from './model/model';
 import { reliefAt } from './model/relief';
 import { shapeFor, type Shape } from './model/view';
 import { createPicker } from './picker';
-import { lineFor, plateFor } from './words';
+import type { OnRoad } from '../route/lesson';
+import { lineFor, plateFor, roadWords } from './words';
 
 export interface TableVisit {
   curve: RealCurve;
@@ -43,6 +44,10 @@ export interface Table {
   hide(): Promise<void>;
   /** The drive is being got ready after a press of Watch it, so the button says it heard. */
   starting(on: boolean): void;
+  /** Where the curve is among the ones to slow down for on its road. Null hides it. */
+  along(on: OnRoad | null): void;
+  /** Takes the keyboard: the arrow that brought this curve, if one did, or else the board. */
+  focus(): void;
   dispose(): void;
 }
 
@@ -52,6 +57,8 @@ export interface TableOptions {
   onFree?(choice: TableChoice): void;
   onBack(): void;
   onChange(choice: TableChoice): void;
+  /** Go to the curve before this one on its road, or after it. */
+  onStep?(by: 1 | -1): void;
   /** Nobody on this device has tapped the car yet, so the board says it can be. */
   nudge?: boolean;
   /** The car was tapped for the first time. */
@@ -136,7 +143,21 @@ export function createTable(options: TableOptions): Table {
       layOut(true);
     },
   });
-  const header = el('header', 'table-top', back, el('h2', '', name, place));
+  // The curves of this road one by one, in the order you'd drive them.
+  const step = (by: 1 | -1, label: string) => {
+    const made = button(icon('back'), `disc table-step${by > 0 ? ' table-onward' : ''}`, () => {
+      if (made.getAttribute('aria-disabled') === 'true') return;
+      stepped = made;
+      options.onStep?.(by);
+    }, label);
+    return made;
+  };
+  const [before, after] = [step(-1, 'Previous curve on this road'), step(1, 'Next curve on this road')];
+  const where = el('span', { class: 'table-where', 'aria-live': 'polite' });
+  const onRoad = el('div', { class: 'table-road', role: 'group', 'aria-label': 'Curves on this road', hidden: '' }, before, where, after);
+  /** The arrow that was pressed for the curve on its way, so the keyboard stays on it. */
+  let stepped: HTMLButtonElement | null = null;
+  const header = el('header', 'table-top', back, el('h2', '', name, place), onRoad);
   const free = options.onFree && button('Free drive', 'plate table-free', () => {
     starting(true);
     options.onFree!(choice());
@@ -403,6 +424,19 @@ export function createTable(options: TableOptions): Table {
       else answer();
     },
     starting,
+    along(on) {
+      onRoad.hidden = !on || !options.onStep;
+      if (!on) return;
+      const text = roadWords(on);
+      if (where.textContent !== text) where.textContent = text;
+      before.setAttribute('aria-disabled', `${on.at === 1}`);
+      after.setAttribute('aria-disabled', `${on.at === on.of}`);
+    },
+    focus() {
+      const to = stepped && !onRoad.hidden && stepped.getAttribute('aria-disabled') !== 'true' ? stepped : element;
+      stepped = null;
+      to.focus({ preventScroll: true });
+    },
     async hide() {
       shown = false;
       clearTimeout(idle);
