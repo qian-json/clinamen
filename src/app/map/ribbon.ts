@@ -79,8 +79,9 @@ export function rounded(points: ArrayLike<number>, longest: number, close = 2.5)
     const [sx, sy] = [lx[lx.length - 1], ly[ly.length - 1]];
     const pieces = Math.max(1, Math.ceil(Math.hypot(ex - sx, ey - sy) / longest));
     for (let k = 1; k < pieces; k++) put(sx + ((ex - sx) * k) / pieces, sy + ((ey - sy) * k) / pieces);
-    if (t) bend(corner);
-    else put(xs[i], ys[i]);
+    // A ring began with its first bend already, so it stops where that bend starts.
+    if (t && !last) bend(corner);
+    else put(ex, ey);
   }
   // A ring ends exactly where it began, so it's drawn joined up.
   if (closed) {
@@ -142,6 +143,8 @@ export interface RibbonLine {
   reaches?: boolean;
   /** For one that comes and goes, how far along it ends. */
   end?: number;
+  /** Ends cut square instead of round, first and last: where a line was cut off at the edge of its map square. */
+  flat?: readonly [boolean, boolean];
 }
 
 export interface Ribbon {
@@ -156,6 +159,8 @@ export interface Ribbon {
   index: Uint32Array;
   /** First vertex and number of vertices of each line, in the order given. */
   ranges: [number, number][];
+  /** Where each line's triangles start in the index. */
+  starts: number[];
 }
 
 /**
@@ -179,12 +184,14 @@ export function ribbon(lines: readonly RibbonLine[], originX: number, originY: n
   const reach = new Float32Array(vertices * 2);
   const index = new Uint32Array(triangles * 3);
   const ranges: [number, number][] = [];
+  const starts: number[] = [];
   let [v, t] = [0, 0];
   for (const { line, closed, count, pairs } of kept) {
     const first = v;
     ranges.push([first, pairs * 2]);
+    starts.push(t);
     if (!pairs) continue;
-    const { points, style, along, reaches, end = 0 } = line;
+    const { points, style, along, reaches, end = 0, flat = [false, false] } = line;
     const at = (i: number): [number, number] => [points[i * 2] - originX, points[i * 2 + 1] - originY];
     const put = (i: number, past: number) => {
       const [x, y] = at(i);
@@ -200,9 +207,9 @@ export function ribbon(lines: readonly RibbonLine[], originX: number, originY: n
         v++;
       }
     };
-    if (!closed) put(0, -1);
+    if (!closed) put(0, flat[0] ? 0 : -1);
     for (let i = 0; i < count; i++) put(i, 0);
-    if (!closed) put(count - 1, 1);
+    if (!closed) put(count - 1, flat[1] ? 0 : 1);
     const joins = closed ? pairs : pairs - 1;
     for (let k = 0; k < joins; k++) {
       const [a, b] = [first + k * 2, first + ((k + 1) % pairs) * 2];
@@ -210,5 +217,61 @@ export function ribbon(lines: readonly RibbonLine[], originX: number, originY: n
       t += 6;
     }
   }
-  return { point, before, after, shape, reach, index, ranges };
+  return { point, before, after, shape, reach, index, ranges, starts };
+}
+
+/**
+ * Lines that simply carry on from one another, end to end with nothing else meeting there, as one line each. Map data
+ * splits a road wherever anything about it changes, and every split would otherwise be two round ends lying over each other.
+ * Lines only join others with the same `style`. Order within the result follows the first line of each.
+ */
+export function joined<T extends { points: ArrayLike<number>; style: number }>(lines: readonly T[]): (T & { points: number[] })[] {
+  const key = (points: ArrayLike<number>, end: number) => {
+    const i = end ? points.length - 2 : 0;
+    return `${points[i]},${points[i + 1]}`;
+  };
+  const ends = new Map<string, number[]>();
+  lines.forEach(({ points }, i) => {
+    if (points.length < 4) return;
+    for (const end of [0, 1]) {
+      const k = key(points, end);
+      ends.set(k, [...(ends.get(k) ?? []), i * 2 + end]);
+    }
+  });
+  /** The line end that carries on from this one, or -1. */
+  const next = (i: number, end: number): number => {
+    const here = ends.get(key(lines[i].points, end)) ?? [];
+    if (here.length !== 2) return -1;
+    const other = here[0] === i * 2 + end ? here[1] : here[0];
+    return other >> 1 !== i && lines[other >> 1].style === lines[i].style ? other : -1;
+  };
+  const used = new Uint8Array(lines.length);
+  const result: (T & { points: number[] })[] = [];
+  const walk = (first: number, from: number) => {
+    const points: number[] = [];
+    let [i, end] = [first, from];
+    while (i >= 0 && !used[i]) {
+      used[i] = 1;
+      const p = lines[i].points;
+      const n = p.length >> 1;
+      for (let k = points.length ? 1 : 0; k < n; k++) {
+        const at = end ? n - 1 - k : k;
+        points.push(p[at * 2], p[at * 2 + 1]);
+      }
+      const on = next(i, 1 - end);
+      [i, end] = on < 0 ? [-1, 0] : [on >> 1, on & 1];
+    }
+    result.push({ ...lines[first], points });
+  };
+  // Start from lines with a loose end first, so a chain is walked from one end to the other.
+  lines.forEach((line, i) => {
+    if (used[i] || line.points.length < 4) return;
+    if (next(i, 0) < 0) walk(i, 0);
+    else if (next(i, 1) < 0) walk(i, 1);
+  });
+  // What's left are rings of lines.
+  lines.forEach((line, i) => {
+    if (!used[i] && line.points.length >= 4) walk(i, 0);
+  });
+  return result;
 }

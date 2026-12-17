@@ -4,7 +4,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 
 ## The flow
 
-1. **Map.** Opens over Loveland Pass, which comes with the page, so the first view asks nobody else for anything. Type a town and `route/nearby.ts` looks over every road around it. Tap any road to follow it. Each curve has a sign standing where slowing down should start. From there the road is painted yellow, and red from where it's too late. A white sign means that speed is already fine. The biggest sign is the curve that matters most (`ranked` in `route/spots.ts`): where holding your speed throws you off, on a road people drive that fast. Turning the road dial changes the season, and every sign walks to its new place.
+1. **Map.** Opens over Loveland Pass, which comes with the page, so the first view asks nobody else for anything. Type a town and `route/nearby.ts` looks over every road around it. Tap any road to follow it. Each curve has a sign standing where slowing down should start. From there through the curve the road is painted yellow, and red from where it's too late, so curves close together share one band. A white sign means that speed is already fine. The biggest sign is the curve that matters most (`ranked` in `route/spots.ts`): where holding your speed throws you off, on a road people drive that fast. Turning the road dial changes the season, and every sign walks to its new place.
 2. **Table.** The curve lifts out of the map and lands on a board (`table/`). Speed, road, car and tires are set there.
 3. **Drive.** The same curve from behind your own car (`drive/`).
 
@@ -19,6 +19,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 | `map/seasons.ts` | the colours and light of the five seasons, on top of `core/world/palette.ts` |
 | `map/landShader.ts`, `land.ts`, `sheet.ts`, `cover.ts` | the ground: heights, light, and what lies there |
 | `map/roads.ts`, `route.ts`, `lines.ts`, `roadColours.ts` | all the roads, the ones that matter, and the yellow paint |
+| `map/ribbon.ts` | each road as one smooth strip: bends rounded, pieces joined, for drawing only |
 | `map/signs.ts`, `walkers.ts` | the signs, and how they walk along the road |
 | `map/lift.ts` | where the map's camera has to be for the table to take over |
 | `route/spots.ts` | the answer for every curve on all five roads at once |
@@ -38,7 +39,8 @@ Three places, one picture turning into the next: the map, the table and the driv
 - "Next curve" goes down the same ranking and skips what's been seen and what's fine. When nothing is left it goes back to the map and says so. While someone reads how a drive went, the next curve is laid out on the table out of sight (`layAhead` in `trips.ts`), so the button answers at once.
 - Free drive starts from the board, next to Watch it, or from the map for the biggest sign's road. It's the drive with `free` set on the visit, so Back, Escape, a reload and the address treat it like any drive.
 - Anything that makes someone wait answers within a frame: grey rows while cars or places are looked for, the cloud with its planted sign while the map jumps far, and Watch it stays pressed (`starting`) until the drive is on screen. The map starts diving before the table's code has even arrived (`getLift`).
-- A sign only shows where its road can be seen, so none stands on the wrong side of a mountain.
+- A sign only shows where its road can be seen, so none stands on the wrong side of a mountain. The road that was picked makes the same check for each of its points, so it fades behind a ridge as a whole instead of being cut along its length.
+- Rounding the map's roads is for drawing only. Every answer comes from the road's own points, so no sign moves.
 - The page's address is the link people share. It holds the curve's shape, hills and place, and the choices. It doesn't say when someone was driving: the browser's history does, so a reload stays on the drive and a copied address opens on the table. The history also keeps the place that was searched, for a reload of the map.
 - A curve that came by a link isn't on the map yet. `bring` in `main.ts` finds its road behind the table, so "Next curve" stays on that road and Back goes to it.
 - The tab's title is the table's own line, read off the page, so the two can't differ.

@@ -37,11 +37,12 @@ export function createRoute(ground: Record<string, IUniform>): RouteLayer {
     slow: strokeMaterial(ground, [{ colour: colours(() => rgba(SLOW)), pixels: 1 }]),
     late: strokeMaterial(ground, [{ colour: colours(() => rgba(LATE)), pixels: 1 }]),
   };
-  // The paint is the road itself changing colour: as wide as it, with flat ends. The yellow starts right at the sign and
-  // fades out as the curve ends. Where it's too late it turns red over a short way, and back to yellow as the curve begins.
+  // The paint is the road itself changing colour, with flat ends. The yellow starts right at the sign and fades out as the
+  // curve ends. Where it's too late it turns red over a short way, and ends in a round tip where the curve begins, so even
+  // a few metres of it show from far off.
   layers.slow.uniforms.uRamp.value.set(2, 0.03, 12);
-  layers.late.uniforms.uRamp.value.set(4, 0.12, 4);
-  layers.slow.uniforms.uCaps.value = layers.late.uniforms.uCaps.value = 0;
+  layers.late.uniforms.uRamp.value.set(4, 0.12, -1);
+  layers.slow.uniforms.uCaps.value = 0;
   // This road is only a few thousand points, so each can afford to look for a hill between it and the eye, as its signs do.
   // Where one stands the whole width fades together, instead of the hillside cutting it lengthwise.
   for (const layer of Object.values(layers)) {

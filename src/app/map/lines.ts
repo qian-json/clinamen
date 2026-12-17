@@ -8,7 +8,7 @@ import { ROAD_KINDS, type MapTile } from '../../core/road/tiles';
 import { heightGlsl } from './landShader';
 import { changeGlsl } from './seasons';
 import { SURFACES, type SurfaceId } from '../../core/sim/surfaces';
-import { ribbon, rounded, thinned, type RibbonLine } from './ribbon';
+import { joined, ribbon, rounded, thinned, type RibbonLine } from './ribbon';
 
 /** Colours and widths a set of strokes can use, picked by a number stored with each piece. */
 const STYLES = 10;
@@ -123,7 +123,7 @@ const fragmentShader = /* glsl */ `
   uniform float uAlpha, uGrow;
   /**
    * For a stretch that comes and goes: metres over which it fades in, the share of its length added to that, and metres
-   * over which it fades out at its end.
+   * over which it fades out at its end, or less than 0 to end without fading.
    */
   uniform vec3 uRamp;
   in float vAcross, vPast, vHalf, vMetres, vSeen;
@@ -141,7 +141,8 @@ const fragmentShader = /* glsl */ `
       // It fades in and out over a few metres, never less than a few pixels, and isn't there at all where nothing is needed.
       float ramp = max(uRamp.x + uRamp.y * vReach.x, 3.0 * vMetres);
       alpha *= vAlong > vReach.x ? 0.0 : smoothstep(0.0, ramp, vReach.x - vAlong);
-      alpha *= smoothstep(vReach.y, vReach.y + max(uRamp.z, 2.0 * vMetres), vAlong) * smoothstep(0.0, 1.0, vReach.x);
+      if (uRamp.z >= 0.0) alpha *= smoothstep(vReach.y, vReach.y + max(uRamp.z, 2.0 * vMetres), vAlong);
+      alpha *= smoothstep(0.0, 1.0, vReach.x);
     }
     if (alpha < 0.003) discard;
     result = vec4(c.rgb, alpha);
@@ -184,8 +185,8 @@ export interface Stroke extends RibbonLine {
   round?: boolean;
 }
 
-/** What a set of strokes was laid as: the first vertex and number of vertices of each, in the order given. */
-export type Laid = BufferGeometry & { userData: { ranges: [number, number][] } };
+/** What a set of strokes was laid as: the first vertex and number of vertices of each, and where its triangles start. */
+export type Laid = BufferGeometry & { userData: { ranges: [number, number][]; starts: number[] } };
 
 /**
  * Strokes as one ribbon each. A line of straight pieces is bent smooth first; a finely spaced one keeps only the points it
@@ -207,18 +208,41 @@ export function strokeGeometry(strokes: readonly Stroke[], originX: number, orig
   shape.setAttribute('reach', new BufferAttribute(laid.reach, 2));
   shape.setIndex(new BufferAttribute(laid.index, 1));
   shape.userData.ranges = laid.ranges;
+  shape.userData.starts = laid.starts;
   // Never culled, so nobody needs to work out how big it is.
   shape.boundingSphere = new Sphere();
   return shape;
 }
 
-/** All the roads of one map square. */
-export function squareStrokes(tile: MapTile): Laid {
+/** Secondary roads and bigger. */
+const BIG = ROAD_KINDS.indexOf('secondary');
+
+/**
+ * All the roads of one map square, smallest first so big ones lie on top. `small` and `big` are the same ribbons cut in
+ * two, so the faces of big roads can be drawn after the small ones of every square, not just their own.
+ */
+export function squareStrokes(tile: MapTile): { all: Laid; small: BufferGeometry; big: BufferGeometry } {
   const size = TILE_UNITS * 2 ** (14 - tile.zoom);
-  const strokes = tile.roads.map(({ points, kind }): Stroke => ({ points, style: ROAD_KINDS.indexOf(kind), round: true }));
-  // Small roads first, so big ones lie on top.
+  const [left, top] = [tile.column * size, tile.row * size];
+  // Where the square cut a road off, the next square carries on with it: those ends are flat, so the two meet without a seam.
+  const onEdge = (x: number, y: number) => x === left || x === left + size || y === top || y === top + size;
+  const strokes = joined(tile.roads.map(({ points, kind }) => ({ points, style: ROAD_KINDS.indexOf(kind) }))).map(({ points, style }): Stroke => {
+    const n = points.length;
+    return { points, style, round: true, flat: [onEdge(points[0], points[1]), onEdge(points[n - 2], points[n - 1])] };
+  });
   strokes.sort((a, b) => b.style - a.style);
-  return strokeGeometry(strokes, tile.column * size, tile.row * size, size / 48);
+  const all = strokeGeometry(strokes, left, top, size / 48);
+  const first = strokes.findIndex(({ style }) => style <= BIG);
+  const cut = first < 0 ? all.index!.count : all.userData.starts[first];
+  const part = (start: number, count: number) => {
+    const shape = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(all.attributes)) shape.setAttribute(name, attribute);
+    shape.setIndex(all.index);
+    shape.setDrawRange(start, count);
+    shape.boundingSphere = all.boundingSphere;
+    return shape;
+  };
+  return { all, small: part(0, cut), big: part(cut, all.index!.count - cut) };
 }
 
 export function strokes(shape: BufferGeometry, material: RawShaderMaterial, order: number): Mesh {

@@ -21,7 +21,7 @@ export const shownFrom = (kind: RoadLine['kind']) => KINDS[kind].from;
 
 interface Laid {
   tile: MapTile;
-  shape: BufferGeometry;
+  shapes: BufferGeometry[];
   edge: RawShaderMaterial;
   face: RawShaderMaterial;
   group: Group;
@@ -53,14 +53,15 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
 
   function lay(key: string, tile: MapTile): void {
     if (laid.has(key)) return;
-    const shape = squareStrokes(tile);
+    const { all, small, big } = squareStrokes(tile);
     const edge = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: EDGE, pixels: KINDS[kind].pixels })));
     const face = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: FACES[kind], pixels: KINDS[kind].pixels })));
     const own = new Group();
-    own.add(strokes(shape, edge, 1), strokes(shape, face, 2));
+    // Every edge first, then small roads, then big ones, over all the squares: where roads meet, their faces run together.
+    own.add(strokes(all, edge, 1), strokes(small, face, 2), strokes(big, face, 3));
     own.visible = false;
     group.add(own);
-    laid.set(key, { tile, shape, edge, face, group: own, arrived: performance.now() });
+    laid.set(key, { tile, shapes: [all, small, big], edge, face, group: own, arrived: performance.now() });
     changed();
   }
 
@@ -136,7 +137,7 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
         if (!visible) {
           if (tile.zoom !== level || laid.size > 70) {
             if (tile.zoom === zoom) continue;
-            square.shape.dispose();
+            square.shapes.forEach((shape) => shape.dispose());
             square.edge.dispose();
             square.face.dispose();
             group.remove(square.group);
