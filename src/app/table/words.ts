@@ -74,4 +74,4 @@ export function partsOf(parts: Parts, back: number): Part[] {
 }
 
 /** Where a curve is among the ones to slow down for on its road, as the board and the drive say it. */
-export const roadWords = ({ at, of }: { at: number; of: number }): string => (at ? `Curve ${at} of ${of}` : `${of} curves`);
+export const roadWords = ({ at, of }: { at: number; of: number }): string => (at ? `Curve ${at} of ${of}` : of === 1 ? '1 curve' : `${of} curves`);
