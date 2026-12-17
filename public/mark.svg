@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Clinamen">
+  <!-- A curve sign. The faint dot is where the line would have gone; it swerved. -->
+  <rect x="18" y="18" width="64" height="64" rx="8" transform="rotate(45 50 50)" fill="#f7b500" stroke="#14212b" stroke-width="5"/>
+  <circle cx="50" cy="31" r="7" fill="#14212b" opacity=".25"/>
+  <path d="M50 81V62c0-11 4-17 12-21" fill="none" stroke="#14212b" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="67" cy="35" r="9.5" fill="#14212b"/>
+</svg>

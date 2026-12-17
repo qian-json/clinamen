@@ -1,0 +1,11 @@
+/* The name. One touch of the swerve: the dot of the i is a curve sign, pushed a little off its line. */
+.wordmark { display: inline-block; font-size: 20px; font-weight: 850; line-height: 1.2; letter-spacing: -0.02em; white-space: nowrap; }
+.wordmark-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wordmark-i { position: relative; }
+.wordmark-i::after {
+  content: ''; position: absolute; left: calc(50% - 0.12em + 0.14em); top: 0.06em; width: 0.24em; height: 0.24em; border-radius: 0.04em;
+  background: var(--yellow, #f7b500); box-shadow: 0 0 0 0.045em var(--ink, #14212b); transform: rotate(45deg);
+}
+@media (max-width: 760px) { .wordmark { font-size: 19px; } }
+@media (max-height: 520px) { .wordmark { font-size: 17px; } }
+@media (forced-colors: active) { .wordmark-i::after { background: CanvasText; box-shadow: none; } }

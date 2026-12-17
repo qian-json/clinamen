@@ -1,6 +1,10 @@
-# Already Crashed
+# Clinamen
 
-Everyone says to slow down before a curve. The advice we found doesn't say how far before. This site shows you: on a road you really drive, in your car, on a dry day or in rain, gravel, snow or ice.
+Learn the curves on your own roads.
+
+Everyone says to slow down before a curve. The advice we found doesn't say how far before. Clinamen shows you, on a road you really drive, in your car, on a dry day or in rain, gravel, snow or ice. It's made for new drivers learning their own roads.
+
+Say it KLY-nuh-men. It's Latin, from Lucretius: the tiny swerve of an atom that changes everything after it. `notes/brand.md` has the name, the mark and the colours.
 
 1. **Find your road.** Search a town or a street. A yellow sign stands where you'd start slowing down for each curve. Turn the dial and the signs walk back up the road.
 2. **Set it up.** Your curve lifts out of the map onto a wooden board. Set your speed, the road, your car and your tires, and watch the sign move.

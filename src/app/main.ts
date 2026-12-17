@@ -28,10 +28,9 @@ import { button, el, icon } from './ui/dom';
 import { createHow } from './ui/how';
 import { createKnob } from './ui/knob';
 import { createSearch } from './ui/search';
+import { NAME, wordmark } from './ui/wordmark';
 import { far, roundSpeed, units } from './units';
 
-/** The site's name, in the one place it's written. */
-const NAME = 'Already Crashed';
 const choices = loadChoices();
 const home = homeRoad();
 /** The roads that stand out on the map, their curves, and the same curves with their answers once those are worked out. */
@@ -94,7 +93,7 @@ const freeDrive = button('Free drive', 'plate map-free', () => {
   trips.freeDrive(first);
 });
 freeDrive.hidden = true;
-const top = el('header', 'top', button(NAME, 'name', goHome), headline, search.element, freeDrive);
+const top = el('header', 'top', button(wordmark(), 'name', goHome), headline, search.element, freeDrive);
 const page = el('main', 'map-page', haze, top, dial.element, host, air.element, cloud, howLink, foot);
 const toast = el('p', { class: 'toast', role: 'status' });
 // On the table and the drive it's only a small mark in the corner, and on the table there's one for sending the curve to somebody.
@@ -250,7 +249,7 @@ function drawn<T>(draw: () => T): T {
   try {
     return draw();
   } catch (error) {
-    page.replaceChildren(haze, el('header', 'top', el('p', 'name', NAME), headline, el('p', { class: 'note', role: 'alert' }, 'This browser can’t draw in 3D. Try another one, or turn on graphics acceleration.')));
+    page.replaceChildren(haze, el('header', 'top', el('p', 'name', wordmark()), headline, el('p', { class: 'note', role: 'alert' }, 'This browser can’t draw in 3D. Try another one, or turn on graphics acceleration.')));
     throw error;
   }
 }
