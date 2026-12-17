@@ -27,21 +27,31 @@
 /* Free drive's settings, beside the way back. */
 .drive .drive-gear { position: absolute; left: calc(var(--edge) + 46px); top: max(14px, env(safe-area-inset-top)); display: none; }
 .drive.free .drive-gear { display: grid; }
-.drive-settings { position: absolute; z-index: 3; left: calc(var(--edge) - 6px); top: calc(max(14px, env(safe-area-inset-top)) + 54px); width: min(300px, calc(100% - 2 * var(--edge))); padding: var(--s3) var(--s4); border-radius: var(--r-plate); color: var(--ink); background: var(--lacquer); box-shadow: 0 10px 28px -12px rgb(20 33 43 / 0.55); }
+.drive-settings { position: absolute; z-index: 3; left: calc(var(--edge) - 6px); top: calc(max(14px, env(safe-area-inset-top)) + 54px); width: min(300px, calc(100% - 2 * var(--edge))); padding: var(--s3) var(--s4) 10px; border-radius: var(--r-plate); color: var(--ink); background: var(--lacquer); box-shadow: inset 0 0 0 2px var(--lacquer), inset 0 0 0 4px var(--ink), 0 2px 0 rgb(20 33 43 / 0.22), 0 12px 28px -12px rgb(20 33 43 / 0.6); animation: drive-come 0.2s var(--out); }
 .drive-switch { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: var(--s3); row-gap: 2px; min-height: 44px; cursor: pointer; }
-.drive-switch input { grid-row: 1 / 3; appearance: none; -webkit-appearance: none; position: relative; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: rgb(20 33 43 / 0.28); cursor: pointer; transition: background-color 0.15s; }
-.drive-switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(20 33 43 / 0.4); transition: translate 0.15s; }
-.drive-switch input:checked { background: var(--green); }
-.drive-switch input:checked::after { translate: 18px 0; }
+/* A switch with a white rim like the green plates, its knob a white disc with an ink ring. */
+.drive-switch input { grid-row: 1 / 3; appearance: none; -webkit-appearance: none; position: relative; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: #8d99a3; box-shadow: inset 0 0 0 2px #8d99a3, inset 0 0 0 3.5px rgb(255 255 255 / 0.9); cursor: pointer; transition: background-color 0.15s, box-shadow 0.15s; }
+.drive-switch input::after { content: ""; position: absolute; left: 5px; top: 5px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--ink), 0 1px 3px rgb(20 33 43 / 0.4); transition: translate 0.18s var(--out); }
+.drive-switch input:checked { background: var(--green); box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 3.5px #fff; }
+.drive-switch input:checked::after { translate: 20px 0; }
 .drive-switch-name { font-weight: 760; font-size: var(--t-body); line-height: 1.2; }
 .drive-switch-note { font-size: var(--t-small); line-height: 1.25; color: var(--ink-soft); }
 
-/* The speed, like the plates at the roadside that tell you yours: a dark sign with a white rim, yellow when it's too much. */
-.drive-speed { position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: auto auto; align-items: end; column-gap: var(--s3); padding: 22px var(--s5) 14px; border-radius: var(--r-plate); color: #fff; background: var(--ink); box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 5px rgb(246 250 253 / 0.85); pointer-events: none; transition: background-color 0.2s, color 0.2s, box-shadow 0.2s; }
-.drive-speed b { grid-row: 1 / 3; min-width: 1.12em; text-align: center; font-size: clamp(76px, 8vw, 116px); font-weight: 820; line-height: 0.76; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+/*
+ * The speed, like the radar signs at the roadside that tell you yours: a black face, amber lamps behind a fine grid,
+ * a white rim. When it's too much the whole sign turns warning yellow.
+ */
+.drive-speed {
+  position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: auto auto; align-items: end; column-gap: var(--s3); padding: 22px var(--s5) 14px; border-radius: var(--r-plate); color: #fff;
+  background: radial-gradient(circle, rgb(255 255 255 / 0.07) 0.9px, transparent 1.3px) 0 0 / 5px 5px, linear-gradient(#1b2630, #0c1217);
+  box-shadow: inset 0 0 0 3px #10181e, inset 0 0 0 5px rgb(246 250 253 / 0.88), 0 3px 0 rgb(0 0 0 / 0.35), 0 14px 26px -14px rgb(0 0 0 / 0.7);
+  pointer-events: none; transition: background-color 0.2s, color 0.2s, box-shadow 0.2s;
+}
+.drive-speed b { grid-row: 1 / 3; min-width: 1.12em; text-align: center; color: #ffc13b; text-shadow: 0 0 14px rgb(255 170 30 / 0.55), 0 0 2px rgb(255 200 90 / 0.7); font-size: clamp(76px, 8vw, 116px); font-weight: 820; line-height: 0.76; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
 .drive-speed span { grid-column: 2; grid-row: 2; font-size: var(--t-lead); font-weight: 750; line-height: 1; padding-bottom: 2px; }
 .drive-speed svg { grid-column: 2; grid-row: 1; width: 36px; height: 40px; fill: none; stroke: currentColor; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
-.drive-speed.fast { color: var(--ink); background: var(--yellow); box-shadow: inset 0 0 0 3px var(--yellow), inset 0 0 0 5px var(--ink); }
+.drive-speed.fast { color: var(--ink); background: var(--yellow); box-shadow: inset 0 0 0 3px var(--yellow), inset 0 0 0 5px var(--ink), 0 3px 0 #a87a00, 0 14px 26px -14px rgb(0 0 0 / 0.7); }
+.drive-speed.fast b { color: var(--ink); text-shadow: none; }
 .drive-speed.fast svg { opacity: 1; animation: drive-press 0.7s infinite; }
 @keyframes drive-press { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(4px); } }
 [data-act='made'] .drive-speed, [data-act='late'] .drive-speed, [data-act='ended'] .drive-speed { display: none; }
@@ -57,14 +67,15 @@
 .drive-hint text { fill: #fff; font-size: 15px; font-weight: 760; paint-order: stroke; stroke: rgb(20 28 36 / 0.55); stroke-width: 4px; stroke-linejoin: round; dominant-baseline: middle; }
 .drive-hint text.middle { text-anchor: middle; }
 .drive-hint.thumb { width: 150px; margin-left: -75px; }
-/* How far to the sign: a small white plate, the same family as the buttons. */
-.drive-ahead { position: absolute; left: 50%; top: max(var(--s4), env(safe-area-inset-top)); translate: -50% 0; margin: 0; padding: 9px var(--s3) 6px; border-radius: var(--r-key); color: var(--ink); background: var(--lacquer); box-shadow: inset 0 0 0 1.5px var(--lacquer), inset 0 0 0 3px var(--ink), 0 6px 16px -8px rgb(20 33 43 / 0.6); font-size: var(--t-body); font-weight: 760; line-height: 1.1; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* How far to the sign: the small yellow plate that hangs under a warning sign and says how far ahead it is. */
+.drive-ahead { position: absolute; left: 50%; top: max(var(--s4), env(safe-area-inset-top)); translate: -50% 0; margin: 0; padding: 9px var(--s4) 6px; border-radius: var(--r-key); color: var(--ink); background: var(--yellow); box-shadow: inset 0 0 0 2px var(--yellow), inset 0 0 0 4px var(--ink), 0 2px 0 #a87a00, 0 8px 18px -10px rgb(20 33 43 / 0.7); font-size: var(--t-body); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* Free drive's tally: quiet, in the corner the speed doesn't take. */
 /* Under the page's ? button, which has the top right corner. */
-.drive-count { position: absolute; right: var(--edge); top: calc(max(14px, env(safe-area-inset-top)) + 52px); margin: 0; padding: 7px 12px 4px; border-radius: var(--r-key); color: var(--ink); background: rgb(246 250 253 / 0.72); font-size: 15px; font-weight: 720; font-variant-numeric: tabular-nums; pointer-events: none; }
+.drive-count { position: absolute; right: var(--edge); top: calc(max(14px, env(safe-area-inset-top)) + 52px); margin: 0; padding: 8px 12px 5px; border-radius: var(--r-key); color: var(--ink); background: rgb(246 250 253 / 0.9); box-shadow: inset 0 0 0 1.5px rgb(246 250 253 / 0.9), inset 0 0 0 3px rgb(20 33 43 / 0.75); font-size: 15px; font-weight: 720; font-variant-numeric: tabular-nums; pointer-events: none; }
 .drive-count:empty, [data-act='late'] .drive-count { display: none; }
 .drive-ahead:empty, [data-act='made'] .drive-ahead, [data-act='late'] .drive-ahead, [data-act='ended'] .drive-ahead { display: none; }
-.drive-hint rect { fill: rgb(246 250 253 / 0.94); stroke: rgb(20 33 43 / 0.25); stroke-width: 1.5; }
+/* Key caps like small plates: white with an ink rim, the brake in warning yellow. */
+.drive-hint rect { fill: rgb(246 250 253 / 0.96); stroke: var(--ink); stroke-width: 2.5; }
 .drive-hint path { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .drive-hint .down rect { fill: var(--yellow); }
 .on .down { animation: drive-tap 1.5s 1.2s infinite; }
@@ -75,9 +86,23 @@
 .on .thumb { animation: drive-pull 2s 0.9s infinite; }
 @keyframes drive-pull { 0%, 15%, 100% { translate: 0 0; } 45%, 75% { translate: 0 24px; } }
 
-/* The end: one line on a dark plate, and the plates to go on with. */
+/*
+ * The end: one line on a road sign, and the plates to go on with. Made it is a green guide sign, anything else is a
+ * yellow warning plate. Two bolts hold it on, and it swings up into place like a sign being put up.
+ */
 .drive-end { position: absolute; left: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); max-width: calc(100% - 2 * var(--edge)); display: grid; justify-items: start; gap: var(--s4); pointer-events: none; }
-.drive-line { padding: 18px var(--s5) 12px; border-radius: var(--r-plate); color: #fff; background: var(--ink); box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 5px rgb(246 250 253 / 0.85); animation: drive-come 0.3s var(--out) backwards; font-size: clamp(26px, 2.9vw, 42px); font-weight: 800; line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.drive-line {
+  --face: var(--yellow); --rim: var(--ink); --edge-of: #a87a00; --bolt: #8a6a1a;
+  position: relative; padding: 19px 38px 13px; border-radius: var(--r-plate); color: var(--rim); background: var(--face);
+  box-shadow: inset 0 0 0 3px var(--face), inset 0 0 0 6px var(--rim), 0 3px 0 var(--edge-of), 0 22px 36px -18px rgb(0 0 0 / 0.65);
+  transform-origin: 50% 100%; animation: drive-plant 0.6s var(--plant, cubic-bezier(0.3, 1.5, 0.5, 1)) backwards;
+  font-size: clamp(26px, 2.9vw, 42px); font-weight: 820; line-height: 1.08; letter-spacing: -0.02em; text-wrap: balance; font-variant-numeric: tabular-nums;
+}
+/* The bolts, one each side, with a glint. */
+.drive-line::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at 18px 50%, rgb(255 255 255 / 0.55) 0 1px, var(--bolt) 1.6px 3.6px, transparent 4.2px), radial-gradient(circle at calc(100% - 18px) 50%, rgb(255 255 255 / 0.55) 0 1px, var(--bolt) 1.6px 3.6px, transparent 4.2px); }
+[data-act='made'] .drive-line { --face: var(--green); --rim: #fff; --edge-of: #00422e; --bolt: #00382a; }
+@keyframes drive-plant { from { opacity: 0; transform: perspective(700px) rotateX(-72deg) translateY(10px); } 40% { opacity: 1; } }
 .drive-line:empty { display: none; }
 /* While driving, the one button (watch it done, or skip) keeps out of the way of the keys and the speed. */
 [data-act='drive'] .drive-end { left: auto; right: var(--edge); bottom: calc(var(--edge) + 20px + env(safe-area-inset-bottom)); justify-items: end; }
@@ -114,7 +139,7 @@
   .drive-speed span { font-size: 16px; }
   .drive-speed svg { width: 28px; height: 30px; }
   .drive-end { gap: var(--s3); }
-  .drive-line { font-size: 24px; padding: 12px var(--s4) 7px; }
+  .drive-line { font-size: 24px; padding: 12px 32px 7px; }
   .drive-buttons button { min-height: 48px; padding-inline: var(--s5); font-size: var(--t-body); }
   .drive-hint { width: 130px; margin-left: -65px; bottom: 26px; }
 }

@@ -198,8 +198,9 @@ vec2 carShadow(vec3 p) {
   // Right down to the ground: a low sun reaching in under the floor looks like a lamp left on there.
   float body = boxShade(q - vec2(uBody.x, 0.0), uBody.yz + 0.02, 0.0, uBody.w, sun);
   float cabin = boxShade(q - vec2(uRoof.x, 0.0), uRoof.yz, uBody.w - 0.02, uRoof.w, sun);
-  // Edges soften the farther the shadow falls from what casts it.
-  float away = max(0.0, gap), soft = 0.05 + away * 0.07;
+  // Edges soften the farther the shadow falls from what casts it. Never razor sharp, because a car is no box:
+  // a soft edge hides the square corners of the two boxes the shadow is made from.
+  float away = max(0.0, gap), soft = 0.12 + away * 0.09;
   float lit = min(smoothstep(-soft, soft, body), smoothstep(-soft, soft, cabin));
   return mix(vec2(1.0), vec2(clamp(open, 0.0, 1.0), lit), uCar.w);
 }

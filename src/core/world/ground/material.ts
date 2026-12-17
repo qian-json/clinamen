@@ -117,10 +117,13 @@ vec3 rock(vec3 p, vec3 up, vec4 broad, vec4 fine, out vec2 n) {
   vec4 bump = texture2D(uBumps, a * 0.11) * side.x + texture2D(uBumps, b * 0.11) * side.y;
   vec4 stone = texture2D(uNoise, a * vec2(0.045, 0.16)) * side.x + texture2D(uNoise, b * vec2(0.045, 0.16)) * side.y;
   vec4 chips = texture2D(uBumps, a.yx * 0.47) * side.x + texture2D(uBumps, b.yx * 0.47) * side.y;
-  n = slope(bump) * 2.4 + slope(chips) * 1.3 + (bump.ba * 2.0 - 1.0) * 0.6;
-  float ledge = smoothstep(0.36, 0.64, stone.r * 0.75 + fine.r * 0.25), crack = smoothstep(0.1, 0.0, stone.g);
-  vec3 c = mix(vec3(0.1, 0.098, 0.094), vec3(0.235, 0.23, 0.215), ledge) * (0.7 + 0.6 * broad.r);
-  return mix(c, uGrass * 0.62, uDry * 0.6) * (1.0 - 0.45 * crack) * mix(1.0, 0.55, uWet);
+  // Big slabs turn the light, small chips only a little: strong small bumps read as black speckles in a low sun.
+  n = slope(bump) * 0.95 + slope(chips) * 0.3 + (bump.ba * 2.0 - 1.0) * 0.2;
+  // Warm grey beds of stone, lighter ledges standing out of darker ones, bands where the layers lie.
+  float ledge = smoothstep(0.32, 0.68, stone.r * 0.7 + fine.r * 0.3), crack = smoothstep(0.1, 0.0, stone.g);
+  float beds = 0.86 + 0.14 * smoothstep(-0.6, 0.9, sin(p.y * 1.7 + stone.b * 4.0 + broad.g * 3.0));
+  vec3 c = mix(vec3(0.12, 0.112, 0.102), vec3(0.27, 0.258, 0.236), ledge) * (0.8 + 0.36 * broad.r) * beds;
+  return mix(c, uGrass * 0.62, uDry * 0.6) * (1.0 - 0.3 * crack) * mix(1.0, 0.55, uWet);
 }
 
 void main() {

@@ -39,8 +39,10 @@ export interface Roadside {
   dispose(): void;
 }
 
-const STEEL: Finish = { color: '#8d969d', metal: 1 };
-const GALVANISED: Finish = { color: '#767f86', metal: 0.5 };
+/** Galvanised steel goes dull and pale grey outdoors: a little sky in it, not a mirror of it. */
+const STEEL: Finish = { color: '#a3aaae', metal: 0.5 };
+/** The rail's posts: weathered wood, as on most country roads. Steel ones took the blue of the sky in the shade. */
+const RAIL_POST: Finish = { color: '#66574a' };
 const TIMBER: Finish = { color: '#4a3d33' };
 
 /** Metres past the edge of the road. Farther out where cars slide off. */
@@ -139,7 +141,7 @@ function addRails(solid: Solid, ground: Ground, beside: Beside, free: Free, mout
     for (let k = 1; k < line.length; k += 2) {
       const p = line[k];
       solid.at(p.x, p.y, p.h, p.turn, p.sinks);
-      solid.box(0, side * 0.1, 0.2, 0.1, 0.12, 1, GALVANISED);
+      solid.box(0, side * 0.1, 0.2, 0.12, 0.14, 1, RAIL_POST);
     }
   }
 }
