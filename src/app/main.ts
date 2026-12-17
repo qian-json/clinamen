@@ -15,7 +15,7 @@ import { createLandMap, TILT, type Room } from './map/landMap';
 import { bendsAlong, bendsAround } from './route/around';
 import { createFullCheck, isSure } from './route/fullCheck';
 import { roadsWithCurves } from './route/nearby';
-import { onward, placeOn, stepAlong, worth } from './route/lesson';
+import { createLessons, onward, placeOn, stepAlong, worth } from './route/lesson';
 import { createSpotFinder, ranked, realCurve, spotFor, type Bend, type Spot } from './route/spots';
 import { isUnpaved } from './route/unpaved';
 import { weatherAt, WEATHER_CREDIT, type Weather } from './route/weather';
@@ -154,17 +154,17 @@ const trips = createTrips({
     const here = spotAt(curve);
     if (here && !passed.includes(here.curve)) passed.push(here.curve);
     // One that's fine at their speed isn't worth the trip, and neither is one where nothing helps, or where the table has no answer.
-    return onward(spots, here ?? null, map.season, passed, (spot) => {
+    return onward(lessons.with(spots, here, choices), here ?? null, map.season, passed, (spot) => {
       const next = atTheirSpeed(spot);
       return worth(next, map.season) && isSure(next, map.season, choices) ? next : null;
     });
   },
   onRoad(curve) {
     const here = spotAt(curve);
-    return here ? placeOn(spots, here, map.season) : null;
+    return here ? placeOn(lessons.with(spots, here, choices), here, map.season) : null;
   },
   step(curve, by) {
-    const here = spotAt(curve), next = here && stepAlong(spots, here, map.season, by);
+    const here = spotAt(curve), next = here && stepAlong(lessons.with(spots, here, choices), here, map.season, by);
     return next ? atTheirSpeed(next) : null;
   },
   onLast: () => search.say('That’s every curve here. Try another road.'),
@@ -200,9 +200,12 @@ const trips = createTrips({
   },
   onTrouble: tell,
 });
+/** The rest of an open curve's road, the way round it's driven, for going along it curve by curve. */
+const lessons = createLessons((at) => map.groundAt(at), () => trips.retell());
 /** The map's answer for a curve that's open, also for one a link brought, once its road is on the map. */
 function spotAt(curve: RealCurve): Spot | undefined {
-  return spots.find((spot) => realCurve(spot) === curve) ?? (curve.at ? spots.find((spot) => {
+  const all = lessons.with(spots, undefined, choices);
+  return all.find((spot) => realCurve(spot) === curve) ?? (curve.at ? all.find((spot) => {
     const real = realCurve(spot);
     return real.left === curve.left && !!real.at && gap(real.at, curve.at!) < 20;
   }) : undefined);

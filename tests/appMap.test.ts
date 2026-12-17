@@ -10,7 +10,7 @@ import { createSeasons } from '../src/app/map/seasons';
 import { createWalkers } from '../src/app/map/walkers';
 import { bendsAlong, bendsAround } from '../src/app/route/around';
 import { matchKnown } from '../src/app/route/known';
-import { alongRoad, onward, placeOn, stepAlong } from '../src/app/route/lesson';
+import { alongRoad, createLessons, onward, placeOn, stepAlong } from '../src/app/route/lesson';
 import { ranked, speedOn, spotFor, type Driving } from '../src/app/route/spots';
 import { looseNear } from '../src/app/route/unpaved';
 import { roadIn } from '../src/app/route/weather';
@@ -115,6 +115,19 @@ describe('a road learned curve by curve', () => {
     expect(onward(spots, last, 'dry', [needs[0].curve], take)).toBe(needs[1]);
     expect(onward(spots, needs[2], 'dry', [needs[3].curve], take)).toBe(needs[4] ?? needs[0]);
     expect(onward(spots, needs[0], 'dry', needs.map(({ curve }) => curve), (spot) => (spot.back.dry ? spot : null))).toBeNull();
+  });
+  it('works out the rest of the road where the map signs only some of it', async () => {
+    const some = spots.filter((_, i) => i % 3);
+    let lessons: ReturnType<typeof createLessons>;
+    await new Promise<void>((done) => {
+      lessons = createLessons(() => 3000, done);
+      expect(lessons.with(some, some[0], driving)).toBe(some);
+    });
+    const all = lessons!.with(some, some[0], driving);
+    expect(all.length).toBe(bends.length);
+    // The ones the map has stay the map's own.
+    expect(all.slice(0, some.length)).toEqual(some);
+    expect(alongRoad(all, some[0], 'dry').length).toBeGreaterThan(alongRoad(some, some[0], 'dry').length);
   });
 });
 

@@ -1,9 +1,12 @@
 /**
- * A road learned curve by curve: the ones to slow down for, in the order you meet them driving it from one end. It only
- * sorts the map's own answers, so it costs nothing while the map, the board or the drive is busy.
+ * A road learned curve by curve: the ones to slow down for, in the order you meet them driving it from one end. Mostly it
+ * sorts the map's own answers. Around a town the map signs each bend only the way round that surprises more, so the rest
+ * of the road's curves that way round are worked out in the background, a little at a time, as the map's own are.
  */
 import type { SurfaceId } from '../../core/sim';
-import { NOWHERE, ranked, type Spot } from './spots';
+import { units } from '../units';
+import { createSpotFinder, NOWHERE, ranked, type Driving, type Ground, type Spot } from './spots';
+import type { WholeRoad } from './wholeRoad';
 
 /** Where a curve is on its road: the `at`th of `of`. `at` is 0 when this one needs no slowing down at that speed. */
 export interface OnRoad {
@@ -52,4 +55,35 @@ export function onward(spots: readonly Spot[], from: Spot | null, surface: Surfa
     if (next) return next;
   }
   return null;
+}
+
+export interface Lessons {
+  /** The map's answers, with the rest of this one's road the same way round as far as it's worked out. */
+  with(spots: readonly Spot[], from: Spot | undefined, driving: Driving): readonly Spot[];
+}
+
+/** `learned` hears when more of a road is worked out. */
+export function createLessons(ground: Ground, learned: () => void): Lessons {
+  /** The road being worked out, the way round, and for what. */
+  let road: WholeRoad | null = null, forward = true, asked = '';
+  let extra: readonly Spot[] = [];
+  const finder = createSpotFinder(ground, (found) => {
+    extra = found;
+    learned();
+  });
+  return {
+    with(spots, from, driving) {
+      const key = JSON.stringify([driving.speed, driving.car.spec, driving.tyres, units.now]);
+      if (from && (from.road !== road || from.curve.forward !== forward || key !== asked)) {
+        [road, forward, asked, extra] = [from.road, from.curve.forward, key, []];
+        const shown = new Set(spots.map(({ curve }) => curve));
+        const rest = road.curves.filter((curve) => curve.forward === forward && !shown.has(curve)).map((curve) => ({ road: road!, curve }));
+        if (rest.length) finder.ask(rest, { ...driving });
+      }
+      if (!extra.length) return spots;
+      const shown = new Set(spots.map(({ curve }) => curve));
+      const more = extra.filter((spot) => spot.road === road && spot.curve.forward === forward && !shown.has(spot.curve));
+      return more.length ? [...spots, ...more] : spots;
+    },
+  };
 }
