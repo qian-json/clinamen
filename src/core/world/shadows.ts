@@ -1,7 +1,8 @@
 import {
   Color, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Material, Mesh, OrthographicCamera, PlaneGeometry, RGFormat, Scene,
-  ShaderMaterial, UnsignedByteType, Vector2, Vector3, WebGLRenderTarget, type WebGLRenderer,
+  ShaderMaterial, UnsignedByteType, Vector2, Vector3, WebGLRenderTarget, type Object3D, type WebGLRenderer,
 } from 'three';
+import { compileInPieces } from '../shaders';
 import type { Shade } from './shade';
 
 /**
@@ -78,16 +79,21 @@ export function makeShadows(shade: Shade, world: Scene, size: number): Shadows {
     },
     stale() { lastSoft = -1; },
     compile(renderer) {
-      const own = [...casters].map(([mesh, material]) => {
-        const before = mesh.material;
-        mesh.material = material;
-        return () => (mesh.material = before);
+      // One at a time, each in the clothes it wears for the sun only while it's asked, because pictures are drawn in between.
+      const standing = [...casters.keys()].filter((mesh) => {
+        let top: Object3D = mesh;
+        while (top.parent) top = top.parent;
+        return top === world;
       });
-      renderer.setRenderTarget(sharp);
-      const made = renderer.compileAsync(world, camera);
-      renderer.setRenderTarget(null);
-      own.forEach((back) => back());
-      return made;
+      return compileInPieces(renderer, standing, camera, world, {
+        target: sharp,
+        around(ask, part) {
+          const mesh = part as Mesh, before = mesh.material;
+          mesh.material = casters.get(mesh) ?? before;
+          ask();
+          mesh.material = before;
+        },
+      });
     },
     update(renderer, focus, wanted, sun, soft, turning) {
       // In steps, so a rising camera doesn't redraw it every frame.

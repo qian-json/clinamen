@@ -61,7 +61,7 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
   const grow = (fine: number) => [...CONIFERS.map((c) => () => growConifer(c, fine)), () => growBroadleaf(5, fine), () => growBroadleaf(12, fine), () => growBush(3, fine)];
   let grown = false;
   function* growAll(): Work {
-    boughs.draw();
+    yield* boughs.draw();
     yield;
     for (const [into, detail] of [[coarse, 0.35], [fine, 1]] as const) for (const [k, make] of grow(detail).entries()) {
       const { attributes, index } = make();
@@ -455,31 +455,37 @@ function* photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leav
   const beside = new OrthographicCamera(-0.31, 0.31, 1.02, -0.02, 0.1, 10);
   const above = new OrthographicCamera(-0.31, 0.31, 0.31, -0.31, 0.1, 10);
   above.rotation.x = -Math.PI / 2;
-  // From here on in one go, because it borrows the renderer.
+  // It borrows the renderer, and gives it back before every pause, one tree's two pictures at a time.
+  const clear = new Color(), none = new Color(0);
+  const borrow = (run: () => void) => {
+    renderer.getClearColor(clear);
+    const alpha = renderer.getClearAlpha();
+    renderer.setClearColor(none, 0);
+    renderer.setRenderTarget(target);
+    renderer.autoClear = false;
+    run();
+    renderer.autoClear = true;
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(clear, alpha);
+  };
   yield;
-  const clear = new Color();
-  renderer.getClearColor(clear);
-  const alpha = renderer.getClearAlpha();
-  renderer.setClearColor(new Color(0), 0);
-  renderer.setRenderTarget(target);
-  renderer.clear();
-  renderer.autoClear = false;
+  borrow(() => renderer.clear());
   for (let k = 0; k < PICTURES; k++) {
+    yield;
     leafOut.value = k === BUSH || (k >= LEAFY_GROVE && k !== BARE_GROVE) ? 1 : 0;
     beside.position.set(k, 0, 5);
     above.position.set(k, 5, 0);
-    for (const camera of [beside, above]) {
-      const side = camera === beside;
-      target.viewport.set(k * SHEET.wide, side ? 0 : SHEET.tall + SHEET.gap, SHEET.wide, side ? SHEET.tall : SHEET.wide);
-      target.scissor.copy(target.viewport);
-      target.scissorTest = true;
-      renderer.setRenderTarget(target);
-      renderer.render(scene, camera);
-    }
+    borrow(() => {
+      for (const camera of [beside, above]) {
+        const side = camera === beside;
+        target.viewport.set(k * SHEET.wide, side ? 0 : SHEET.tall + SHEET.gap, SHEET.wide, side ? SHEET.tall : SHEET.wide);
+        target.scissor.copy(target.viewport);
+        target.scissorTest = true;
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+      }
+    });
   }
-  renderer.autoClear = true;
-  renderer.setRenderTarget(null);
-  renderer.setClearColor(clear, alpha);
   scene.traverse((o) => (o as InstancedMesh).isInstancedMesh && (o as InstancedMesh).dispose());
   material.dispose();
 }

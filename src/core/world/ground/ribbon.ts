@@ -175,7 +175,8 @@ export function* makeRibbon(ground: Ground, width: { left: Float32Array; right: 
   };
 
   for (let i = 0; i < path.count; i++) {
-    if (i % 30 === 29) yield;
+    // A row asks the ground for its height a hundred times or more, so only a few rows at a time.
+    if (i % 6 === 5) yield;
     const c = Math.cos(path.psi[i]), q = Math.sin(path.psi[i]), s = path.first + i;
     surface = acrossRoad(path, s);
     edges = [edgeAt(path, s, -1), edgeAt(path, s, 1)];

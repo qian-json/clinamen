@@ -4,8 +4,8 @@ import { createCar, type Car } from '../../core/car';
 import type { OwnCar } from '../../core/cars';
 import type { LatLon } from '../../core/road';
 import { project, type CarState, type Road, type SurfaceId } from '../../core/sim';
-import { climateAt, createStage, days, type Scenery, type Stage } from '../../core/world';
-import { breath, inPieces } from '../../core/world/pieces';
+import { climateAt, days, makeStage, type Scenery, type Stage } from '../../core/world';
+import { breath, inPieces, type Work } from '../../core/world/pieces';
 import { someone } from '../ui/parked';
 import { metresPerUnit, toUnits } from '../../core/road/geo';
 import { plateFor } from '../table/words';
@@ -126,14 +126,18 @@ function sceneryOf({ neighbours, land: real, at, leftHand, whole }: Around, { ro
   };
 }
 
-export function createPlace(canvas: HTMLCanvasElement, mine: OwnCar): Place {
+/** Made a piece at a time, because it's made while somebody looks at the table. */
+export function* makePlace(canvas: HTMLCanvasElement, mine: OwnCar): Work<Place> {
   // Getting ready out of sight, with nobody waiting to drive yet.
   const unseen = () => !someone.driving && !!canvas.closest('[inert]');
-  const stage = createStage(canvas, days.snow, { restAfter: 8, behind: unseen });
+  const stage = yield* makeStage(canvas, days.snow, { restAfter: 8, behind: unseen });
   const scene: Scene = stage.scene, low = stage.detail === 'low';
+  yield;
   const car = createCar({ ...mine, paint: PAINT, contactShadow: false, changed: () => stage.redraw() });
   stage.addCar(car.object, car.measures);
+  yield;
   const [town, hills, post] = [createTown(scene, low), createHills(scene, low), createPost(scene)];
+  yield;
   let paint: RoadPaint | null = null;
   /** More signs and paint, for the curves ahead in free drive. The first ones are `post` and `paint`. */
   const posts: Post[] = [], paints: RoadPaint[] = [];

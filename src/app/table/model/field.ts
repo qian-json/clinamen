@@ -31,6 +31,8 @@ export interface Field {
   setView(view: View): void;
   /** Draw whatever changed. True when something did. */
   update(renderer: WebGLRenderer): boolean;
+  /** Makes both shaders without holding up the page. The streets one is otherwise first made when a town's streets come in, in the middle of a picture. */
+  warm(renderer: WebGLRenderer): Promise<unknown>;
   dispose(): void;
 }
 
@@ -188,6 +190,12 @@ export function makeField(renderer: WebGLRenderer): Field {
       streetMesh.visible = streets > 0;
       draw(gl, streetMesh, lanes, NONE);
       return true;
+    },
+    warm(gl) {
+      gl.setRenderTarget(road);
+      const made = [roadMesh, streetMesh].map((mesh) => gl.compileAsync(mesh, above));
+      gl.setRenderTarget(null);
+      return Promise.all(made);
     },
     dispose() {
       for (const mesh of [roadMesh, streetMesh]) {

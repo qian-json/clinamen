@@ -33,3 +33,12 @@ export async function inPieces(work: Work, wanted: () => boolean, behind?: () =>
     while (performance.now() < until) if (work.next().done) return true;
   }
 }
+
+/** The same for work that makes something, done to the end however long it takes. Resolves with what it made. */
+export async function madeInPieces<T>(work: Work<T>): Promise<T> {
+  let made: T | undefined;
+  await inPieces((function* () {
+    made = yield* work;
+  })(), () => true);
+  return made as T;
+}

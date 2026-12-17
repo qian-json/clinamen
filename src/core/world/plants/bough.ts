@@ -1,4 +1,5 @@
 import { CanvasTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, type Texture } from 'three';
+import type { Work } from '../pieces';
 import { random } from '../random';
 
 /**
@@ -6,7 +7,7 @@ import { random } from '../random';
  * Red: snow. Green: how light the needle is. Blue: where there is anything at all.
  * It starts out empty, and drawing it takes a moment, so that comes separately.
  */
-export function makeBoughs(): { texture: Texture; draw(): void } {
+export function makeBoughs(): { texture: Texture; draw(): Work } {
   const W = 768, H = 384;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -22,8 +23,8 @@ export function makeBoughs(): { texture: Texture; draw(): void } {
   t.anisotropy = 4;
   return {
     texture: t,
-    draw() {
-      for (let k = 0; k < 2; k++) bough(g, random(31 + k * 17), k * H, W, H);
+    *draw() {
+      for (let k = 0; k < 2; k++) yield* bough(g, random(31 + k * 17), k * H, W, H);
       t.needsUpdate = true;
     },
   };
@@ -32,7 +33,8 @@ export function makeBoughs(): { texture: Texture; draw(): void } {
 /** Share of the half-width the bough fills at a distance along it: slim at the trunk, full, then a point. */
 const outline = (u: number) => Math.min(1, 0.35 + u * 2.6) * Math.pow(1 - u, 0.62);
 
-function bough(g: CanvasRenderingContext2D, rnd: () => number, top: number, W: number, H: number) {
+/** A few twigs at a time: thousands of needles are drawn one stroke each. */
+function* bough(g: CanvasRenderingContext2D, rnd: () => number, top: number, W: number, H: number): Work {
   const mid = top + H / 2;
   const twigs: { x: number; y: number; dx: number; dy: number; length: number }[] = [];
   const sway = (u: number) => Math.sin(u * 5 + top) * H * 0.018;
@@ -52,7 +54,8 @@ function bough(g: CanvasRenderingContext2D, rnd: () => number, top: number, W: n
     g.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
     g.stroke();
   };
-  for (const t of twigs) {
+  for (const [i, t] of twigs.entries()) {
+    if (i % 8 === 7) yield;
     const angle = Math.atan2(t.dy, t.dx);
     for (let d = 0; d < t.length; d += 2.1) {
       const x = t.x + t.dx * d, y = t.y + t.dy * d, end = 1 - d / t.length;
@@ -62,7 +65,8 @@ function bough(g: CanvasRenderingContext2D, rnd: () => number, top: number, W: n
     needle(t.x + t.dx * t.length, t.y + t.dy * t.length, angle, 12, 0.8);
   }
   // Snow rests along each twig and bridges the gaps near the stem.
-  for (const t of twigs) {
+  for (const [i, t] of twigs.entries()) {
+    if (i % 16 === 15) yield;
     for (let d = t.length * 0.04; d < t.length * (0.8 + rnd() * 0.16); d += 5) {
       const u = d / t.length;
       const r = (8.5 + rnd() * 8) * (1.05 - u * 0.55);

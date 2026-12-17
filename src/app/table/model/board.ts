@@ -97,8 +97,11 @@ export function makeBoard(anisotropy: number): Board {
     const { dial, apart } = PLACES[shape ?? 'wide'];
     return new Vector3(dial[0] + (index - 2) * apart, TOP, edge + dial[1]);
   };
+  /** The deck was printed once the typeface was here. Until then it's printed again every time it's asked. */
+  let inked = false;
   function reprint(): void {
     if (!shape) return;
+    inked = document.fonts?.check('700 20px "Overpass Variable"') ?? true;
     drawDeck(canvas, shape, size.width, scale, turnFor);
     // A picture of another size needs a new place on the graphics chip.
     print.dispose();
@@ -143,6 +146,8 @@ export function makeBoard(anisotropy: number): Board {
       reprint();
     },
     setScale(next) {
+      // Every new curve asks again. Printing the same deck costs a picture's time, and sending it to the chip as much again.
+      if (next === scale && inked) return;
       scale = next;
       shown = '';
       reprint();

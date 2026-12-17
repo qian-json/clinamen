@@ -6,6 +6,7 @@ import {
   createSim, driveSeconds, roughSlowDown, startState, SURFACES,
   type CarState, type Drive as Film, type Hopeless, type Road, type Setup, type SlowDown, type SurfaceId,
 } from '../../core/sim';
+import { madeInPieces } from '../../core/world/pieces';
 import { madeUpHouses } from '../table/model/homes';
 import type { TableVisit } from '../table/table';
 import { createCredits } from '../ui/credits';
@@ -21,7 +22,7 @@ import { fetchLand } from './hills';
 import { createHint } from './hint';
 import { fetchNeighbourhood, unpavedAt, type Neighbourhood } from './neighbourhood';
 import { momentOf, pointOn } from './path';
-import { createPlace, type Place } from './place';
+import { makePlace, type Place } from './place';
 import { leftAlone, startRide, type Ride } from './ride';
 import { aftermath, arriving, behind, lifted, makeGlider, overPaint, type Frame, type Glider } from './shots';
 import { createSpeed } from './speed';
@@ -133,6 +134,8 @@ export function createDrive(options: DriveOptions): Drive {
   let worse: { surface: SurfaceId; course: Course } | null = null;
   let leftHand = false;
   let showing = false, visit = 0, looking: AbortController | null = null;
+  /** The place on its way, the first time, and whether this drive was thrown away. */
+  let placing: Promise<void> | null = null, gone = false;
   /** This drive is the one that shows how it's done. */
   let lesson = false;
   /**
@@ -608,9 +611,18 @@ export function createDrive(options: DriveOptions): Drive {
       const { curve, car, surface } = next, { at } = curve;
       leftHand = !!curve.leftHand;
       if (!place) {
-        place = createPlace(canvas, car);
-        glider = makeGlider(place.stage.view);
-        place.stage.onFrame(step);
+        // The first time, it's made a piece at a time, so the table someone is looking at meanwhile keeps moving.
+        placing ??= madeInPieces(makePlace(canvas, car)).then((made) => {
+          if (gone) return made.dispose();
+          place = made;
+          glider = makeGlider(made.stage.view);
+          made.stage.onFrame(step);
+        }, (error) => {
+          placing = null;
+          throw error;
+        });
+        await placing;
+        if (mine !== visit || !place) return;
       }
       if (next.free) return prepareFree(next, mine, signal);
       const dayOf = (on: SurfaceId): Setup => questionOf(curve, next, on).setup;
@@ -673,6 +685,7 @@ export function createDrive(options: DriveOptions): Drive {
       element.hidden = true;
     },
     dispose() {
+      gone = true;
       visit++;
       showing = false;
       looking?.abort();
