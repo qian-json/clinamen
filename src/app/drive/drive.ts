@@ -188,7 +188,8 @@ export function createDrive(options: DriveOptions): Drive {
     if (free) return rollFree();
     if (!place || !glider || !course) return;
     lesson = show;
-    braked = show ? null : -Infinity;
+    // A long way down from the sign starts the car past it, already slowed, so there's no braking of theirs to tell.
+    braked = show || (course.slow.kind === 'slow' && course.from >= course.slow.start) ? null : -Infinity;
     ride = startRide(course, show, leftHand);
     const on = options.where?.() ?? '';
     if (count.textContent !== on) count.textContent = on;
