@@ -19,7 +19,17 @@
 :where(.table) .icon { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 
 .table-paper, .table canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.table-paper { opacity: 0; }
+/*
+ * A photographer's paper sweep under the board: the colour comes from the road on it, the light from one big window
+ * up and to the left, so it's brightest behind the board and falls off into the corners and toward you.
+ */
+.table-paper {
+  opacity: 0;
+  background-image:
+    radial-gradient(70% 60% at 38% 30%, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0) 70%),
+    radial-gradient(140% 110% at 50% 40%, transparent 55%, rgb(20 33 43 / 0.16) 100%),
+    linear-gradient(rgb(255 255 255 / 0.1), transparent 45%, rgb(20 33 43 / 0.07));
+}
 .table canvas { touch-action: none; }
 .table-safe { position: absolute; inset: var(--top) var(--right) var(--bottom) var(--left); visibility: hidden; pointer-events: none; }
 
@@ -30,9 +40,10 @@
 
 .table-top { position: absolute; left: calc(max(var(--edge), var(--left) + 10px) - 10px); top: max(14px, var(--top)); display: flex; align-items: center; gap: var(--s2); max-width: calc(100% - 2 * max(var(--edge), var(--left) + 10px) - 44px); pointer-events: none; }
 .table-back { flex: none; pointer-events: auto; }
-.table-top h2 { min-width: 0; padding-top: 3px; font-size: var(--t-body); line-height: 1.2; }
+/* The road's name on a green street sign, white letters inside a white rim. */
+.table-top h2 { min-width: 0; padding: 9px var(--s3) 6px; border-radius: var(--r-key); color: #fff; background: var(--green); box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 3.5px rgb(255 255 255 / 0.92), 0 2px 0 #00422e, 0 8px 18px -10px rgb(0 40 30 / 0.6); font-size: var(--t-body); line-height: 1.2; }
 .table-top b { font-weight: 800; margin-right: 0.5em; }
-.table-top span { font-weight: 500; }
+.table-top span { font-weight: 500; color: rgb(255 255 255 / 0.86); }
 
 .table-say { position: absolute; left: max(var(--edge), var(--left) + 6px); bottom: calc(max(var(--edge), var(--bottom)) + 16px); width: clamp(280px, 30vw, 400px); display: grid; justify-items: start; gap: var(--s5); pointer-events: none; }
 /* As tall as the longest line, so the board doesn't move with every word. */
@@ -85,7 +96,7 @@
 .table-hand > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .table-hand:has(:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--ring-gap); }
 /* Once per device, the car says it can be tapped, like the map's biggest sign. It waits so it never talks over the answer. */
-.table-car-hand::after { content: "Tap"; position: absolute; left: 50%; bottom: 100%; translate: -50% -4px; padding: 5px 10px 2px; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 750; font-size: 15px; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+.table-car-hand::after { content: "Tap"; position: absolute; left: 50%; bottom: 100%; translate: -50% -4px; padding: 6px 11px 3px; border-radius: 8px; color: #fff; background: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink), inset 0 0 0 3px rgb(246 250 253 / 0.85), 0 6px 14px -8px rgb(20 33 43 / 0.7); font-weight: 780; font-size: 15px; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 .there .table-car-hand.nudge::after { opacity: 1; transition-delay: 2.5s; animation: car-nudge 0.6s var(--out) 2.9s 2 alternate both; }
 @keyframes car-nudge { from { transform: none; } to { transform: translateY(-4px); } }
 /* Upright, the car sits right under the dial's labels, so the word goes beside it. */
@@ -95,7 +106,9 @@
 }
 
 /* Tires and car: a white plate lying by the board, no taller than it has to be. */
-.table-picker { position: static; width: 100%; margin: 0; padding: var(--s2); border: 0; border-radius: var(--r-sheet); outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 1px 2px rgb(20 33 43 / 0.2), 0 16px 36px -10px rgb(20 33 43 / 0.4); pointer-events: auto; animation: picker-in 0.24s var(--out); }
+.table-picker { position: static; width: 100%; margin: 0; padding: 10px; border: 0; border-radius: var(--r-sheet); outline: none !important; color: var(--ink); background: var(--lacquer); pointer-events: auto; animation: picker-in 0.24s var(--out); }
+/* Rimmed like the plates. It takes the focus when it opens, so the rim has to win over the focus ring's shadow. */
+.table .table-picker, .table .table-picker:focus-visible { box-shadow: inset 0 0 0 2px var(--lacquer), inset 0 0 0 4px var(--ink), 0 2px 0 rgb(20 33 43 / 0.22), 0 16px 36px -10px rgb(20 33 43 / 0.45); }
 @keyframes picker-in { from { opacity: 0; transform: translateY(8px); } }
 .table-picker:not([open]) { display: none; }
 .choosing .table-drive { display: none; }
@@ -190,7 +203,8 @@
   .table-top { left: 6px; }
   .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .table-top h2 { font-size: var(--t-small); }
-  .table-top span { font-size: 13px; color: var(--ink-soft); }
+  .table-top span { font-size: 13px; }
+  .table-top h2 { padding: 7px 10px 4px; }
   .table-credit { left: 0; right: 0; bottom: max(8px, var(--bottom)); justify-content: center; font-size: 11px; }
   .choosing .table-say { left: var(--s2); right: var(--s2); gap: var(--s2); }
   .table-shapes { margin-top: var(--s1); }
@@ -223,7 +237,7 @@
   .table-parts b { font-size: var(--t-small); }
   .table .table-drive { min-height: 44px; padding-inline: var(--s5); font-size: 17px; }
   .choosing .table-say { width: 290px; gap: var(--s1); bottom: calc(max(6px, var(--bottom)) + 16px); }
-  .table-picker { padding: 6px; border-radius: var(--r-plate); }
+  .table-picker { padding: 8px; border-radius: var(--r-plate); }
   .table-search input { height: 44px; }
   .table-shapes { margin-top: 2px; }
   .table-choice { min-height: 44px; padding: 2px 1px 1px; font-size: 11px; }
