@@ -121,6 +121,7 @@ export function createDrive(options: DriveOptions): Drive {
   const control = createControl(pad, ring, () => {
     hint.hide();
     if (act.name === 'drive') say(null);
+    if (lesson) braked = ride && course?.slow.kind === 'slow' && ride.state.s < course.slow.start ? -Infinity : null;
     ride?.take();
     lesson = false;
   });
@@ -134,6 +135,11 @@ export function createDrive(options: DriveOptions): Drive {
   let showing = false, visit = 0, looking: AbortController | null = null;
   /** This drive is the one that shows how it's done. */
   let lesson = false;
+  /**
+   * Metres before the sign where they first braked, below 0 past it. -Infinity until they do, and null when the braking
+   * wasn't theirs to begin with, because they took over from the one showing how once the sign was behind them.
+   */
+  let braked: number | null = null;
   /** Free drive: the road ahead and its answers, the car on it, and how it has gone so far. */
   let free: Free | null = null, freeRide: FreeRide | null = null;
   let made = 0, crashes = 0;
@@ -182,6 +188,7 @@ export function createDrive(options: DriveOptions): Drive {
     if (free) return rollFree();
     if (!place || !glider || !course) return;
     lesson = show;
+    braked = show ? null : -Infinity;
     ride = startRide(course, show, leftHand);
     const on = options.where?.() ?? '';
     if (count.textContent !== on) count.textContent = on;
@@ -357,6 +364,7 @@ export function createDrive(options: DriveOptions): Drive {
   /** The car and its marks where the ride is now. */
   function follow(): void {
     const { state } = ride!, { slow, most } = course!;
+    if (braked === -Infinity && state.brake > 0.05 && slow.kind === 'slow' && !freeRide) braked = slow.start - state.s;
     place!.show(state, true);
     frame.shake = calm.matches ? 0 : place!.shake;
     speed.read(Math.hypot(state.u, state.v), slow.kind === 'slow' && state.s > slow.start ? most(state.s) : Infinity);
@@ -466,7 +474,7 @@ export function createDrive(options: DriveOptions): Drive {
     if (!made && ending !== 'stuck' && slow.kind === 'slow') choices.push(['Watch', () => roll(true)]);
     // There's always a way on, and once you've made it, it comes first.
     if (next) choices[ending === 'made' || ending === 'comfort' ? 'unshift' : 'push'](['Next curve', next]);
-    say(lineFor(ending, entry ?? state.u, state.s < road.curve.start, worse?.surface ?? null), ...choices.map(([name, go], i) => button(name, i ? 'plate drive-quiet' : 'plate go drive-main', go)));
+    say(lineFor(ending, entry ?? state.u, state.s < road.curve.start, worse?.surface ?? null, slow.kind === 'slow' ? braked : null), ...choices.map(([name, go], i) => button(name, i ? 'plate drive-quiet' : 'plate go drive-main', go)));
   }
 
   /** The season turns around them, and they're back before the sign, which now stands where this road needs it. */

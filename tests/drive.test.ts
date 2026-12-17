@@ -259,6 +259,16 @@ describe('what it says and where it is', () => {
     expect(lineFor('gotAway', 20, false, 'snow')).toBe('Made it. On snow you’d have crashed.');
   });
 
+  it('says where they started braking against the sign, when that was theirs', () => {
+    expect(lineFor('made', 20, false, null, 30)).toMatch(/^Made it\. You braked 100\sft before the sign\.$|^Made it\. You braked 30\sm before the sign\.$/);
+    expect(lineFor('made', 20, false, null, -12)).toMatch(/^Made it\. You braked (40\sft|10\sm) past the sign\.$/);
+    expect(lineFor('made', 20, false, null, 2)).toBe('Made it. You braked at the sign.');
+    // Without braking, or when it was the one showing how, the speed is what's worth knowing.
+    expect(lineFor('made', 20, false, null, -Infinity)).toBe(lineFor('made', 20, false, null));
+    expect(lineFor('off', 20, false, null, -Infinity)).toBe('You slid off. You never braked.');
+    expect(lineFor('off', 20, false, null, null)).toBe('You slid off.');
+  });
+
   it('is a town between houses and not beside a lone farm', () => {
     const house = (x: number, y: number) => ({ corners: [{ x, y }], area: 130 });
     const street = Array.from({ length: 12 }, (_, i) => [house(i * 25, 20), house(i * 25, -20)]).flat();
