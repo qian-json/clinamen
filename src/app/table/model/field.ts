@@ -158,7 +158,7 @@ export function makeField(renderer: WebGLRenderer): Field {
       const edge: number[] = [];
       const index: number[] = [];
       for (const { line } of list) {
-        for (const [a, b] of piecesOf(line)) {
+        for (const [a, b] of piecesOf(rounded(line))) {
           const v = place.length / 4;
           for (const [along, side] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
             place.push(a.x, a.y, b.x, b.y);
@@ -201,6 +201,31 @@ export function makeField(renderer: WebGLRenderer): Field {
 }
 
 type Point = SideStreet['line'][number];
+
+/** Corners of a street are rounded off over up to this many metres each way, so it never kinks. */
+const ROUND = 7;
+
+/** The same street with every corner rounded off along a curve that starts and ends going the way the street does. */
+function rounded(line: readonly Point[]): Point[] {
+  if (line.length < 3) return [...line];
+  const out: Point[] = [line[0]];
+  const at = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, half: a.half + (b.half - a.half) * t });
+  for (let i = 1; i < line.length - 1; i++) {
+    const [a, p, b] = [line[i - 1], line[i], line[i + 1]];
+    const [ta, tb] = [Math.hypot(a.x - p.x, a.y - p.y), Math.hypot(b.x - p.x, b.y - p.y)];
+    if (ta < 1e-3 || tb < 1e-3) continue;
+    const d = Math.min(ROUND, ta / 2, tb / 2), from = at(p, a, d / ta), to = at(p, b, d / tb);
+    out.push(from);
+    const parts = Math.max(2, Math.ceil(d * 1.5));
+    for (let k = 1; k < parts; k++) {
+      const t = k / parts, [u, v, w] = [(1 - t) ** 2, 2 * t * (1 - t), t * t];
+      out.push({ x: from.x * u + p.x * v + to.x * w, y: from.y * u + p.y * v + to.y * w, half: from.half * u + p.half * v + to.half * w });
+    }
+    out.push(to);
+  }
+  out.push(line[line.length - 1]);
+  return out;
+}
 /** A street as the fewest straight pieces that still follow it. */
 function piecesOf(line: readonly Point[]): [Point, Point][] {
   const pieces: [Point, Point][] = [];

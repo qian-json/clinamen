@@ -148,7 +148,8 @@ void main() {
   }
 
   vec3 up = normalize(vNormal);
-  float town = vRoad.z, paved = smoothstep(0.4, 0.6, town);
+  // Below 0 it's a side street's verge: the town's lawn, without a kerb or a pavement.
+  float town = abs(vRoad.z), paved = smoothstep(0.4, 0.6, vRoad.z);
   // Too steep for earth or for much snow to stay on.
   float cliff = uReal > 0.0 ? uReal * smoothstep(0.83, 0.71, up.y + (mid.r - 0.5) * 0.3 + (fine.r - 0.5) * 0.2) * smoothstep(1.5, 4.0, past) : 0.0;
   float berm = smoothstep(0.0, 0.5, past) * (1.0 - smoothstep(1.8, 4.2, past));
@@ -338,13 +339,21 @@ void main() {
         vec3 tar = vec3(0.112, 0.133, 0.155) * (0.5 + 1.0 * stone) * (0.78 + 0.44 * blotch);
         tar *= 1.0 - 0.13 * wheel - 0.16 * drips * scuffs.r;
         tar *= 1.0 - 0.2 * smoothstep(-0.7, 0.0, past) * fine.r;
-        // Cracks sealed with fresh tar, and a patch here and there where the road was dug up.
-        float crack = smoothstep(0.02, 0.0, texture2D(uNoise, w * 0.027).g) * smoothstep(0.49, 0.54, wide.r);
-        float part = floor(s / 31.0), where_ = fract(sin(part * 91.7) * 4375.5);
-        vec2 q = vec2(fract(s / 31.0) * 31.0 - 6.0 - where_ * 14.0, n - (where_ > 0.5 ? 0.2 : lane + 0.1));
-        float patch_ = step(0.6, fract(where_ * 17.0)) * smoothstep(0.04, 0.0, max(abs(q.x) - 1.6 - where_ * 3.0, abs(q.y) - 1.15));
-        tar = mix(tar, tar * 0.62, patch_ * (1.0 - 0.7 * smoothstep(0.1, 0.0, abs(abs(q.y) - 1.1))));
-        tar = mix(tar, vec3(0.02), 0.75 * crack);
+        // Cracks sealed with tar. Thinner than a pixel far off, they fade instead of flickering.
+        float cracked = texture2D(uNoise, w * 0.027).g, blur_ = max(fwidth(cracked), 0.003);
+        float crack = (1.0 - smoothstep(0.009, 0.009 + blur_ * 1.5, cracked)) * min(1.0, 0.012 / blur_) * smoothstep(0.49, 0.54, wide.r);
+        // Now and then a stretch of one lane was dug up and filled again, along the lane: a long strip in a wheel track or
+        // the whole lane, darker while it's new and faded when it's old, with ragged edges and a seam of tar around it.
+        float part = floor(s / 43.0), where_ = fract(sin(part * 91.7) * 4375.5), kind = fract(where_ * 17.0);
+        float track_ = step(0.84, kind), reach_ = mix(3.0, 13.0, fract(where_ * 5.3));
+        vec2 q = vec2(fract(s / 43.0) * 43.0 - 21.5 + (where_ - 0.5) * 12.0, n - (where_ > 0.5 ? 0.0 : lane) - track_ * (fract(where_ * 3.1) > 0.5 ? 0.77 : -0.77));
+        float frayed = (mid.r - 0.5) * 0.7 + (fine.r - 0.5) * 0.45 + (grit.r - 0.5) * 0.12;
+        float box = max(abs(q.x) - reach_, (abs(q.y) - mix(1.45, 0.55, track_)) * 2.2) + frayed;
+        float patch_ = step(0.5, kind) * (1.0 - smoothstep(-0.12, 0.12, box));
+        float seam_ = step(0.5, kind) * (1.0 - smoothstep(0.02, 0.02 + max(fwidth(box), 0.01) * 1.5, abs(box))) * smoothstep(45.0, 12.0, dist) * smoothstep(0.35, 0.55, grit.g + 0.25);
+        tar = mix(tar, tar * mix(0.72, 0.92, fract(where_ * 7.3)) * (0.94 + 0.12 * grit.b), patch_);
+        tar = mix(tar, tar * 0.45, 0.5 * seam_);
+        tar = mix(tar, tar * 0.4, 0.75 * crack);
         rough = (chips.ba - 0.5) * 0.7 * near + crumbs * 0.08;
 
         if (uWet > 0.0) {

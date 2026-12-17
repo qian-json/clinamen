@@ -5,7 +5,7 @@ import type { Pull } from '../src/app/drive/control';
 import { lineFor } from '../src/app/drive/endings';
 import { startFreeRide, type FreeRide } from '../src/app/drive/freeRide';
 import { startRide, type Ride } from '../src/app/drive/ride';
-import { townAt } from '../src/app/drive/town';
+import { flare, rounded, townAt } from '../src/app/drive/town';
 import { STARTERS } from '../src/core/cars';
 import { builtInCurve } from '../src/core/road';
 import { CAR, hopeless, mphToMps, slowDown, startState, SURFACES, type Road, type Setup, type SurfaceId } from '../src/core/sim';
@@ -278,6 +278,31 @@ describe('what it says and where it is', () => {
     expect(townAt({ streets: [], woods: 0, woodsAt: () => 0, buildings: street.filter((_, i) => i !== 10) })(125, 0)).toBeGreaterThan(0.9);
     expect(town(900, 0)).toBeLessThan(0.1);
     expect(town(2000, 0)).toBe(0);
+  });
+});
+
+describe('a side street', () => {
+  it('turns a corner along a curve, never with a kink, and keeps its ends', () => {
+    const line = [{ x: 0, y: 0 }, ...Array.from({ length: 10 }, (_, i) => ({ x: (i + 1) * 6, y: 0 })), ...Array.from({ length: 10 }, (_, i) => ({ x: 60, y: (i + 1) * 6 }))];
+    const smooth = rounded(line);
+    expect(smooth[0]).toEqual(line[0]);
+    expect(smooth.at(-1)).toEqual(line.at(-1));
+    const way = (i: number) => Math.atan2(smooth[i + 1].y - smooth[i].y, smooth[i + 1].x - smooth[i].x);
+    for (let i = 1; i < smooth.length - 1; i++) {
+      expect(Math.abs(way(i) - way(i - 1))).toBeLessThan(0.2);
+      expect(Math.hypot(smooth[i].x - smooth[i - 1].x, smooth[i].y - smooth[i - 1].y)).toBeLessThan(1.01);
+    }
+    // It stays close to where the map has it.
+    expect(Math.min(...smooth.map((p) => Math.hypot(p.x - 60, p.y)))).toBeLessThan(2.5);
+  });
+
+  it('widens to meet the main road in a quarter circle', () => {
+    expect(flare(0)).toBeCloseTo(4.5);
+    expect(flare(4.5)).toBe(0);
+    expect(flare(9)).toBe(0);
+    for (let past = 0; past < 4.5; past += 0.25) expect(flare(past + 0.25)).toBeLessThanOrEqual(flare(past));
+    // Under the road it ends, so nothing shows through on the far side.
+    expect(flare(-2)).toBe(0);
   });
 });
 

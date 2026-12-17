@@ -53,7 +53,9 @@ export function streetsAt({ streets }: Neighbourhood): (x: number, y: number) =>
   const pieces = new Map<number, { a: Point; b: Point; reach: number }[]>();
   for (const { line, width } of streets) line.forEach((b, i) => {
     const a = line[Math.max(0, i - 1)], key = squareOf(b.x, b.y);
-    (pieces.get(key) ?? pieces.set(key, []).get(key)!).push({ a, b, reach: width / 2 + MOUTH });
+    // Near its ends a street may flare out to meet the main road.
+    const end = Math.min(...[line[0], line[line.length - 1]].map((p) => Math.hypot(p.x - b.x, p.y - b.y)));
+    (pieces.get(key) ?? pieces.set(key, []).get(key)!).push({ a, b, reach: width / 2 + MOUTH + (end < FLARE + width + 8 ? FLARE : 0) });
   });
   return (x, y) => [-16, 0, 16].some((dx) => [-16, 0, 16].some((dy) => pieces.get(squareOf(x + dx, y + dy))?.some(({ a, b, reach }) => {
     const [ex, ey] = [b.x - a.x, b.y - a.y], t = clamp(((x - a.x) * ex + (y - a.y) * ey) / (ex * ex + ey * ey || 1));
@@ -127,22 +129,35 @@ export function createTown(scene: Scene, low: boolean): Town {
         fresh.push(new Mesh(shape, solidMaterial(shade)), shadow);
       }
 
-      const paving: Paving = { position: [], normal: [], road: [], index: [], digs: new Map() };
-      const joined = meetings(around.streets, main);
+      const paving: Paving = { position: [], road: [], index: [], verge: [], digs: new Map() };
+      const joined = meetings(around.streets, main), lawn = townAt(around);
       for (const street of around.streets) {
-        pave(paving, street, main, joined, heightAt, later);
+        pave(paving, street, main, joined, heightAt, later, lawn);
         yield;
       }
       for (const part of ground) yield* open(part.geometry, paving.digs, main);
       if (paving.index.length) {
-        const shape = new BufferGeometry();
-        shape.setAttribute('position', new BufferAttribute(new Float32Array(paving.position), 3));
-        shape.setAttribute('normal', new BufferAttribute(new Float32Array(paving.normal), 3));
-        shape.setAttribute('road', new BufferAttribute(new Float32Array(paving.road), 2));
-        shape.setIndex(paving.index);
+        // The paving and its verges share their corners, so the light runs on smoothly from one into the other.
+        const position = new BufferAttribute(new Float32Array(paving.position), 3), road = new BufferAttribute(new Float32Array(paving.road), 3);
+        const whole = new BufferGeometry();
+        whole.setAttribute('position', position);
+        whole.setIndex([...paving.index, ...paving.verge]);
+        whole.computeVertexNormals();
+        const normal = whole.getAttribute('normal');
+        whole.dispose();
         const { vertexShader, fragmentShader, uniforms } = ground[0].material;
-        // The stage's mirror is level with the main road and would show nonsense here.
-        fresh.push(new Mesh(shape, new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, uMirrorOn: { value: 0 }, uGrip: { value: SALTED } }, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -30 })));
+        // The stage's mirror is level with the main road and would show nonsense here. The verge lies under the paving
+        // where two streets cross, and both lie over the field.
+        const layer = (index: number[], units: number) => {
+          const shape = new BufferGeometry();
+          shape.setAttribute('position', position);
+          shape.setAttribute('normal', normal);
+          shape.setAttribute('road', road);
+          shape.setIndex(index);
+          return new Mesh(shape, new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...uniforms, uMirrorOn: { value: 0 }, uGrip: { value: SALTED } }, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: units }));
+        };
+        if (paving.verge.length) fresh.push(layer(paving.verge, -30));
+        fresh.push(layer(paving.index, -60));
       }
       clear();
       for (const spot of spots) take(...spot);
@@ -265,9 +280,11 @@ function gable(solid: Solid, [a, b, c, d]: readonly Point[], top: number, wall: 
 // ---- side streets ----
 interface Paving {
   position: number[];
-  normal: number[];
+  /** How far along the street, the place on the main road whose surface it copies, and how much of a town it is, below 0 so no kerb is drawn. */
   road: number[];
+  /** The street itself, and the verges that soften its edges into the field. */
   index: number[];
+  verge: number[];
   /** Every piece of street, by 16 m squares, for lowering the snow under it. */
   digs: Map<number, Dig[]>;
 }
@@ -275,15 +292,26 @@ interface Dig { a: Point; b: Point; half: number; level: number }
 
 /**
  * Rows across a side street: on which side, how far out as a share of half its width, and the place on the main road
- * whose surface it copies. Those are picked between the painted lines, because side streets rarely have any.
+ * whose surface it copies, measured from the edge, from the edge line or from the middle of the lane. Those are picked
+ * between the painted lines, because side streets rarely have any. Two rows in the same place jump over a line.
  */
-const ROWS: readonly (readonly [side: number, share: number, copies: number])[] = [
-  [-1, 1, -2.35], [-1, 0.82, -1.85], [-1, 0.82, -1.5], [0, 0, 0], [1, 0.82, 1.5], [1, 0.82, -1.85], [1, 1, -2.35],
+const ROWS: readonly (readonly [side: number, share: number, copies: (edge: number, lane: number) => number])[] = [
+  [-1, 1, (edge) => edge], [-1, 0.82, (_, lane) => -lane / 2 - 0.05], [-1, 0.82, (_, lane) => -lane / 2 + 0.3], [0, 0, () => 0],
+  [1, 0.82, (_, lane) => lane / 2 - 0.3], [1, 0.82, (_, lane) => -lane / 2 - 0.05], [1, 1, (edge) => edge],
 ];
+/** Rows of verge past each edge, in metres, and how far each has come down to the ground, 0 to 1. */
+const VERGE = [[0.35, 0.3], [0.8, 0.7], [1.6, 1]] as const;
 /** Grip of what the side streets are covered in, only for its looks: packed snow with the tar showing in the tracks. */
 const SALTED = 0.4;
-/** Where a street meets the main road it's cut this finely, and within this many metres of it. */
+/** Where a street meets the main road it's cut this finely, and within this many metres of it. Elsewhere every `step` metres. */
 const FINE = { step: 1.2, near: 12 } as const;
+const STEP = 2.5;
+/** Corners of a street are rounded off over up to this many metres each way. */
+const ROUND = 7;
+/** Where a street meets the main road its edges curve out to meet the road's edge, with this radius in metres. */
+const FLARE = 4.5;
+/** Past this many metres from the main road a street lies on the ground and no longer follows the road's height. */
+const AWAY = 26;
 /** An end that meets nothing narrows away over this many metres, and one this close to another street does meet it. */
 const NARROW = 28, MEETS = 11;
 const squareOf = (x: number, y: number) => Math.floor(x / 16) * 73856093 + Math.floor(y / 16);
@@ -308,34 +336,81 @@ function meetings(streets: readonly SideStreet[], main: Main): Joined {
   };
 }
 
-function pave({ position, normal, road: copy, index, digs }: Paving, street: SideStreet, main: Main, joined: Joined, heightAt: HeightAt, take: Take): void {
+/**
+ * The same line as a smooth curve: points on a straight run are dropped, and every corner is rounded off along a curve that
+ * starts and ends going the way the line does, so the street never kinks. A point about every metre.
+ */
+export function rounded(line: readonly Point[]): Point[] {
+  const kept = [line[0]];
+  for (let i = 1; i < line.length - 1; i++) {
+    const [a, p, b] = [kept[kept.length - 1], line[i], line[i + 1]];
+    const turn = Math.atan2((p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x), (p.x - a.x) * (b.x - p.x) + (p.y - a.y) * (b.y - p.y));
+    if (Math.abs(turn) > 0.01 && Math.hypot(p.x - a.x, p.y - a.y) > 0.3) kept.push(p);
+  }
+  if (line.length > 1) kept.push(line[line.length - 1]);
+  const out: Point[] = [kept[0]];
+  const straight = (to: Point) => {
+    const from = out[out.length - 1], parts = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y));
+    for (let k = 1; k <= parts; k++) out.push({ x: from.x + ((to.x - from.x) * k) / parts, y: from.y + ((to.y - from.y) * k) / parts });
+  };
+  for (let i = 1; i < kept.length - 1; i++) {
+    const [a, p, b] = [kept[i - 1], kept[i], kept[i + 1]];
+    const [ta, tb] = [Math.hypot(a.x - p.x, a.y - p.y), Math.hypot(b.x - p.x, b.y - p.y)];
+    const d = Math.min(ROUND, ta / 2, tb / 2);
+    const from = { x: p.x + ((a.x - p.x) * d) / ta, y: p.y + ((a.y - p.y) * d) / ta }, to = { x: p.x + ((b.x - p.x) * d) / tb, y: p.y + ((b.y - p.y) * d) / tb };
+    straight(from);
+    const parts = Math.max(2, Math.ceil(d * 2));
+    for (let k = 1; k <= parts; k++) {
+      const t = k / parts, [u, v, w] = [(1 - t) ** 2, 2 * t * (1 - t), t * t];
+      out.push({ x: from.x * u + p.x * v + to.x * w, y: from.y * u + p.y * v + to.y * w });
+    }
+  }
+  if (kept.length > 1) straight(kept[kept.length - 1]);
+  return out.filter((p, i) => !i || Math.hypot(p.x - out[i - 1].x, p.y - out[i - 1].y) > 1e-3);
+}
+
+/** How much wider a street gets on each side this many metres past the main road's edge: a quarter circle out to meet it. */
+export function flare(past: number): number {
+  if (past >= FLARE) return 0;
+  if (past >= 0) return FLARE - Math.sqrt(FLARE ** 2 - (FLARE - past) ** 2);
+  return FLARE * clamp(1 + past / 1.5);
+}
+
+function pave({ position, road: copy, index, verge, digs }: Paving, street: SideStreet, main: Main, joined: Joined, heightAt: HeightAt, take: Take, lawn: (x: number, y: number) => number): void {
   const { line, width } = street;
   const [first, last] = [joined(line[0], street), joined(line[line.length - 1], street)];
+  // The ends that lie on the main road, where the street flares out to meet it.
+  const mouths = [line[0], line[line.length - 1]].map((end) => main.beside(end).past < width / 2);
+  const smooth = rounded(line);
   const spots: (Point & { past: number; s: number; along: number })[] = [];
-  let long = 0;
-  line.forEach((p, i) => {
-    const before = line[i - 1], gap = before ? Math.hypot(p.x - before.x, p.y - before.y) : 0;
-    const parts = before && Math.min(main.beside(p).past, main.beside(before).past) < FINE.near ? Math.max(1, Math.ceil(gap / FINE.step)) : 1;
-    for (let k = before ? 1 : parts; k <= parts; k++) {
-      const q = before ? { x: before.x + ((p.x - before.x) * k) / parts, y: before.y + ((p.y - before.y) * k) / parts } : p;
-      spots.push({ ...q, ...main.beside(q), along: (long += gap / parts) });
-    }
+  let long = 0, gone = 0;
+  smooth.forEach((p, i) => {
+    const before = smooth[i - 1], gap = before ? Math.hypot(p.x - before.x, p.y - before.y) : 0, here = main.beside(p);
+    long += gap;
+    gone += gap;
+    if (i && i < smooth.length - 1 && gone < (here.past < FINE.near ? FINE.step : STEP) - 0.01) return;
+    gone = 0;
+    spots.push({ ...p, ...here, along: long });
   });
   // Open at both ends, a short one would only be a smudge.
-  if (!first && !last && long < NARROW * 3) return;
+  if (spots.length < 2 || (!first && !last && long < NARROW * 3)) return;
 
   const roadAt = (s: number) => {
     const p = pointOn(main.road, s);
     return heightAt(p.x, p.y, s);
   };
-  const rows = spots.map(({ along }, i) => {
+  const lane = main.road.lane, edge = -Math.min(main.left, -main.right);
+  const rows = spots.map(({ along, past }, i) => {
     const [a, b] = [spots[Math.max(0, i - 1)], spots[Math.min(spots.length - 1, i + 1)]];
     const way = Math.atan2(b.y - a.y, b.x - a.x);
-    const half = (width / 2) * Math.min(1, first ? 1 : along / NARROW, last ? 1 : (long - along) / NARROW);
-    return { x: -Math.sin(way), y: Math.cos(way), half };
+    const base = (width / 2) * Math.min(1, first ? 1 : along / NARROW, last ? 1 : (long - along) / NARROW);
+    const mouth = (mouths[0] && along < FLARE + width + 8) || (mouths[1] && long - along < FLARE + width + 8);
+    return { x: -Math.sin(way), y: Math.cos(way), base, half: base + (mouth ? flare(past) : 0) };
   });
+  // How far a spot has left the road behind: 0 where it takes the road's height, 1 where it lies on the ground.
+  const away = spots.map(({ past }) => ease(clamp((past - 4) / (AWAY - 4))));
   // Level with the road where they meet, and lying on the ground farther out.
-  const levels = spots.map(({ past, s }, i) => {
+  const raw = spots.map(({ past, s }, i) => {
     // The highest ground around, because the snow between two of these spots can bulge.
     let lie = -Infinity;
     for (const k of [i - 1, i, i + 1]) {
@@ -345,36 +420,68 @@ function pave({ position, normal, road: copy, index, digs }: Paving, street: Sid
     // Far from the road the ground is drawn more roughly, so it needs a little more room. An open end goes into the ground.
     lie += (0.12 + Math.min(0.5, past * 0.004)) * clamp(rows[i].half) - 0.15 * (1 - clamp(rows[i].half));
     const level = roadAt(s) + 0.03;
-    return level + (lie - level) * ease(clamp((past - 4) / 22));
+    return level + (lie - level) * away[i];
+  });
+  // Evened out along the street, never below what it was: first the highest nearby, then the average of those.
+  const most = raw.map((_, i) => Math.max(...raw.slice(Math.max(0, i - 2), i + 3)));
+  const levels = raw.map((level, i) => {
+    const near = most.slice(Math.max(0, i - 2), i + 3);
+    return level + (near.reduce((sum, m) => sum + m, 0) / near.length - level) * away[i];
   });
 
   let before = -1;
   spots.forEach((spot, i) => {
-    const { x, y, half } = rows[i];
+    const { x, y, half, base } = rows[i];
     // It goes on a little way under the main road, so there's no gap in a corner when they meet at an angle.
-    if (spot.past < -half - 1.5) {
+    if (spot.past < -base - 1.5) {
       before = -1;
       return;
     }
     // Not from under the road, or the grass on its far side would go too.
     if (half > 0.5 && spot.past > 0) take(spot.x, spot.y, half + 1.5);
+    /** The height of the street at a point across it. Near the road each point follows the road beside it, and under it it sinks out of sight. */
+    const near = spot.past < AWAY, own = near ? roadAt(spot.s) : 0;
+    const levelAt = (p: Point): { level: number; under: boolean } => {
+      if (!near) return { level: levels[i], under: false };
+      const at = main.beside(p), road = roadAt(at.s);
+      const level = levels[i] + (road - own) * (1 - away[i]);
+      if (at.past >= -0.2) return { level, under: false };
+      return { level: Math.min(level, road + 0.03 - 0.2 * clamp(-(at.past + 0.2) / 0.4)), under: true };
+    };
+    const town = -lawn(spot.x, spot.y);
     const start = position.length / 3;
+    let lowest = Infinity;
+    const edges: number[] = [];
     for (const [side, share, copies] of ROWS) {
-      const n = side * share * half, p = { x: spot.x + x * n, y: spot.y + y * n };
-      let level = levels[i];
-      if (spot.past < FINE.near) {
-        const at = main.beside(p);
-        if (at.past < 0) level = roadAt(at.s) + 0.03 - 0.16 * clamp(-(at.past + 0.35) / 0.8);
-      }
+      const n = side * share * half, p = { x: spot.x + x * n, y: spot.y + y * n }, { level, under } = levelAt(p);
+      if (!under) lowest = Math.min(lowest, level);
+      if (share === 1) edges.push(level);
       position.push(p.x, level, -p.y);
-      normal.push(0, 1, 0);
-      copy.push(spot.along, copies);
+      copy.push(spot.along, copies(edge, lane), town);
     }
-    if (before >= 0) for (let k = 0; k < ROWS.length - 1; k++) index.push(before + k, start + k, before + k + 1, start + k, start + k + 1, before + k + 1);
+    if (lowest === Infinity) lowest = levels[i];
+    // How far the ground under it is dug out. Beside the road the ground is drawn finely and needs little, or the hole would show.
+    const deep = spot.past < 6 ? 0.04 : 0.1;
+    // The verges: crumbled edge, then grass, down to the dug-out ground. None where the street meets the road.
+    const open = clamp((spot.past - 0.3) / 2.5);
+    for (const side of [-1, 1]) for (const [far, down] of VERGE) {
+      const n = side * (half + far * open), p = { x: spot.x + x * n, y: spot.y + y * n }, from = edges[side < 0 ? 0 : 1];
+      const ground = Math.min(heightAt(p.x, p.y), lowest - deep + 0.28 * far * open) - 0.05;
+      let level = from + (ground - from) * down * open;
+      if (near && main.beside(p).past < 0.3) level = Math.min(level, roadAt(main.beside(p).s) - 0.25);
+      position.push(p.x, level, -p.y);
+      copy.push(spot.along, edge - far * open, town);
+    }
+    // Where each column is: the verge on the right from the outside in, the street, then the verge on the left.
+    const at = (k: number) => start + (k < 3 ? ROWS.length + 2 - k : k < 3 + ROWS.length ? k - 3 : k);
+    if (before >= 0) {
+      const was = (k: number) => before + (at(k) - start);
+      for (let k = 0; k < ROWS.length + 5; k++) (k < 3 || k >= ROWS.length + 2 ? verge : index).push(was(k), at(k), was(k + 1), at(k), at(k + 1), was(k + 1));
+    }
     before = start;
     const next = spots[i + 1];
     if (!next || half < 0.5) return;
-    const dig: Dig = { a: spot, b: next, half, level: Math.min(levels[i], levels[i + 1]) - 0.1 };
+    const dig: Dig = { a: spot, b: next, half, level: Math.min(lowest, levels[i + 1]) - deep };
     for (const dx of [-16, 0, 16]) for (const dy of [-16, 0, 16]) {
       const key = squareOf(spot.x + dx, spot.y + dy);
       (digs.get(key) ?? digs.set(key, []).get(key)!).push(dig);
