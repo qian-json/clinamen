@@ -41,11 +41,12 @@ function loadHeights(column: number, row: number): Promise<Uint8ClampedArray> {
 /** Height above sea level at each spot, in metres. */
 export async function heightsAt(spots: readonly LatLon[], signal?: AbortSignal): Promise<number[]> {
   const pixel = async (px: number, py: number) => {
-    const data = await unlessStopped(loadHeights(Math.floor(px / PIXELS), Math.floor(py / PIXELS)), signal);
+    const data = await loadHeights(Math.floor(px / PIXELS), Math.floor(py / PIXELS));
     const i = ((py % PIXELS) * PIXELS + (px % PIXELS)) * 4;
     return data[i] * 256 + data[i + 1] + data[i + 2] / 256 - 32768;
   };
-  return Promise.all(
+  // Stopped all at once. Listening for it at every one of thousands of points takes longer than the rest together.
+  return unlessStopped(Promise.all(
     spots.map(async (spot) => {
       const { x, y } = toUnits(spot);
       const [px, py] = [x / UNITS_PER_PIXEL - 0.5, y / UNITS_PER_PIXEL - 0.5];
@@ -54,19 +55,18 @@ export async function heightsAt(spots: readonly LatLon[], signal?: AbortSignal):
       const [fx, fy] = [px - left, py - top];
       return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
     }),
-  );
+  ), signal);
 }
 
 /** Turns bumpy ground into a drivable road: blended, never too steep, and starting at 0. */
 export function gradeRoad(ground: readonly number[], spacing: number): number[] {
   const reach = Math.ceil((BLEND * 2.5) / spacing);
+  // The same bell for every point, so it's worked out once.
+  const bell = Array.from({ length: 2 * reach + 1 }, (_, j) => Math.exp(-0.5 * (((j - reach) * spacing) / BLEND) ** 2));
+  const weight = bell.reduce((sum, g) => sum + g, 0);
   const smooth = ground.map((_, i) => {
-    let [total, weight] = [0, 0];
-    for (let k = -reach; k <= reach; k++) {
-      const g = Math.exp(-0.5 * ((k * spacing) / BLEND) ** 2);
-      total += g * ground[Math.max(0, Math.min(ground.length - 1, i + k))];
-      weight += g;
-    }
+    let total = 0;
+    for (let k = -reach; k <= reach; k++) total += bell[k + reach] * ground[Math.max(0, Math.min(ground.length - 1, i + k))];
     return total / weight;
   });
   let height = 0;

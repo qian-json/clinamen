@@ -7,7 +7,7 @@ import { addHeights, cutCurve, pickRoad, toRoad, type PickedRoad, type RealCurve
 import { flatGrid, type Point } from '../../core/road/geo';
 import { LANE } from '../../core/road/realCurve';
 import { project, type Road } from '../../core/sim';
-import { letPageDraw } from '../../core/pace';
+import { letPageDraw, pacer } from '../../core/pace';
 import { cutFrom, wholeRoad } from './course';
 import { pointOn } from './path';
 
@@ -128,9 +128,10 @@ async function wayOf(picked: PickedRoad, all: RoadCurve, long: RealCurve | null,
       }
     }
   }
-  const curves: FreeCurve[] = [];
+  const curves: FreeCurve[] = [], pace = pacer();
   for (const trap of picked.curves.filter((one) => one.forward === all.forward)) {
-    if (curves.length % 4 === 3) await letPageDraw();
+    // As many as fit in a picture's time, and then the page gets to draw.
+    await pace();
     const own = cutCurve(picked, trap, { place }), whole = wholeRoad(own);
     const shift = laneStart(picked, trap, leftHand, Math.max(trap.room[0], trap.start - 400));
     const moved = { x: shift.x - origin.x, y: shift.y - origin.y };

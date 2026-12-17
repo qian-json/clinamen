@@ -10,6 +10,7 @@ import { fetchBytes } from '../../core/road/net';
 import { loadTile, type RoadKind, type RoadLine } from '../../core/road/tiles';
 import { readTile } from '../../core/road/vectorTile';
 import { project, type Road } from '../../core/sim';
+import { paintedAreas } from '../map/painter';
 import { isUnpaved } from '../route/unpaved';
 import { pointOn } from './path';
 
@@ -128,7 +129,7 @@ export async function fetchNeighbourhood(curve: RealCurve, real: Road, signal: A
     const streets = await streetsFrom(found.flatMap((one) => one.roads), curve.name, toScene, find, pace);
     const buildings = await buildingsFrom(found.flatMap((one) => one.buildings), toScene, find, pace);
     await pace();
-    return { streets, buildings, ...woodsAround(found.flatMap((one) => one.woods), found.flatMap((one) => [...one.open, ...one.water]), real, toScene) };
+    return { streets, buildings, ...(await woodsAround(found.flatMap((one) => one.woods), found.flatMap((one) => [...one.open, ...one.water]), real, toScene, pace)) };
   } catch {
     return null;
   }
@@ -171,31 +172,29 @@ const LOOKS = [-110, -45, 45, 110];
  * every outline about every tree. Much land isn't marked as anything on the map, and that doesn't make it open. There it
  * goes by what the land around it is, as far as that's marked.
  */
-function woodsAround(woods: readonly ArrayLike<number>[][], open: readonly ArrayLike<number>[][], road: Road, toScene: (x: number, y: number) => Point): Pick<Neighbourhood, 'woods' | 'woodsAt'> {
+async function woodsAround(woods: readonly ArrayLike<number>[][], open: readonly ArrayLike<number>[][], road: Road, toScene: (x: number, y: number) => Point, pace: () => Promise<void> | void): Promise<Pick<Neighbourhood, 'woods' | 'woodsAt'>> {
   let [left, right, low, high] = [Infinity, -Infinity, Infinity, -Infinity];
   for (let i = 0; i < road.n; i += 10) [left, right, low, high] = [Math.min(left, road.x[i]), Math.max(right, road.x[i]), Math.min(low, road.y[i]), Math.max(high, road.y[i])];
   [left, low] = [left - AROUND, low - AROUND];
   const [width, height] = [Math.ceil((right + AROUND - left) / PIXEL), Math.ceil((high + AROUND - low) / PIXEL)];
-  const canvas = Object.assign(document.createElement('canvas'), { width, height }), pen = canvas.getContext('2d', { willReadFrequently: true })!;
-  const paint = (areas: readonly ArrayLike<number>[][], colour: string) => {
-    pen.fillStyle = colour;
+  // Where each wood lies in the little map, a wood at a time, because a big map has thousands of points.
+  const placed = async (areas: readonly ArrayLike<number>[][]) => {
+    const out: Float64Array[][] = [];
     for (const rings of areas) {
-      pen.beginPath();
-      for (const ring of rings) {
+      await pace();
+      out.push(rings.map((ring) => {
+        const line = new Float64Array(ring.length);
         for (let i = 0; i < ring.length; i += 2) {
           const p = toScene(ring[i], ring[i + 1]);
-          pen[i ? 'lineTo' : 'moveTo']((p.x - left) / PIXEL, (p.y - low) / PIXEL);
+          [line[i], line[i + 1]] = [(p.x - left) / PIXEL, (p.y - low) / PIXEL];
         }
-        pen.closePath();
-      }
-      // A ring inside another is a hole.
-      pen.fill('evenodd');
+        return line;
+      }));
     }
+    return out;
   };
-  // Green says the map calls it something, and red that it calls it woods.
-  paint(open, '#0f0');
-  paint(woods, '#ff0');
-  const { data } = pen.getImageData(0, 0, width, height);
+  // Green says the map calls it something, and red that it calls it woods. Painted off the page: one big wood takes a while.
+  const data = await paintedAreas({ width, height, layers: [{ colour: '#0f0', areas: await placed(open) }, { colour: '#ff0', areas: await placed(woods) }] });
   const look = (x: number, y: number) => {
     const [i, j] = [Math.floor((x - left) / PIXEL), Math.floor((y - low) / PIXEL)], k = (j * width + i) * 4;
     return i < 0 || j < 0 || i >= width || j >= height || data[k + 1] < 128 ? null : data[k] / 255;
