@@ -188,7 +188,8 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   // It fills the window, and it's made before it has a size of its own.
   const { pixels, fine } = Math.min(innerWidth, innerHeight) < PHONE ? SMALL : BIG;
   const most = Math.min(devicePixelRatio || 1, fine, Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
-  const sharpness = makeResolution(most, Math.min(1, most), pictureTimer(gl.getContext() as WebGL2RenderingContext));
+  // On a plain screen a slow chip may go a little under one pixel per pixel, for a smooth board.
+  const sharpness = makeResolution(most, Math.min(1, most * 0.7), pictureTimer(gl.getContext() as WebGL2RenderingContext));
 
   function fitCanvas(): void {
     [width, height] = [Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight)];

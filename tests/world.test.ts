@@ -410,6 +410,20 @@ describe('resolution', () => {
     run(r, 600, 33.3);
     expect(r.scale).toBe(2);
   });
+  it('keeps up with a quicker screen: 75 a second that falls to 50 is too slow', () => {
+    const r = makeResolution(1, 0.7, (done) => done(19));
+    run(r, 200, 13.3);
+    run(r, 200, 20);
+    r.settle(true);
+    expect(r.scale).toBeLessThan(1);
+    expect(r.scale).toBeGreaterThanOrEqual(0.7);
+  });
+  it('stays sharp on a 120 a second screen that still draws 95 a second', () => {
+    const r = makeResolution(2, 0.8, (done) => done(9));
+    run(r, 200, 8.3);
+    run(r, 400, 10.5);
+    expect(r.scale).toBe(2);
+  });
   it('goes straight to a size the chip can manage, then back up once there is room, at a quiet moment', () => {
     let heavy = 12.5;
     const chip = () => heavy * r.scale ** 2;

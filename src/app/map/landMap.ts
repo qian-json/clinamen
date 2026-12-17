@@ -430,7 +430,8 @@ export function createLandMap(host: HTMLElement, options: MapOptions): LandMap {
     if (before > 1) eye.pose.distance *= height / before;
     Object.assign(eye, { width, height });
     const most = Math.min(light ? 1.75 : 2, devicePixelRatio || 1, Math.sqrt(MOST_PIXELS / (width * height)));
-    sharpness = makeResolution(most, Math.min(1, most), pictureTimer(renderer.getContext() as WebGL2RenderingContext));
+    // On a plain screen a slow chip may go a little under one pixel per pixel: soft roads beat a jerky map. The names stay sharp on their own canvas.
+    sharpness = makeResolution(most, Math.min(1, most * 0.7), pictureTimer(renderer.getContext() as WebGL2RenderingContext));
     fitCanvas();
     labels.resize(width, height, Math.min(2, devicePixelRatio || 1));
     if (!resting) paint(performance.now());

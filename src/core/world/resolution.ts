@@ -19,15 +19,20 @@ export type Timer = (done: (ms: number) => void) => void;
 
 /** Pictures looked at together. The slowest few are left out, so one hitch never counts. */
 const TOGETHER = 20, LEFT_OUT = 4;
-/** Slower than this between pictures is worth a look, in ms, and from here on there's no waiting for a good moment. */
-const SLOW = 19.5, AWFUL = 28;
-/** How long a picture should take the chip, and the most it may take after going sharper. */
-const AIM = 12, FULL = 14;
+/**
+ * The screen's own pace, in ms between pictures. Screens differ: 60, 75, 120 a second. It starts at 60 and goes down to
+ * the quickest pace seen, but past 90 a second sharpness counts for more than still more pictures.
+ */
+const SIXTY = 1000 / 60, QUICKEST = 1000 / 90;
+/** Slower than this many beats between pictures is worth a look, and from here on there's no waiting for a good moment. */
+const SLOW = 1.17, AWFUL = 1.68;
+/** How much of a beat a picture should take the chip, and the most it may take after going sharper. */
+const AIM = 0.72, FULL = 0.84;
 /** Longest to put off a needed drop, in ms, when no unseen moment comes along. */
 const PATIENCE = 5000;
 
 export function makeResolution(most: number, least: number, time: Timer): Resolution {
-  let gaps: number[] = [], wanted = most, late = 0, calm = 0, wait = 8000;
+  let gaps: number[] = [], wanted = most, late = 0, calm = 0, wait = 8000, beat = SIXTY;
   // A question to the chip: how long does a picture take? Answered after a few of them.
   let answer: ((ms: number) => void) | null = null, left = 0, best = 0, timing = false;
   const ask = (then: (ms: number) => void) => {
@@ -45,24 +50,26 @@ export function makeResolution(most: number, least: number, time: Timer): Resolu
       if (gaps.push(ms) < TOGETHER) return;
       const kept = gaps.sort((a, b) => a - b).slice(0, TOGETHER - LEFT_OUT);
       const pace = kept.reduce((sum, g) => sum + g, 0) / kept.length;
-      calm = pace > SLOW ? 0 : calm + pace * TOGETHER;
+      beat = Math.max(QUICKEST, Math.min(beat, pace));
+      const slow = pace > beat * SLOW;
+      calm = slow ? 0 : calm + pace * TOGETHER;
       gaps = [];
       const { scale } = resolution;
-      if (pace > SLOW) wanted = Math.min(wanted, scale);
+      if (slow) wanted = Math.min(wanted, scale);
       if (answer || wanted !== scale) return;
-      if (pace > SLOW && scale > least) {
+      if (slow && scale > least) {
         ask((ms) => {
           // If the chip is done well before the next picture is due, the browser is capped or the page is busy.
           // Fewer pixels wouldn't help then.
           if (ms < pace * 0.8) return;
-          wanted = Math.max(least, scale * Math.min(0.9, Math.sqrt(AIM / pace)));
+          wanted = Math.max(least, scale * Math.min(0.9, Math.sqrt((AIM * beat) / pace)));
           wait = Math.min(wait * 2, 120_000);
-          late = pace > AWFUL ? PATIENCE : 0;
+          late = pace > beat * AWFUL ? PATIENCE : 0;
         });
       } else if (calm > wait && scale < most) {
         ask((ms) => {
           const up = Math.min(most, scale * 1.2);
-          if (ms * (up / scale) ** 2 < FULL) wanted = up;
+          if (ms * (up / scale) ** 2 < FULL * beat) wanted = up;
           calm = 0;
         });
       }
