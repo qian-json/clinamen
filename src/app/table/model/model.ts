@@ -194,7 +194,9 @@ export function createModel(canvas: HTMLCanvasElement): Model {
   function fitCanvas(): void {
     [width, height] = [Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight)];
     const [w, h] = [Math.round(width * sharpness.scale), Math.round(height * sharpness.scale)];
-    gl.setSize(w, h, false);
+    // Giving the canvas its own size again still throws its picture away and makes a new one, which holds up a picture.
+    if (canvas.width !== w || canvas.height !== h) gl.setSize(w, h, false);
+    // The big pictures only change when their size does, or when they were given back while the board slept.
     lens.resize(w, h);
     stale = true;
   }
@@ -547,6 +549,7 @@ export function createModel(canvas: HTMLCanvasElement): Model {
       settle();
       arrange();
       aim(camera, home, width, height);
+      await field.warm(gl);
       await lens.warm(studio.scene, camera);
       // That picture is a big one for the chip, so not under a finger that's moving the map.
       await handsOff();

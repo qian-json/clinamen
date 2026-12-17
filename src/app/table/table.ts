@@ -7,6 +7,7 @@ import { createSim, kmhToMps, mphToMps, mpsToKmh, mpsToMph, paceFor, roughSlowDo
 import { likelyQuestions, questionOf, settleRoad, wholeRoad } from '../drive/course';
 import { fetchNeighbourhood } from '../drive/neighbourhood';
 import { climateAt, type Climate } from '../../core/world/climate';
+import { pacer } from '../../core/pace';
 import { createCredits } from '../ui/credits';
 import { button, el, icon } from '../ui/dom';
 import { speedNumber, speedUnit, units } from '../units';
@@ -374,8 +375,12 @@ export function createTable(options: TableOptions): Table {
       element.classList.toggle('bends-left', next.curve.left);
       const { clientWidth: w, clientHeight: h } = element;
       shape = shapeFor(w, h);
-      const real = toRoad(next.curve);
       road = null;
+      // It's often asked in the same moment as something that moves, so it goes a piece at a time, between pictures.
+      const pace = pacer();
+      await pace();
+      if (mine !== visit) return;
+      const real = toRoad(next.curve);
       const { at } = next.curve;
       // Two yellow lines are an American thing.
       const middle = !next.curve.leftHand && (!at || at.lon < -30) ? 'yellow' : 'white';
@@ -386,8 +391,12 @@ export function createTable(options: TableOptions): Table {
       if (mine !== visit) return;
       road = wholeRoad(next.curve);
       put();
+      await pace();
+      if (mine !== visit) return;
       measure();
       model.setSurface(next.surface, true);
+      await pace();
+      if (mine !== visit) return;
       layOut();
       clearTimeout(settle);
       const [asked, quick] = [road, said];
