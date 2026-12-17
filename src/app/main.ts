@@ -141,6 +141,7 @@ const trips = createTrips({
   onSurface(surface) {
     // Said again on every step between the screens. The same road again would only draw every sign on the hidden map once more.
     if (surface !== map.season) dress(surface);
+    else if (!document.body.classList.contains('away')) air.blow(surface);
     entitle();
   },
   onBrought: bring,
