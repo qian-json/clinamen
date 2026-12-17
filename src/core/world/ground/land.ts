@@ -1,3 +1,4 @@
+import { overdue, type Work } from '../pieces';
 import { mix, noise2, smoothstep } from '../random';
 import { edgeAt, roadHeight, type Path } from './path';
 import type { Valley } from './valley';
@@ -26,16 +27,17 @@ const KEPT = 10;
  * The real land around a road. Measured heights are a few metres off and far apart, and the road has been smoothed, so
  * the road always wins: the land is moved to meet it, and held back from it on both sides.
  */
-export function makeLand(path: Path, land: Land, seed: number): Valley {
+export function* makeLand(path: Path, land: Land, seed: number): Work<Valley> {
   const centre = (i: number) => {
     const s = path.first + i, middle = (edgeAt(path, s, 1) + edgeAt(path, s, -1)) / 2;
     return [path.x[i] - Math.sin(path.psi[i]) * middle, path.y[i] + Math.cos(path.psi[i]) * middle] as const;
   };
-  carryOn(path, land, centre);
+  yield* carryOn(path, land, centre);
 
   const count = Math.floor((path.count - 1) / PIECE), all = new Float64Array(count * KEPT), off = new Float64Array(count);
   let known = 0;
   for (let k = 0; k < count; k++) {
+    if (overdue()) yield;
     const i = k * PIECE, [ax, ay] = centre(i), [bx, by] = centre(i + PIECE), [dx, dy] = [bx - ax, by - ay];
     const along = path.first + i + PIECE / 2, here = land((ax + bx) / 2, (ay + by) / 2);
     off[k] = here === null ? NaN : (path.z[i] + path.z[i + PIECE]) / 2 - here;
@@ -44,6 +46,7 @@ export function makeLand(path: Path, land: Land, seed: number): Valley {
   }
   // Blended along the road, so a bump in the measurements doesn't become a bump beside it.
   for (let k = 0; k < count; k++) {
+    if (k % 64 === 0 && overdue()) yield;
     let [sum, weights] = [0, 0];
     for (let j = Math.max(0, k - 8); j <= Math.min(count - 1, k + 8); j++) if (!Number.isNaN(off[j])) {
       const w = 1 - Math.abs(j - k) / 9;
@@ -52,17 +55,19 @@ export function makeLand(path: Path, land: Land, seed: number): Valley {
     }
     all[k * KEPT + 7] = weights ? sum / weights : 0;
   }
-  const spare = giveRoom(all, count);
+  const spare = yield* giveRoom(all, count);
 
   const pick = (kept: (o: number) => boolean) => {
     const list: number[] = [];
     for (let o = 0; o < all.length; o += KEPT) if (kept(o)) for (let c = 0; c < KEPT; c++) list.push(all[o + c]);
     return Float64Array.from(list);
   };
-  const STRETCH = 16, around = Array.from({ length: Math.ceil(path.count / STRETCH) }, (_, g) => {
+  const STRETCH = 16, around: Float64Array[] = [];
+  for (let g = 0; g < Math.ceil(path.count / STRETCH); g++) {
+    if (overdue()) yield;
     const i = g * STRETCH;
-    return pick((o) => (path.x[i] - all[o]) ** 2 + (path.y[i] - all[o + 1]) ** 2 < (NEARBY + 45) ** 2);
-  });
+    around.push(pick((o) => (path.x[i] - all[o]) ** 2 + (path.y[i] - all[o + 1]) ** 2 < (NEARBY + 45) ** 2));
+  }
   const sparse = pick((o) => (o / KEPT) % SPARSE === 0);
 
   /** The land, held to what the road allows. */
@@ -130,7 +135,7 @@ function remember(height: Valley): Valley {
 }
 
 /** Past both ends of the real road, lets the rest of it climb and fall with the land. */
-function carryOn(path: Path, land: Land, centre: (i: number) => readonly [number, number]): void {
+function* carryOn(path: Path, land: Land, centre: (i: number) => readonly [number, number]): Work {
   const first = -path.first, last = first + Math.round(path.length);
   for (const [from, way] of [[first, -1], [last, 1]]) {
     const at = land(...centre(Math.min(path.count - 1, Math.max(0, from))));
@@ -138,6 +143,7 @@ function carryOn(path: Path, land: Land, centre: (i: number) => readonly [number
     const off = path.z[Math.min(path.count - 1, Math.max(0, from))] - at;
     let slope = 0;
     for (let i = from + way; i >= 0 && i < path.count; i += way) {
+      if (overdue()) yield;
       // Looks ahead, and bends a little at a time, like a road would.
       const ahead = Math.min(path.count - 1, Math.max(0, i + way * 30)), there = land(...centre(ahead));
       const wanted = there === null ? 0 : Math.max(-STEEPEST, Math.min(STEEPEST, (there + off - path.z[i - way]) / 30));
@@ -148,9 +154,10 @@ function carryOn(path: Path, land: Land, centre: (i: number) => readonly [number
 }
 
 /** Where two stretches of road lie close together, neither gets the full level strip. Returns half the gap between them, for every piece. */
-function giveRoom(all: Float64Array, count: number): Float64Array {
+function* giveRoom(all: Float64Array, count: number): Work<Float64Array> {
   const spare = new Float64Array(count);
   for (let k = 0; k < count; k++) {
+    if (overdue()) yield;
     let gap = Infinity;
     for (let j = 0; j < count; j += 2) {
       if (Math.abs(j - k) * PIECE < 50) continue;

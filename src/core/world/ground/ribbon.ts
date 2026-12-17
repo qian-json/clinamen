@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, DataTexture, FloatType, NearestFilter, RGBAFormat } from 'three';
-import type { Work } from '../pieces';
+import { overdue, type Work } from '../pieces';
 import { smoothstep } from '../random';
 import type { Ground } from './heights';
 import { acrossRoad, asUsual, edgeAt, locate, pastEdge, roadHeight, type Path, type Spot } from './path';
@@ -22,7 +22,7 @@ export function* freeWidth(path: Path): Work<{ left: Float32Array; right: Float3
     const raw = new Float32Array(path.count);
     const sign = side === 'left' ? 1 : -1;
     for (let i = 0; i < path.count; i++) {
-      if (i % 400 === 399) yield;
+      if (overdue()) yield;
       const edge = sign * edgeAt(path, path.first + i, sign), tight = path.kappa[i] * sign > 0 ? 0.72 / (path.kappa[i] * sign) - edge : Infinity;
       let w = Math.max(1.5, Math.min(REACH, tight));
       for (; w > 1.5; w -= 2.5) {
@@ -37,6 +37,7 @@ export function* freeWidth(path: Path): Work<{ left: Float32Array; right: Float3
     // Narrow early and gradually rather than in steps.
     const out = widths[side];
     for (let i = 0; i < path.count; i++) {
+      if (i % 64 === 0 && overdue()) yield;
       let low = Infinity;
       for (let j = Math.max(0, i - 24); j <= Math.min(path.count - 1, i + 24); j++) low = Math.min(low, raw[j] + Math.max(0, Math.abs(i - j) - 6) * 0.9);
       out[i] = low;
@@ -77,6 +78,7 @@ export function* stripMap(strip: BufferGeometry, ground: Ground): Work<DataTextu
   const position = strip.getAttribute('position').array, bare = strip.getAttribute('bare').array, road = strip.getAttribute('road').array;
   const { path } = ground, data = new Float32Array(path.count * MAP_COLUMNS * 4);
   for (let i = 0; i < path.count; i++) for (let k = 0; k < COLUMNS; k++) {
+    if (!k && i % 64 === 0 && overdue()) yield;
     const from = i * COLUMNS + k, to = (i * MAP_COLUMNS + FIELD.length + k) * 4;
     data[to] = position[from * 3];
     // The outermost points are tucked under the field. Here they lie on it.
@@ -90,6 +92,7 @@ export function* stripMap(strip: BufferGeometry, ground: Ground): Work<DataTextu
     let open = true;
     const column = side < 0 ? FIELD.length - 1 - f : FIELD.length + COLUMNS + f, told = side < 0 ? path.right - past : path.left + past;
     for (let i = 0; i < path.count; i += APART) {
+      if (overdue()) yield;
       const n = edgeAt(path, path.first + i, side) + side * past;
       const x = path.x[i] - Math.sin(path.psi[i]) * n, y = path.y[i] + Math.cos(path.psi[i]) * n;
       // Where another stretch of road is closer, this spot isn't ours to plant.
@@ -136,7 +139,7 @@ function* halfway(ground: Ground, width: { left: Float32Array; right: Float32Arr
     const sign = side === 'left' ? 1 : -1, raw = out[side].slice();
     for (let i = 0; i < path.count; i++) {
       if (width[side][i] > 3) continue;
-      if (i % 20 === 19) yield;
+      if (overdue()) yield;
       const edge = sign * edgeAt(path, path.first + i, sign);
       for (let n = 1.5; n < edge + 1.6; n += 0.2) {
         const x = path.x[i] - Math.sin(path.psi[i]) * n * sign, y = path.y[i] + Math.cos(path.psi[i]) * n * sign, near = ground.locate(x, y);
@@ -148,7 +151,10 @@ function* halfway(ground: Ground, width: { left: Float32Array; right: Float32Arr
       }
     }
     // The narrowest place nearby counts, so the edge runs smoothly.
-    for (let i = 0; i < path.count; i++) for (let j = Math.max(0, i - 6); j <= Math.min(path.count - 1, i + 6); j++) out[side][i] = Math.min(out[side][i], raw[j] + Math.abs(i - j) * 0.15);
+    for (let i = 0; i < path.count; i++) {
+      if (i % 256 === 0 && overdue()) yield;
+      for (let j = Math.max(0, i - 6); j <= Math.min(path.count - 1, i + 6); j++) out[side][i] = Math.min(out[side][i], raw[j] + Math.abs(i - j) * 0.15);
+    }
   }
   return out;
 }
@@ -175,8 +181,7 @@ export function* makeRibbon(ground: Ground, width: { left: Float32Array; right: 
   };
 
   for (let i = 0; i < path.count; i++) {
-    // A row asks the ground for its height a hundred times or more, so only a few rows at a time.
-    if (i % 6 === 5) yield;
+    if (overdue()) yield;
     const c = Math.cos(path.psi[i]), q = Math.sin(path.psi[i]), s = path.first + i;
     surface = acrossRoad(path, s);
     edges = [edgeAt(path, s, -1), edgeAt(path, s, 1)];

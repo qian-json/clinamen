@@ -2,6 +2,7 @@ import { BufferAttribute, DynamicDrawUsage, Mesh, type ShaderMaterial } from 'th
 import { makeCarSize, type CarSize } from '../carSize';
 import type { Moving } from '../effects/trace';
 import { slideRoom, type Path } from '../ground/path';
+import { finish, overdue, type Work } from '../pieces';
 import type { Beside, Free } from './roadside';
 import { Solid, type Finish } from './solid';
 
@@ -22,10 +23,15 @@ const DARK: Finish = { color: '#2f2b29' };
 const NEAR = 0.04;
 const NEVER = 1e9;
 
-export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, free: Free, size: CarSize = makeCarSize()): Posts {
+export const makePosts = (material: ShaderMaterial, path: Path, beside: Beside, free: Free, size: CarSize = makeCarSize()): Posts =>
+  finish(postsInSteps(material, path, beside, free, size));
+
+/** The same, a piece at a time. */
+export function* postsInSteps(material: ShaderMaterial, path: Path, beside: Beside, free: Free, size: CarSize = makeCarSize()): Work<Posts> {
   const solid = new Solid();
   const spots: { x: number; y: number; h: number; t: number }[] = [];
   for (let s = -180; s < path.length + 180;) {
+    if (overdue()) yield;
     for (const side of [-1, 1]) {
       const p = beside(s, side, 2.5);
       if (!free(s, p.x, p.y, 7)) continue;
@@ -38,6 +44,7 @@ export function makePosts(material: ShaderMaterial, path: Path, beside: Beside, 
     // Closer together in bends.
     s += slideRoom(path, s, -1) || slideRoom(path, s, 1) ? 16 : 34;
   }
+  yield;
   const geometry = solid.build();
   const each = geometry.getAttribute('position').count / Math.max(1, spots.length);
   const foot = new BufferAttribute(new Float32Array(spots.length * each * 3), 3);

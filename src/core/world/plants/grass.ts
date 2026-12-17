@@ -41,8 +41,13 @@ export function makeGrass(shade: Shade, most: number): Grass {
   for (let i = 0, w = 0, until = WINDOWS[0][1]; i < most; i++) {
     if (i / most >= until && w < WINDOWS.length - 1) until += WINDOWS[++w][1];
     // More of them near the road, where you look.
-    const [, , , near, far] = WINDOWS[w];
-    tufts.set([rnd(), columnAt(near + (far - near) * rnd() ** 1.5, rnd() < 0.5 ? -1 : 1), rnd(), w], i * 4);
+    const [, , , near, far] = WINDOWS[w], o = i * 4;
+    // Straight into place, in the same order as ever: a list for each one of thousands takes a while.
+    tufts[o] = rnd();
+    const past = near + (far - near) * rnd() ** 1.5;
+    tufts[o + 1] = columnAt(past, rnd() < 0.5 ? -1 : 1);
+    tufts[o + 2] = rnd();
+    tufts[o + 3] = w;
   }
   g.setAttribute('tuft', new InstancedBufferAttribute(tufts, 4));
   g.instanceCount = most;

@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three';
-import type { Work } from '../pieces';
+import { overdue, type Work } from '../pieces';
 import type { Ground } from './heights';
 import { pastEdge, wideAt } from './path';
 import { bareAt, sink, TIGHT, widthAt } from './ribbon';
@@ -58,9 +58,8 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
     const h = cell.size / 2;
     cell.kids = [0, 1, 2, 3].map((k) => ({ x: cell.x + (k & 1) * h, y: cell.y + (k >> 1) * h, size: h, kids: null }));
   };
-  let met = 0;
   const grow = function* (cell: Cell): Work {
-    if (++met % 200 === 0) yield;
+    if (overdue()) yield;
     if (cell.size <= SMALLEST) {
       if (!ground.hilly || cell.size <= FINEST || !steep(cell)) return;
       split(cell);
@@ -84,9 +83,14 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
     }
     return cell;
   };
-  const leaves = (cell: Cell, out: Cell[] = []): Cell[] => {
-    if (cell.kids) cell.kids.forEach((k) => leaves(k, out));
-    else out.push(cell);
+  /** The cells that aren't split, in the same order as always: each one's kids in turn, all the way down. */
+  const leaves = function* (): Work<Cell[]> {
+    const out: Cell[] = [], stack = [root];
+    while (stack.length) {
+      const cell = stack.pop()!;
+      if (cell.kids) for (let k = 3; k >= 0; k--) stack.push(cell.kids[k]);
+      else if (out.push(cell) % 500 === 0 && overdue()) yield;
+    }
     return out;
   };
   const sides = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -99,9 +103,8 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
   for (let changed = true; changed;) {
     changed = false;
     yield;
-    let looked = 0;
-    for (const c of leaves(root)) {
-      if (++looked % 400 === 0) yield;
+    for (const c of yield* leaves()) {
+      if (overdue()) yield;
       if (c.kids || c.size <= FINEST) continue;
       const tooFine = [0, 1, 2, 3].some((k) => [0.1, 0.9].some((t) => (across(c, k, t)?.size ?? c.size) < c.size / 2));
       if (tooFine) { split(c); changed = true; }
@@ -150,9 +153,8 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
     return id;
   };
   yield;
-  let done = 0;
-  for (const c of leaves(root)) {
-    if (++done % 150 === 0) yield;
+  for (const c of yield* leaves()) {
+    if (overdue()) yield;
     const { x, y, size: z } = c;
     const corners = [[x, y], [x + z, y], [x + z, y + z], [x, y + z]];
     const ring: number[] = [];
@@ -182,7 +184,7 @@ export function* makeTerrain(ground: Ground, width: { left: Float32Array; right:
 function* faceOut(position: number[], normal: number[], index: number[]): Work {
   const sum = new Float64Array(normal.length);
   for (let i = 0; i < index.length; i += 3) {
-    if (i % 60_000 === 0) yield;
+    if (i % 300 === 0 && overdue()) yield;
     const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
     const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2];
     const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];

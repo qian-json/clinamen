@@ -1,3 +1,4 @@
+import { overdue, type Work } from '../pieces';
 import { mix, smoothstep } from '../random';
 import { edgeAt, roadHeight, type Path } from './path';
 
@@ -16,7 +17,7 @@ export type Valley = (x: number, y: number, s: number, past: number) => number;
  * more the nearer it is, counted from its edge. Between two stretches at different heights that comes
  * out as one slope across the whole gap.
  */
-export function makeValley(path: Path): Valley {
+export function* makeValley(path: Path): Work<Valley> {
   /** x, y and height of the middle of the road and half its width, one after another. */
   const all = new Float64Array(Math.ceil(path.count / STEP) * KEPT);
   for (let i = 0, o = 0; i < path.count; i += STEP) {
@@ -28,6 +29,7 @@ export function makeValley(path: Path): Valley {
   }
   const around: Float64Array[] = [];
   for (let i = 0; i < path.count; i += STRETCH) {
+    if (overdue()) yield;
     const here: number[] = [];
     for (let o = 0; o < all.length; o += KEPT) {
       if ((path.x[i] - all[o]) ** 2 + (path.y[i] - all[o + 1]) ** 2 < NEARBY * NEARBY) here.push(all[o], all[o + 1], all[o + 2], all[o + 3]);

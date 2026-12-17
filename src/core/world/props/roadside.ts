@@ -2,11 +2,12 @@ import { Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
 import type { CarSize } from '../carSize';
 import { melts, type Ground } from '../ground/heights';
 import { edgeAt, pointAt, roadHeight, slideRoom, type Path } from '../ground/path';
+import { finish, overdue, type Work } from '../pieces';
 import { random } from '../random';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
 import { addHouse } from './house';
-import { makePosts, type Posts } from './posts';
+import { postsInSteps, type Posts } from './posts';
 import { Solid, solidMaterial, solidShadow, type Finish } from './solid';
 import { makeWires, wireMaterial } from './wires';
 
@@ -50,7 +51,11 @@ const POLE_PAST = 10.5;
 /** Farthest the rail stands from the road where the land falls away, in metres past its edge. */
 const BRINK = 10.5;
 
-export function makeRoadside(ground: Ground, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Roadside {
+export const makeRoadside = (ground: Ground, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Roadside =>
+  finish(roadsideInSteps(ground, wear, shadows, car, seed, want));
+
+/** The same, a piece at a time. */
+export function* roadsideInSteps(ground: Ground, wear: Wardrobe, shadows: Shadows, car: CarSize, seed: number, want: RoadsideOptions): Work<Roadside> {
   const solid = new Solid();
   const { path } = ground;
   const object = new Group();
@@ -70,16 +75,19 @@ export function makeRoadside(ground: Ground, wear: Wardrobe, shadows: Shadows, c
   };
   const mouth = want.mouths ?? (() => false);
 
-  const posts = want.posts ? makePosts(wear.posts, path, beside, (s, x, y, room) => free(s, x, y, room) && !mouth(x, y) && ground.town(s, ground.locate(x, y).n) < 0.5, car) : null;
+  const posts = want.posts ? yield* postsInSteps(wear.posts, path, beside, (s, x, y, room) => free(s, x, y, room) && !mouth(x, y) && ground.town(s, ground.locate(x, y).n) < 0.5, car) : null;
   if (posts) object.add(posts.mesh);
-  if (want.rail) addRails(solid, ground, beside, free, mouth);
+  yield;
+  if (want.rail) yield* addRails(solid, ground, beside, free, mouth);
+  yield;
   if (want.poles) {
-    const tops = addPoles(solid, path, beside, free, -outside, seed);
+    const tops = yield* addPoles(solid, path, beside, free, -outside, seed);
     for (const p of tops) clearings.push({ x: p.x, y: p.y, r: 6 });
     const wires = makeWires(wear.wires, tops);
     if (wires) object.add(wires);
   }
   const windows = new Vector3(0, -1000, 0);
+  yield;
   if (want.house) {
     const home = findHome(ground);
     if (home) {
@@ -93,6 +101,7 @@ export function makeRoadside(ground: Ground, wear: Wardrobe, shadows: Shadows, c
     }
   }
 
+  yield;
   const geometry = solid.build();
   const mesh = new Mesh(geometry, wear.solid);
   mesh.frustumCulled = false;
@@ -116,24 +125,27 @@ export type Beside = (s: number, side: number, past: number) => { x: number; y: 
 export type Free = (s: number, x: number, y: number, room: number) => boolean;
 
 /** Steel beam on posts around the outside of every real bend, its ends sunk in the ground. */
-function addRails(solid: Solid, ground: Ground, beside: Beside, free: Free, mouth: (x: number, y: number) => boolean) {
+function* addRails(solid: Solid, ground: Ground, beside: Beside, free: Free, mouth: (x: number, y: number) => boolean): Work {
   const { path } = ground;
   const beam = [[0.02, 0.4], [-0.035, 0.435], [-0.045, 0.48], [0.03, 0.535], [0.03, 0.575], [-0.045, 0.63], [-0.035, 0.675], [0.02, 0.71]];
-  const pieces = path.bends.flatMap(({ side, reach, ...bend }) => {
+  const pieces: { side: number; line: ReturnType<Beside>[] }[] = [];
+  for (let { side, reach, ...bend } of path.bends) {
     // On real land it stands where the level strip ends and the drop begins, and where there's a rock face instead it isn't needed.
     if (ground.real) reach = Math.min(reach, BRINK);
     const walled = (s: number) => ground.real && beside(s, side, reach + 5).h - roadHeight(path, s) > 2.2;
     const lines: ReturnType<Beside>[][] = [[]];
     for (let s = bend.from - 14; s <= bend.to + 12; s += 1) {
+      if (overdue()) yield;
       const p = beside(s, side, reach);
       if (!free(s, p.x, p.y, reach + 3.5)) break;
       if (mouth(p.x, p.y) || walled(s)) lines.push([]);
       else lines[lines.length - 1].push(p);
     }
-    return lines.map((line) => ({ side, line }));
-  });
+    pieces.push(...lines.map((line) => ({ side, line })));
+  }
   for (const { side, line } of pieces) {
     if (line.length < 24) continue;
+    if (overdue()) yield;
     line.forEach((p, i) => void (p.h -= 0.9 * Math.max(0, 1 - Math.min(i, line.length - 1 - i) / 7) ** 2));
     solid.sweep(line, beam.map(([n, h]) => [n * -side, h]), STEEL);
     // Snow along the top, which melts down into the beam.
@@ -147,11 +159,12 @@ function addRails(solid: Solid, ground: Ground, beside: Beside, free: Free, mout
 }
 
 /** Utility poles with a cross-arm. Returns where the wires hang. */
-function addPoles(solid: Solid, path: Path, beside: Beside, free: Free, side: number, seed: number) {
+function* addPoles(solid: Solid, path: Path, beside: Beside, free: Free, side: number, seed: number): Work<{ x: number; y: number; h: number; turn: number; run: number }[]> {
   const rnd = random(seed * 13 + 2);
   const tops: { x: number; y: number; h: number; turn: number; run: number }[] = [];
   let run = 0;
   for (let s = -300; s < path.length + 300; s += 44) {
+    if (overdue()) yield;
     const p = beside(s, side, Math.max(POLE_PAST, slideRoom(path, s, side) + 2));
     if (!free(s, p.x, p.y, 15)) { run++; continue; }
     const tall = 8.6 + rnd() * 0.5;

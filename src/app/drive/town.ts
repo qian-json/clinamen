@@ -5,7 +5,7 @@ import { nearestOf } from '../../core/nearest';
 import type { Point } from '../../core/road';
 import { looksOf } from '../table/model/homes';
 import { project, type Road } from '../../core/sim';
-import type { Work } from '../../core/world/pieces';
+import { overdue, type Work } from '../../core/world/pieces';
 import { Solid, solidMaterial, solidShadow, type Finish } from '../../core/world/props/solid';
 import { groundIn, stageLight } from './light';
 import type { Building, Neighbourhood, SideStreet } from './neighbourhood';
@@ -501,7 +501,7 @@ function* open(ground: BufferGeometry, digs: Paving['digs'], { right, left }: Ma
     [y0, y1] = [Math.min(y0, a.y - half - 2, b.y - half - 2), Math.max(y1, a.y + half + 2, b.y + half + 2)];
   }
   for (let i = 0; i < p.length; i += 3) {
-    if (i % 30_000 === 0) yield;
+    if (i % 300 === 0 && overdue()) yield;
     const [x, y] = [p[i], -p[i + 2]];
     if (x < x0 || x > x1 || y < y0 || y > y1) continue;
     // The main road itself stays where it is.

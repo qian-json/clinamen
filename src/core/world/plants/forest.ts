@@ -5,7 +5,7 @@ import {
 import type { Ground } from '../ground/heights';
 import { edgeAt, pastEdge, pointAt, slideRoom, wideAt, type Path } from '../ground/path';
 import { mix, noise2, random, smoothstep } from '../random';
-import type { Work } from '../pieces';
+import { overdue, restUntilNextTurn, takingTurns, type Work } from '../pieces';
 import type { Shade } from '../shade';
 import type { Shadows } from '../shadows';
 import { makeBoughs } from './bough';
@@ -125,14 +125,15 @@ export function makeForest(renderer: WebGLRenderer, shade: Shade, shadows: Shado
       const reach = planting.woods ? Math.max(NEAR + BAND, Math.min(MIDDLE, yield* reachOf(next, ground.path, low ? 30 : 45))) : MIDDLE;
       const places = new Float32Array(next.length * 16), squares = new Map<number, Tree[]>();
       const m = new Matrix4(), q = new Quaternion(), at = new Vector3(), scale = new Vector3(), up = new Vector3(0, 1, 0);
-      next.forEach((t, i) => {
+      for (const [i, t] of next.entries()) {
+        if (i % 256 === 0 && overdue()) yield;
         const wide = t.size * (0.9 + ((i * 7) % 10) * 0.03);
         m.compose(at.set(t.x, t.h, -t.y), q.setFromAxisAngle(up, t.turn), scale.set(wide, t.size, wide)).toArray(places, i * 16);
         const k = key(t.x, t.y);
-        if (t.kind >= GROVE) return;
+        if (t.kind >= GROVE) continue;
         if (squares.has(k)) squares.get(k)!.push(t);
         else squares.set(k, [t]);
-      });
+      }
       return () => {
         [trees, matrices, grid, middleReach] = [next, places, squares, reach];
         nearestFirst = makeOrder(trees);
@@ -260,7 +261,7 @@ function* reachOf(trees: readonly Tree[], path: Path, most: number): Work<number
   const at = { x: 0, y: 0, psi: 0 };
   let least = Infinity;
   for (let s = 0; s <= path.length; s += 40) {
-    yield;
+    if (overdue()) yield;
     pointAt(path, s, 0, at);
     const far = trees.filter((t) => t.summer < MODELS).map((t) => Math.hypot(t.x - at.x, t.y - at.y) / reachFor(t.summer)).sort((a, b) => a - b);
     least = Math.min(least, far[most] ?? Infinity);
@@ -352,6 +353,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   for (let gx = x0 - FAR; gx < x1 + FAR; gx += step) {
     yield;
     for (let gy = y0 - FAR; gy < y1 + FAR; gy += step) {
+      if (overdue()) yield;
       const x = gx + rnd() * step, y = gy + rnd() * step, dice = rnd(), pick = rnd(), tall = rnd();
       const { s, n, dist } = ground.locate(x, y);
       const past = Math.max(pastEdge(path, s, n), dist - wideAt(path, s)), wood = woods ? woods(x, y) : 0;
@@ -378,6 +380,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   }
   // Scrub all over dry country, thicker in some places.
   if (dry > 0.15) for (let s = path.first + 60; s < path.first + path.count - 60; s += low ? 8 : 5) {
+    if (overdue()) yield;
     for (const side of [-1, 1]) for (let k = 0; k < 3; k++) {
       const past = Math.max(5.6, slideRoom(path, s, side) + 1) + place() ** 1.6 * 95, along = s + place() * 5, size = 0.7 + place() ** 2 * 1.9, turn = place() * 6.283;
       const spot = pointAt(path, along, edgeAt(path, along, side) + side * past, { x: 0, y: 0, psi: 0 });
@@ -388,6 +391,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   }
   // Street trees behind the pavement, on the sides where there's a town and nobody slides off.
   for (let s = path.first + 120, k = 0; s < path.first + path.count - 120; s += 13, k++) for (const side of [-1, 1]) {
+    if (overdue()) yield;
     const built = ground.town(s, side);
     if (built < 0.55 || slideRoom(path, s, side) || (k * 7 + side) % 5 === 0 || noise2(s / 9, side * 5, seed + 70) < dry - 0.45) continue;
     const along = s + noise2(s, side, seed + 71) * 2, spot = pointAt(path, along, edgeAt(path, along, side) + side * 3.3, { x: 0, y: 0, psi: 0 });
@@ -397,6 +401,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   }
   // Bushes along the edge of the field. Under deep snow they're gone.
   for (let s = path.first + 120; s < path.first + path.count - 120; s += low ? 9 : 6) {
+    if (overdue()) yield;
     for (const side of [-1, 1]) {
       const clump = noise2(s / 38, side * 9, seed + 40);
       const past = Math.max(6.2, slideRoom(path, s, side) + 1.2) + other() ** 2 * 11, size = 1.7 + other() ** 2 * 3.2, turn = other() * 6.283;
@@ -413,6 +418,7 @@ export function* scatter(ground: Ground, seed: number, { trees, clearings, pines
   for (let gx = x0 - WIDEST; gx < x1 + WIDEST; gx += grove) {
     yield;
     for (let gy = y0 - WIDEST; gy < y1 + WIDEST; gy += grove) {
+      if (overdue()) yield;
       const x = gx + rnd() * grove, y = gy + rnd() * grove, dice = rnd(), size = 18 + rnd() * 9;
       const { s, dist } = ground.locate(x, y);
       if (dist < FAR - 15 || dist > WIDEST || inClearing(x, y)) continue;
@@ -455,6 +461,15 @@ function* photograph(renderer: WebGLRenderer, shade: Shade, bough: Texture, leav
   const beside = new OrthographicCamera(-0.31, 0.31, 1.02, -0.02, 0.1, 10);
   const above = new OrthographicCamera(-0.31, 0.31, 0.31, -0.31, 0.1, 10);
   above.rotation.x = -Math.PI / 2;
+  // Its shader is made first, while the page goes on: waiting for it in the middle of the pictures takes a while.
+  let made = false;
+  renderer.setRenderTarget(target);
+  void renderer.compileAsync(scene, beside).then(() => (made = true), () => (made = true));
+  renderer.setRenderTarget(null);
+  while (!made && takingTurns()) {
+    restUntilNextTurn();
+    yield;
+  }
   // It borrows the renderer, and gives it back before every pause, one tree's two pictures at a time.
   const clear = new Color(), none = new Color(0);
   const borrow = (run: () => void) => {

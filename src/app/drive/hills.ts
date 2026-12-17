@@ -4,7 +4,7 @@
  */
 import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, type Scene, type ShaderMaterial } from 'three';
 import { metresPerUnit, TILE_UNITS, toUnits, type LatLon } from '../../core/road/geo';
-import type { Work } from '../../core/world/pieces';
+import { overdue, type Work } from '../../core/world/pieces';
 import { END } from '../../core/world/shade';
 import { DEEPEST, loadHeights, SIDE } from '../map/heights';
 import { stageLight } from './light';
@@ -125,6 +125,7 @@ export function createHills(scene: Scene, low: boolean): Hills {
       for (let j = 0; j < RINGS; j++) {
         const r = radius[j];
         for (let i = 0; i < SPOKES; i++) {
+          if (overdue()) yield;
           const [east, north] = [turn[i][0] * r, turn[i][1] * r];
           // Near the road, all of it, the land goes under the stage's own.
           let [least, lies] = [Infinity, 0];

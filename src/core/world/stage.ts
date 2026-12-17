@@ -1,5 +1,6 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D,
+  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, MeshBasicMaterial, OrthographicCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
+  type BufferGeometry, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D,
 } from 'three';
 import type { Measures } from '../car/types';
 import { surface as surfaceOf, type SurfaceId } from '../sim/surfaces';
@@ -13,7 +14,7 @@ import { makeFlakes } from './effects/flakes';
 import { makeRain } from './effects/rain';
 import { makeTrace, replay, type Moving } from './effects/trace';
 import { makeTrails, type FuturesOptions } from './effects/trails';
-import { makeGround, type Ground, type Town } from './ground/heights';
+import { groundInSteps, type Ground, type Town } from './ground/heights';
 import type { Land } from './ground/land';
 import { groundMaterial } from './ground/material';
 import { edgeAt, headingAt, makePath, pointAt, roadHeight, type Spot } from './ground/path';
@@ -27,7 +28,7 @@ import { breath, finish, inPieces, type Work } from './pieces';
 import { Cover, placeFor } from './place';
 import { makeForest } from './plants/forest';
 import { makeGrass } from './plants/grass';
-import { makeRoadside, makeWardrobe, type Roadside, type RoadsideOptions } from './props/roadside';
+import { makeWardrobe, roadsideInSteps, type Roadside, type RoadsideOptions } from './props/roadside';
 import { mix, smoothstep } from './random';
 import { makeResolution, pictureTimer } from './resolution';
 import { makeShade } from './shade';
@@ -550,11 +551,27 @@ export function* makeStage(canvas: HTMLCanvasElement, look: Look, options: Stage
     ray.setFromCamera(pointer.set(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2), camera);
   }
 
+  /**
+   * Hands the graphics chip a shape ahead of the picture that first shows it, by drawing it once out of sight, very
+   * plainly. A whole road's ground is a lot to take in, and a picture that had to send all of it at once would wait.
+   */
+  let sending: { scene: Scene; camera: OrthographicCamera; target: WebGLRenderTarget; plain: MeshBasicMaterial } | null = null;
+  function send(geometry: BufferGeometry) {
+    sending ??= { scene: new Scene(), camera: new OrthographicCamera(), target: new WebGLRenderTarget(1, 1), plain: new MeshBasicMaterial() };
+    const mesh = new Mesh(geometry, sending.plain), was = renderer.getRenderTarget();
+    mesh.frustumCulled = false;
+    sending.scene.add(mesh);
+    renderer.setRenderTarget(sending.target);
+    renderer.render(sending.scene, sending.camera);
+    renderer.setRenderTarget(was);
+    sending.scene.remove(mesh);
+  }
+
   /** Builds a road a piece at a time, next to the one that's there, and then swaps it in at once, so no picture ever shows half of it. */
   function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, land: real, town = 0, keepView = false, ...rest }: Partial<Scenery>): Work {
     const path = makePath(road, leftHand);
     yield;
-    const next = makeGround(path, seed, hills, real, town);
+    const next = yield* groundInSteps(path, seed, hills, real, town);
     yield;
     const room = yield* freeWidth(path);
     yield;
@@ -564,11 +581,20 @@ export function* makeStage(canvas: HTMLCanvasElement, look: Look, options: Stage
     yield;
     const fields = yield* makeTerrain(next, room, low ? 0.3 : 0.2);
     yield;
-    const beside = makeRoadside(next, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
+    const beside = yield* roadsideInSteps(next, wear, shadows, size, seed, { posts: true, rail: true, poles: true, house: true, ...rest });
     let used = false;
     try {
       yield;
       const plant = yield* forest.plant(next, seed, { trees, pines, dry, woods, clearings: beside.clearings });
+      yield;
+      // One at a time, so no picture waits for all of them.
+      for (const shape of [near, fields]) {
+        send(shape);
+        yield;
+      }
+      beside.object.traverse((part) => part instanceof Mesh && send(part.geometry));
+      yield;
+      renderer.initTexture(map);
       yield;
       used = true;
       plant();
@@ -842,6 +868,8 @@ export function* makeStage(canvas: HTMLCanvasElement, look: Look, options: Stage
       surroundings.dispose();
       noise.dispose();
       empty.dispose();
+      sending?.target.dispose();
+      sending?.plain.dispose();
       strip?.dispose();
       const spent = new Set<{ dispose(): void }>([...Object.values(wear), ...earth.each]);
       for (const root of [sky, trace.tracks, trace.spray, trails.mesh, flakes.mesh, grass.mesh, beams.mesh, ...rain.object.children, ...land]) {

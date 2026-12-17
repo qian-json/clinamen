@@ -1,3 +1,4 @@
+import { finish, overdue, type Work } from '../pieces';
 import { mix, noise2, smoothstep } from '../random';
 import { edgeAt, locate, pastEdge, roadHeight, wideAt, type Path, type Spot } from './path';
 import { makeLand, type Land } from './land';
@@ -37,11 +38,14 @@ const FADE = 24;
 export type Town = number | ((x: number, y: number) => number);
 
 /** `hills` is how much the land away from the road rises and falls, 0 to 1. With the real `land` that decides instead. */
-export function makeGround(path: Path, seed: number, hills = 1, land?: Land, town: Town = 0): Ground {
+export const makeGround = (path: Path, seed: number, hills = 1, land?: Land, town: Town = 0): Ground => finish(groundInSteps(path, seed, hills, land, town));
+
+/** The same, a piece at a time: along a long road with the real land under it, that takes a while. */
+export function* groundInSteps(path: Path, seed: number, hills = 1, land?: Land, town: Town = 0): Work<Ground> {
   const spot: Spot = { s: 0, n: 0, dist: 0 };
 
   const hilly = !!land || path.z.some((z) => Math.abs(z - path.z[0]) > 0.01);
-  const valley: Valley = land ? makeLand(path, land, seed) : hilly ? makeValley(path) : (_x, _y, s) => roadHeight(path, s);
+  const valley: Valley = land ? yield* makeLand(path, land, seed) : hilly ? yield* makeValley(path) : (_x, _y, s) => roadHeight(path, s);
 
   function rolling(x: number, y: number, dist: number): number {
     const near = smoothstep(7, 70, dist);
@@ -55,7 +59,7 @@ export function makeGround(path: Path, seed: number, hills = 1, land?: Land, tow
     return dunes + gentle * near * hills + ranges * far * high;
   }
 
-  const built = townAlong(path, town);
+  const built = yield* townAlong(path, town);
 
   /** The ploughed ridge beside the road, uneven along its length. */
   function bank(past: number, s: number, side: number): number {
@@ -99,19 +103,23 @@ export function makeGround(path: Path, seed: number, hills = 1, land?: Land, tow
 }
 
 /** Asks how built up it is a little way off the road, every few metres on both sides, and blends that along it. */
-function townAlong(path: Path, town: Town): Ground['town'] {
+function* townAlong(path: Path, town: Town): Work<Ground['town']> {
   if (typeof town === 'number') return () => town;
   const STEP = 4, ASIDE = 14, reach = FADE / STEP / 2, count = Math.ceil(path.count / STEP);
-  const sides = [-1, 1].map((side) => {
-    const raw = Array.from({ length: count }, (_, k) => {
+  const sides: Float32Array[] = [];
+  for (const side of [-1, 1]) {
+    const raw: number[] = [];
+    for (let k = 0; k < count; k++) {
+      if (overdue()) yield;
       const i = Math.min(path.count - 1, k * STEP), n = edgeAt(path, path.first + i, side) + side * ASIDE;
-      return town(path.x[i] - Math.sin(path.psi[i]) * n, path.y[i] + Math.cos(path.psi[i]) * n);
-    });
-    return Float32Array.from(raw, (_, k) => {
+      raw.push(town(path.x[i] - Math.sin(path.psi[i]) * n, path.y[i] + Math.cos(path.psi[i]) * n));
+    }
+    yield;
+    sides.push(Float32Array.from(raw, (_, k) => {
       const part = raw.slice(Math.max(0, k - reach), k + reach + 1);
       return part.reduce((sum, t) => sum + t, 0) / part.length;
-    });
-  });
+    }));
+  }
   return (s, side) => {
     const at = Math.min(count - 1.001, Math.max(0, (s - path.first) / STEP)), k = Math.floor(at), values = sides[side < 0 ? 0 : 1];
     return mix(values[k], values[k + 1], at - k);
