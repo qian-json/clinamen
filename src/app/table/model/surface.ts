@@ -214,7 +214,9 @@ Look lookAt(vec2 p) {
   h.roadFar = h.roadNear * 0.5;
   h.street = pastStreet(p);
   float main = pastRoad(road.x);
-  h.past = min(main, h.street);
+  // Where a street joins the road the two are one: the corners between them are rounded off.
+  float round_ = 2.0 * uView.y, meet = max(round_ - abs(main - h.street), 0.0) / round_;
+  h.past = min(main, h.street) - meet * meet * round_ * 0.25;
   h.pixel = length(fwidth(p));
   h.rough = mix(grains(h.near * 2.3).r * 0.6 + grains(h.near * 7.0).g * 0.4, grains(h.far * 2.3).r * 0.6 + grains(h.far * 7.0).g * 0.4, h.part);
   h.patches = mix(grain(h.near * 0.35) * 0.65 + grains(h.near * 1.1).b * 0.35, grain(h.far * 0.35) * 0.65 + grains(h.far * 1.1).b * 0.35, h.part);
@@ -246,8 +248,8 @@ Look lookAt(vec2 p) {
   vec3 tar = mix(g.road, vec3(0.80, 0.52, 0.05), yellow * worn * 0.92);
   tar = mix(tar, vec3(0.86, 0.89, 0.91), white * worn * 0.92);
 
-  // Side streets see less traffic, so more of the season lies on them.
-  tar = mix(tar, mix(g.road, g.land, 0.5 - 0.1 * snowy), step(0.0, main) * step(h.street, 0.6));
+  // Side streets are the same road, a little paler with less traffic, and more of the season lies on them.
+  tar = mix(tar, mix(g.road * 1.1, g.land, mix(0.14, 0.45, snowy)), over(0.0, main) * over(h.street, main));
 
   // The stretch to slow down on comes up gently at the sign and ends crisply where the curve starts. It's yellow while
   // there's still time. Where it's too late it's dark red with pale bars across it, so nobody needs to tell red from green.
@@ -317,8 +319,10 @@ vec3 cutAt(vec2 p, float high, float top) {
   float change = changeAt(p, (layer - 0.5) * 4.0);
   vec3 colour = layersOf(uChange.x, high, deep, layer, along);
   if (change > 0.0) colour = mix(colour, layersOf(uChange.y, high, deep, layer, along), change);
-  float past = min(pastRoad(roadAt(p).x), pastStreet(p));
-  float under = 1.0 - smoothstep(-0.02, 0.02, past - 0.3 - max(0.0, deep - 0.55) * 0.7);
+  // The road's bed spreads out below it. A side street's is only its own width and not as deep, so one that runs
+  // close beside the cut doesn't show along it.
+  float past = min(pastRoad(roadAt(p).x) - 0.3 - max(0.0, deep - 0.55) * 0.7, pastStreet(p) - 0.15 + step(0.75, deep) * 1e3);
+  float under = 1.0 - smoothstep(-0.02, 0.02, past);
   if (under > 0.0 && deep < 1.75) colour = mix(colour, mix(slabOf(uChange.x, deep, along, high), slabOf(uChange.y, deep, along, high), change), under);
   // It gets darker where it meets the wood.
   colour *= mix(0.62, 1.0, smoothstep(-${THICK.toFixed(1)}, -${(THICK - 1.1).toFixed(1)}, high));
