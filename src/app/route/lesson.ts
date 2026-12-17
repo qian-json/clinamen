@@ -75,7 +75,9 @@ export function createLessons(ground: Ground, learned: () => void): Lessons {
     with(spots, from, driving) {
       const key = JSON.stringify([driving.speed, driving.car.spec, driving.tyres, units.now]);
       if (from && (from.road !== road || from.curve.forward !== forward || key !== asked)) {
-        [road, forward, asked, extra] = [from.road, from.curve.forward, key, []];
+        // A turned knob keeps the last answers until the new ones are in, so the count doesn't drop and climb back.
+        if (from.road !== road || from.curve.forward !== forward) extra = [];
+        [road, forward, asked] = [from.road, from.curve.forward, key];
         const shown = new Set(spots.map(({ curve }) => curve));
         const rest = road.curves.filter((curve) => curve.forward === forward && !shown.has(curve)).map((curve) => ({ road: road!, curve }));
         if (rest.length) finder.ask(rest, { ...driving });
