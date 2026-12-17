@@ -1,0 +1,214 @@
+/**
+ * Lines on the map as one smooth ribbon each, for drawing only. Every answer is worked out from the road's own points
+ * elsewhere, so nothing here moves a sign.
+ *
+ * Map roads come as straight pieces between corners. `rounded` rounds off each bend, passing so close to the corner that
+ * junctions stay where they are, and keeps real corners, like a street meeting another at a right angle, sharp.
+ * `ribbon` lays each line as one strip of triangles with joined corners and a round cap at each end, so nothing overlaps
+ * and no beads show where pieces meet.
+ */
+
+/** Corners sharper than this stay corners. */
+const SHARP = (65 * Math.PI) / 180;
+/** Each new piece of a curve turns by at most this much. */
+const STEP = (5 * Math.PI) / 180;
+
+/**
+ * The same line with each bend rounded off, and no piece longer than `longest`. A rounded bend passes at most `close` from
+ * its corner, in the line's own units, so a road that meets another there still meets it. Corners sharper than 65 degrees
+ * stay as they are: those are streets meeting, not a road bending.
+ */
+export function rounded(points: ArrayLike<number>, longest: number, close = 2.5): number[] {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const [x, y] = [points[i], points[i + 1]];
+    if (xs.length && x === xs[xs.length - 1] && y === ys[ys.length - 1]) continue;
+    xs.push(x);
+    ys.push(y);
+  }
+  const m = xs.length;
+  if (m < 3) return cut(xs, ys, longest);
+  const closed = m > 3 && xs[0] === xs[m - 1] && ys[0] === ys[m - 1];
+  // Each piece's direction and length.
+  const [ux, uy, len] = [new Float64Array(m - 1), new Float64Array(m - 1), new Float64Array(m - 1)];
+  for (let i = 0; i < m - 1; i++) {
+    const [dx, dy] = [xs[i + 1] - xs[i], ys[i + 1] - ys[i]];
+    len[i] = Math.hypot(dx, dy);
+    [ux[i], uy[i]] = [dx / len[i], dy / len[i]];
+  }
+  // How far back along each piece a bend starts rounding, at every corner. Ends of an open line don't bend.
+  const reach = new Float64Array(m);
+  const sharp = Math.cos(SHARP);
+  for (let i = closed ? 0 : 1; i < m - 1; i++) {
+    const before = i > 0 ? i - 1 : m - 2;
+    const cos = ux[before] * ux[i] + uy[before] * uy[i];
+    if (cos < sharp || cos > 0.99996) continue;
+    const half = Math.sin(Math.acos(Math.min(1, cos)) / 2);
+    // A curve that starts t before the corner and ends t after it passes t * sin(turn / 2) / 2 from the corner.
+    reach[i] = Math.min(len[before] / 2, len[i] / 2, (2 * close) / half);
+  }
+  const [lx, ly]: [number[], number[]] = [[], []];
+  const put = (x: number, y: number) => {
+    const n = lx.length;
+    if (n && Math.abs(x - lx[n - 1]) < 1e-6 && Math.abs(y - ly[n - 1]) < 1e-6) return;
+    lx.push(x);
+    ly.push(y);
+  };
+  /** A rounded corner: the curve from t before it to t after it. */
+  const bend = (i: number) => {
+    const before = i > 0 ? i - 1 : m - 2;
+    const t = reach[i];
+    const [ax, ay, bx, by] = [xs[i] - ux[before] * t, ys[i] - uy[before] * t, xs[i] + ux[i] * t, ys[i] + uy[i] * t];
+    const turn = Math.acos(Math.max(-1, Math.min(1, ux[before] * ux[i] + uy[before] * uy[i])));
+    const steps = Math.max(2, Math.ceil(turn / STEP));
+    for (let k = 0; k <= steps; k++) {
+      const s = k / steps;
+      const [p, q, r] = [(1 - s) * (1 - s), 2 * s * (1 - s), s * s];
+      put(p * ax + q * xs[i] + r * bx, p * ay + q * ys[i] + r * by);
+    }
+  };
+  if (closed && reach[0]) bend(0);
+  else put(xs[0], ys[0]);
+  for (let i = 1; i < m; i++) {
+    const last = closed && i === m - 1;
+    const corner = last ? 0 : i;
+    const t = reach[corner];
+    // The straight part up to where the next bend starts, cut so no piece is longer than `longest`.
+    const [ex, ey] = t ? [xs[i] - ux[i - 1] * t, ys[i] - uy[i - 1] * t] : [xs[i], ys[i]];
+    const [sx, sy] = [lx[lx.length - 1], ly[ly.length - 1]];
+    const pieces = Math.max(1, Math.ceil(Math.hypot(ex - sx, ey - sy) / longest));
+    for (let k = 1; k < pieces; k++) put(sx + ((ex - sx) * k) / pieces, sy + ((ey - sy) * k) / pieces);
+    if (t) bend(corner);
+    else put(xs[i], ys[i]);
+  }
+  // A ring ends exactly where it began, so it's drawn joined up.
+  if (closed) {
+    lx[lx.length - 1] = lx[0];
+    ly[ly.length - 1] = ly[0];
+  }
+  return lx.flatMap((x, i) => [x, ly[i]]);
+}
+
+/** A line with no piece longer than `longest`. */
+function cut(xs: readonly number[], ys: readonly number[], longest: number): number[] {
+  const line = xs.length ? [xs[0], ys[0]] : [];
+  for (let i = 1; i < xs.length; i++) {
+    const pieces = Math.max(1, Math.ceil(Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / longest));
+    for (let k = 1; k <= pieces; k++) line.push(xs[i - 1] + ((xs[i] - xs[i - 1]) * k) / pieces, ys[i - 1] + ((ys[i] - ys[i - 1]) * k) / pieces);
+  }
+  return line;
+}
+
+/**
+ * Which points of a finely spaced line are worth drawing: enough that it still turns smoothly, and none farther apart
+ * than `longest`. The first and last always are.
+ */
+export function thinned(points: ArrayLike<number>, longest: number, turn = (1.5 * Math.PI) / 180): number[] {
+  const n = points.length >> 1;
+  if (n < 3) return Array.from({ length: n }, (_, i) => i);
+  const keep = [0];
+  let [heading, turned, run] = [NaN, 0, 0];
+  for (let i = 1; i < n; i++) {
+    const [dx, dy] = [points[i * 2] - points[i * 2 - 2], points[i * 2 + 1] - points[i * 2 - 1]];
+    const step = Math.hypot(dx, dy);
+    if (!step) continue;
+    const now = Math.atan2(dy, dx);
+    if (!Number.isNaN(heading)) {
+      let change = now - heading;
+      change -= Math.round(change / (2 * Math.PI)) * 2 * Math.PI;
+      turned += Math.abs(change);
+    }
+    heading = now;
+    run += step;
+    // Keep the point before this step when the line has turned enough, or gone far enough, since the last one kept.
+    const last = keep[keep.length - 1];
+    if ((turned > turn || run > longest) && i - 1 > last) {
+      keep.push(i - 1);
+      [turned, run] = [0, step];
+    }
+  }
+  if (keep[keep.length - 1] !== n - 1) keep.push(n - 1);
+  return keep;
+}
+
+export interface RibbonLine {
+  /** x0, y0, x1, y1 and so on. */
+  points: ArrayLike<number>;
+  style: number;
+  /** How far along each point is, in metres. Left out, all are 0. */
+  along?: ArrayLike<number>;
+  /** True for one that comes and goes: its reach is set later. Otherwise it's -1, always there. */
+  reaches?: boolean;
+  /** For one that comes and goes, how far along it ends. */
+  end?: number;
+}
+
+export interface Ribbon {
+  /** This point, the one before it and the one after it, counted from the origin. Two vertices share each. */
+  point: Float32Array;
+  before: Float32Array;
+  after: Float32Array;
+  /** Side, past which end, style, metres along. */
+  shape: Float32Array;
+  /** How far back it reaches, and where it ends. */
+  reach: Float32Array;
+  index: Uint32Array;
+  /** First vertex and number of vertices of each line, in the order given. */
+  ranges: [number, number][];
+}
+
+/**
+ * Every line as one strip: a pair of vertices at each point, one each side, and a pair past each end for its round cap.
+ * A line that comes back to where it began is joined up instead, with no caps.
+ */
+export function ribbon(lines: readonly RibbonLine[], originX: number, originY: number): Ribbon {
+  let vertices = 0;
+  let triangles = 0;
+  const kept = lines.map((line) => {
+    const n = line.points.length >> 1;
+    const closed = n > 3 && line.points[0] === line.points[n * 2 - 2] && line.points[1] === line.points[n * 2 - 1];
+    const count = closed ? n - 1 : n;
+    const pairs = count < 2 ? 0 : closed ? count : count + 2;
+    vertices += pairs * 2;
+    triangles += pairs < 2 ? 0 : (closed ? pairs : pairs - 1) * 2;
+    return { line, closed, count, pairs };
+  });
+  const [point, before, after] = [new Float32Array(vertices * 2), new Float32Array(vertices * 2), new Float32Array(vertices * 2)];
+  const shape = new Float32Array(vertices * 4);
+  const reach = new Float32Array(vertices * 2);
+  const index = new Uint32Array(triangles * 3);
+  const ranges: [number, number][] = [];
+  let [v, t] = [0, 0];
+  for (const { line, closed, count, pairs } of kept) {
+    const first = v;
+    ranges.push([first, pairs * 2]);
+    if (!pairs) continue;
+    const { points, style, along, reaches, end = 0 } = line;
+    const at = (i: number): [number, number] => [points[i * 2] - originX, points[i * 2 + 1] - originY];
+    const put = (i: number, past: number) => {
+      const [x, y] = at(i);
+      const [bx, by] = i > 0 ? at(i - 1) : closed ? at(count - 1) : [x, y];
+      const [ax, ay] = i < count - 1 ? at(i + 1) : closed ? at(0) : [x, y];
+      for (const side of [-1, 1]) {
+        // At an end there's nothing before or after it: that neighbour is the point itself. Its cap uses the same.
+        point.set([x, y], v * 2);
+        before.set([bx, by], v * 2);
+        after.set([ax, ay], v * 2);
+        shape.set([side, past, style, along ? along[i] : 0], v * 4);
+        reach.set([reaches ? 0 : -1, end], v * 2);
+        v++;
+      }
+    };
+    if (!closed) put(0, -1);
+    for (let i = 0; i < count; i++) put(i, 0);
+    if (!closed) put(count - 1, 1);
+    const joins = closed ? pairs : pairs - 1;
+    for (let k = 0; k < joins; k++) {
+      const [a, b] = [first + k * 2, first + ((k + 1) % pairs) * 2];
+      index.set([a, a + 1, b, a + 1, b + 1, b], t);
+      t += 6;
+    }
+  }
+  return { point, before, after, shape, reach, index, ranges };
+}

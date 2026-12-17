@@ -1,5 +1,5 @@
 /** Every road in view, square by square. A new level of detail only replaces the old one once it's all here. */
-import { Group, type InstancedBufferGeometry, type IUniform, type RawShaderMaterial, type Vector3 } from 'three';
+import { Group, type BufferGeometry, type IUniform, type RawShaderMaterial, type Vector3 } from 'three';
 import { TILE_UNITS } from '../../core/road/geo';
 import { loadTile, ROAD_KINDS, type MapTile, type RoadLine } from '../../core/road/tiles';
 import type { Eye } from './eye';
@@ -21,14 +21,14 @@ export const shownFrom = (kind: RoadLine['kind']) => KINDS[kind].from;
 
 interface Laid {
   tile: MapTile;
-  shape: InstancedBufferGeometry;
+  shape: BufferGeometry;
   edge: RawShaderMaterial;
   face: RawShaderMaterial;
   group: Group;
   arrived: number;
 }
 
-const EDGE = colours((id) => rgba(ROADS[id].edge, 0.9));
+const EDGE = colours((id) => rgba(ROADS[id].edge));
 const FACES = Object.fromEntries(ROAD_KINDS.map((kind) => [kind, colours((id) => rgba(ROADS[id][kind]))])) as Record<RoadLine['kind'], ReturnType<typeof colours>>;
 const FADE = 260;
 
