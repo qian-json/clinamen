@@ -117,6 +117,13 @@ describe('roads split into pieces by the map', () => {
     expect(joined([{ points: [0, 0, 10, 0], style: 1 }, { points: [10, 0, 20, 0], style: 2 }])).toHaveLength(2);
   });
 
+  it('stay apart where the map cut a U-turn, so no sharp point sticks out', () => {
+    // Two sides of a divided road that the tiles glue at one point and the map cuts apart again.
+    expect(joined([{ points: [0, 0, 100, 0], style: 1 }, { points: [100, 0, 0, 20], style: 1 }])).toHaveLength(2);
+    // A sharp corner short of that still joins.
+    expect(joined([{ points: [0, 0, 100, 0], style: 1 }, { points: [100, 0, 80, 60], style: 1 }])).toHaveLength(1);
+  });
+
   it('make a ring that ends where it began', () => {
     const ring = joined([{ points: [0, 0, 10, 0, 10, 10], style: 0 }, { points: [10, 10, 0, 10, 0, 0], style: 0 }]);
     expect(ring).toHaveLength(1);

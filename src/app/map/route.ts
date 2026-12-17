@@ -1,6 +1,6 @@
 /**
- * The roads that matter, drawn like roads. From each sign to its curve they're painted yellow, and red from where slowing
- * down is too late. The table and the drive paint them the same.
+ * The roads that matter, drawn like roads. From each sign on through its curve they're painted yellow, and red from where
+ * slowing down is too late up to the curve. The table and the drive paint only up to the curve.
  */
 import { BufferGeometry, Group, type IUniform, type Mesh, type Vector3 } from 'three';
 import { toUnits, type Point } from '../../core/road/geo';

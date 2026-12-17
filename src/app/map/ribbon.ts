@@ -12,6 +12,8 @@
 const SHARP = (65 * Math.PI) / 180;
 /** Each new piece of a curve turns by at most this much. */
 const STEP = (5 * Math.PI) / 180;
+/** Lines that would turn by more than 2 radians where they meet aren't joined, the same limit the map tiles cut U-turns at. */
+const COS_U = Math.cos(Math.PI - 2);
 
 /**
  * The same line with each bend rounded off, and no piece longer than `longest`. A rounded bend passes at most `close` from
@@ -249,12 +251,24 @@ export function joined<T extends { points: ArrayLike<number>; style: number }>(l
       else ends.set(k, [i * 2 + end]);
     }
   });
-  /** The line end that carries on from this one, or -1. */
+  /** The way a line heads away from one of its ends. */
+  const heading = (points: ArrayLike<number>, end: number): [number, number] => {
+    const [a, b] = end ? [points.length - 2, points.length - 4] : [0, 2];
+    return [points[b] - points[a], points[b + 1] - points[a + 1]];
+  };
+  /**
+   * The line end that carries on from this one, or -1. Not where the two turn back on each other: the map cuts a line at
+   * a U-turn on purpose, and a joined corner that sharp would stick out past the road.
+   */
   const next = (i: number, end: number): number => {
     const here = ends.get(key(lines[i].points, end)) ?? [];
     if (here.length !== 2) return -1;
     const other = here[0] === i * 2 + end ? here[1] : here[0];
-    return other >> 1 !== i && lines[other >> 1].style === lines[i].style ? other : -1;
+    if (other >> 1 === i || lines[other >> 1].style !== lines[i].style) return -1;
+    const [[ax, ay], [bx, by]] = [heading(lines[i].points, end), heading(lines[other >> 1].points, other & 1)];
+    // Both head away from the shared point, so carrying straight on gives -1, and a full U-turn gives 1.
+    const [la, lb] = [Math.hypot(ax, ay), Math.hypot(bx, by)];
+    return la && lb && (ax * bx + ay * by) / (la * lb) > COS_U ? -1 : other;
   };
   const used = new Uint8Array(lines.length);
   const result: (T & { points: number[] })[] = [];
