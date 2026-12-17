@@ -3,6 +3,7 @@ import { BufferAttribute, BufferGeometry, GLSL3, Mesh, RawShaderMaterial, Vector
 import { TILE_UNITS } from '../../core/road/geo';
 import type { MapTile } from '../../core/road/tiles';
 import { coverOf, loadCover } from './cover';
+import { wakePainter } from './painter';
 import type { Eye } from './eye';
 import { DEEPEST, loadHeights, SIDE } from './heights';
 import { Sheet, type Square } from './sheet';
@@ -46,8 +47,9 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
   const make = () => new Sheet(renderer, across, light ? 256 : 512);
   let [under, over] = [make(), make()];
   const stocked = new Map<string, Square>();
+  wakePainter();
   /** Squares that came with the page and haven't been needed yet. What lies on them is painted when they are. */
-  const unpainted = new Map<string, { heights: Float32Array; tile: MapTile }>();
+  const unpainted = new Map<string, { heights: Float32Array; tile: MapTile; painting?: boolean }>();
   /** Painting one takes a few milliseconds, so a picture paints only this many. */
   const PAINTS = 2;
   let stockZoom = -1;
@@ -93,11 +95,19 @@ export function createLand(renderer: WebGLRenderer, light: boolean, season: Reco
     for (const key of seen) {
       if (sheet.has(key)) continue;
       const waiting = unpainted.get(key);
-      if (waiting && painted++ < PAINTS) {
-        unpainted.delete(key);
-        stocked.set(key, { heights: waiting.heights, cover: coverOf(waiting.tile) });
-      } else if (waiting) {
-        changed();
+      if (waiting) {
+        // Painted off the page. It's there for a picture soon after.
+        if (waiting.painting) continue;
+        if (painted++ >= PAINTS) {
+          changed();
+          continue;
+        }
+        waiting.painting = true;
+        void coverOf(waiting.tile).then((cover) => {
+          if (unpainted.get(key) === waiting) unpainted.delete(key);
+          stocked.set(key, { heights: waiting.heights, cover });
+          changed();
+        });
         continue;
       }
       const kept = stocked.get(key);

@@ -55,10 +55,14 @@ function flakes(side: number, count: number, size: number, strength: number): st
   });
 }
 
-const KINDS: Partial<Record<SurfaceId, () => [string, string]>> = {
-  rain: () => [streaks(420, 130, 30, 1, 0.4), streaks(560, 46, 74, 1.5, 0.5)],
-  snow: () => [flakes(380, 70, 1.9, 0.85), flakes(560, 34, 3.6, 0.9)],
+/** The far sheet and the near one. */
+const KINDS: Partial<Record<SurfaceId, readonly [() => string, () => string]>> = {
+  rain: [() => streaks(420, 130, 30, 1, 0.4), () => streaks(560, 46, 74, 1.5, 0.5)],
+  snow: [() => flakes(380, 70, 1.9, 0.85), () => flakes(560, 34, 3.6, 0.9)],
 };
+/** Each sheet is painted once. */
+const painted = new Map<() => string, string>();
+const paintOnce = (paint: () => string): string => painted.get(paint) ?? painted.set(paint, paint()).get(paint)!;
 
 export interface Air {
   readonly element: HTMLElement;
@@ -79,8 +83,8 @@ export function createAir(): Air {
     showing = null;
     for (const one of made.values()) one.classList.remove('on');
   };
-  function make(id: SurfaceId, paint: () => [string, string]): HTMLElement {
-    const [away, near] = paint();
+  function make(id: SurfaceId, sheets: readonly [() => string, () => string]): HTMLElement {
+    const [away, near] = sheets.map(paintOnce);
     const weather = el('div', id, el('i', { class: 'far', style: `background-image:${away}` }), el('i', { class: 'near', style: `background-image:${near}` }));
     made.set(id, weather);
     element.append(weather);
@@ -89,11 +93,16 @@ export function createAir(): Air {
   return {
     element, still,
     async getReady() {
-      for (const [id, paint] of Object.entries(KINDS) as [SurfaceId, () => [string, string]][]) {
+      for (const [id, sheets] of Object.entries(KINDS) as [SurfaceId, readonly [() => string, () => string]][]) {
+        // One sheet at a time: each takes a moment.
+        for (const sheet of sheets) {
+          await quiet();
+          if (!made.has(id)) paintOnce(sheet);
+        }
         await quiet();
         if (made.has(id)) continue;
         // Shown so faintly that nobody sees it, or the browser would put off painting it until it's needed.
-        const weather = make(id, paint);
+        const weather = make(id, sheets);
         weather.classList.add('faint');
         setTimeout(() => weather.classList.remove('faint'), 400);
       }

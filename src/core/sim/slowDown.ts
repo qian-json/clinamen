@@ -210,9 +210,18 @@ const SURELY = 0.45;
  * answer is kept: a knob turned back and forth asks the same questions again. `keepRough` fills it in from elsewhere.
  */
 export function roughSlowDown(road: Road, setup: Setup): SlowDown {
+  const steps = roughInSteps(road, setup);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** The same in pieces, one formula at a time, for a page that has to go on drawing meanwhile. */
+export function* roughInSteps(road: Road, setup: Setup): Generator<void, SlowDown, void> {
   const kept = roughKept(road), key = setupKey(setup);
   let answer = kept.get(key);
-  if (!answer) keepRough(road, setup, (answer = roughFor(road, setup)));
+  if (!answer) keepRough(road, setup, (answer = yield* roughFor(road, setup)));
   return answer;
 }
 
@@ -242,21 +251,33 @@ export function keepRough(road: Road, setup: Setup, answer: SlowDown): void {
 /** Whether `roughSlowDown` already knows this one. */
 export const knowsRough = (road: Road, setup: Setup): boolean => !!roughs.get(road)?.has(setupKey(setup));
 
-function roughFor(road: Road, setup: Setup): SlowDown {
+function* roughFor(road: Road, setup: Setup): Generator<void, SlowDown, void> {
   const byFormula = (asked: Setup): SlowDown =>
     formulaFor(road, asked, machineFor(setup.car, setup.surface)).answer;
   let answer = byFormula(setup);
   // `fine` has to be true for someone who just holds the speed, on a usual day and on the worst one.
-  for (let care = sooner(USUAL_CARE, answer, setup); answer.kind === 'fine' && !holdsFine(road, setup); care = sooner(care, answer, setup)) {
+  for (let care = sooner(USUAL_CARE, answer, setup); answer.kind === 'fine'; care = sooner(care, answer, setup)) {
+    yield;
+    if (holdsFine(road, setup)) break;
     if (!lower(answer, setup)) {
       answer = { ...UNSURE, speed: answer.speed };
       break;
     }
+    yield;
     answer = formulaFor(road, setup, machineFor(setup.car, setup.surface), care).answer;
   }
   if (answer.kind !== 'unsure') return answer;
-  const worksAt = slowerSpeeds(setup).find((speed) => byFormula({ ...setup, speed }).kind !== 'unsure') ?? null;
-  return { ...answer, nobody: answer.why === 'tooSlippery' && nobodyCould(road, setup), usual: onlyUsual(byFormula({ ...setup, least: setup.grip })), worksAt };
+  let worksAt: number | null = null;
+  for (const speed of slowerSpeeds(setup)) {
+    yield;
+    if (byFormula({ ...setup, speed }).kind === 'unsure') continue;
+    worksAt = speed;
+    break;
+  }
+  yield;
+  const nobody = answer.why === 'tooSlippery' && nobodyCould(road, setup);
+  yield;
+  return { ...answer, nobody, usual: onlyUsual(byFormula({ ...setup, least: setup.grip })), worksAt };
 }
 
 /** The full answer: the same formulas, driven by the simulated car. */
@@ -275,7 +296,7 @@ export function* slowDownInSteps(road: Road, setup: Setup): Generator<void, Slow
   // No sign, then. What would it take for there to be one?
   let worksAt: number | null = null;
   for (const speed of slowerSpeeds(setup)) {
-    if (roughSlowDown(road, { ...setup, speed }).kind === 'unsure' || (yield* planned(road, { ...setup, speed })).kind === 'unsure') continue;
+    if ((yield* roughInSteps(road, { ...setup, speed })).kind === 'unsure' || (yield* planned(road, { ...setup, speed })).kind === 'unsure') continue;
     worksAt = speed;
     break;
   }

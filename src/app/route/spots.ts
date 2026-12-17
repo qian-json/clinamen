@@ -9,7 +9,7 @@ import { gradeRoad } from '../../core/road/elevation';
 import type { LatLon } from '../../core/road/geo';
 import { lengthOf } from '../../core/road/realCurve';
 import type { RoadCurve } from '../../core/road/pick';
-import { roughSlowDown, slowDownInSteps, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
+import { roughInSteps, slowDownInSteps, SURFACES, type Road, type Setup, type SlowDown, type SurfaceId, type TyreId } from '../../core/sim';
 import { questionOf, settleRoad, wholeRoad } from '../drive/course';
 import { letPageDraw } from '../../core/pace';
 import { parked, someone } from '../ui/parked';
@@ -128,8 +128,10 @@ function* spotInSteps(bend: Bend, { car, tyres }: Driving, ground: Ground, speed
   const road = roadFor(made);
   const spot: Spot = { road: bend.road, curve: bend.curve, speed, grounded: made.grounded, back: none(), stand: none(), late: none(), sure: {} };
   for (const { id } of SURFACES) {
+    // Each road's answer is a piece of its own.
+    yield;
     const { setup } = questionOf(made.real, { speed, car, tyres }, id);
-    let answer: SlowDown = roughSlowDown(road, setup);
+    let answer: SlowDown = yield* roughInSteps(road, setup);
     if (answer.kind === 'fine' && answer.speed < speed * EDGE) answer = yield* slowDownInSteps(road, setup);
     const before = (s: number) => Math.max(0, road.curve.start - s);
     if (answer.kind === 'fine') continue;
