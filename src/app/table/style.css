@@ -43,7 +43,7 @@
 /* The road's name on a green street sign, white letters inside a white rim. */
 .table-top h2 { min-width: 0; padding: 9px var(--s3) 6px; border-radius: var(--r-key); color: #fff; background: var(--green); box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 3.5px rgb(255 255 255 / 0.92), 0 2px 0 #00422e, 0 8px 18px -10px rgb(0 40 30 / 0.6); font-size: var(--t-body); line-height: 1.2; }
 .table-top b { font-weight: 800; margin-right: 0.5em; }
-.table-top span { font-weight: 500; color: rgb(255 255 255 / 0.86); }
+.table-top h2 span { font-weight: 500; color: rgb(255 255 255 / 0.86); }
 /* The road's curves one by one: a small white plate with an arrow at each end, like the drive's tally. */
 .table-road { flex: none; display: flex; align-items: center; margin-left: var(--s2); border-radius: 22px; background: rgb(246 250 253 / 0.72); pointer-events: auto; }
 .table-road[hidden] { display: none; }
@@ -211,9 +211,9 @@
   .table-parts li { padding-top: var(--s1); border-top-width: 6px; }
   .table-parts b { font-size: var(--t-body); }
   .table-top { left: 6px; }
-  .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .table-top b, .table-top h2 span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .table-top h2 { font-size: var(--t-small); }
-  .table-top span { font-size: 13px; }
+  .table-top h2 span { font-size: 13px; }
   .table-top h2 { padding: 7px 10px 4px; }
   /* Under the name, where the board leaves a little room. */
   .table-top { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 2px; }
