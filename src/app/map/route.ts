@@ -1,12 +1,12 @@
 /**
- * The roads that matter, drawn like roads. From each sign to its curve they're painted yellow, and red from where slowing
- * down is too late. The table and the drive paint them the same.
+ * The roads that matter, drawn like roads. From each sign on through its curve they're painted yellow, and red from where
+ * slowing down is too late up to the curve. The table and the drive paint only up to the curve.
  */
-import { Group, InstancedBufferGeometry, type IUniform, type Mesh, type Vector3 } from 'three';
+import { BufferGeometry, Group, type IUniform, type Mesh, type Vector3 } from 'three';
 import { toUnits, type Point } from '../../core/road/geo';
 import { stretch, type WholeRoad } from '../route/wholeRoad';
 import type { Eye } from './eye';
-import { colours, flatten, rgba, strokeGeometry, strokeMaterial, strokes, type Stroke } from './lines';
+import { colours, flatten, rgba, strokeGeometry, strokeMaterial, strokes, type Laid, type Stroke } from './lines';
 import { LATE, PICKED, SLOW } from './roadColours';
 import type { Walker } from './walkers';
 
@@ -23,14 +23,13 @@ export interface RouteLayer {
 }
 
 /** Widths in pixels, and the least they may be in real metres up close. */
-const WIDTHS = { edge: [12, 10.5], road: [8, 8], slow: [5.6, 6.4], late: [5.6, 6.4], line: [1.3, 0.35] } as const;
+const WIDTHS = { edge: [12, 10.5], road: [8, 8], slow: [7.2, 7], late: [7.2, 7], line: [1.3, 0.35] } as const;
 const PAINTS = { slow: 'sign', late: 'late' } as const;
 
 export function createRoute(ground: Record<string, IUniform>): RouteLayer {
   const group = new Group();
   group.visible = false;
-  const empty = new InstancedBufferGeometry();
-  empty.instanceCount = 0;
+  const empty = new BufferGeometry();
   const layers = {
     edge: strokeMaterial(ground, [{ colour: colours((id) => rgba(PICKED[id].edge)), pixels: 1 }]),
     road: strokeMaterial(ground, [{ colour: colours((id) => rgba(PICKED[id].face)), pixels: 1 }]),
@@ -38,6 +37,18 @@ export function createRoute(ground: Record<string, IUniform>): RouteLayer {
     slow: strokeMaterial(ground, [{ colour: colours(() => rgba(SLOW)), pixels: 1 }]),
     late: strokeMaterial(ground, [{ colour: colours(() => rgba(LATE)), pixels: 1 }]),
   };
+  // The paint is the road itself changing colour, with flat ends. The yellow starts right at the sign and fades out as the
+  // curve ends. Where it's too late it turns red over a short way, and ends in a round tip where the curve begins, so even
+  // a few metres of it show from far off.
+  layers.slow.uniforms.uRamp.value.set(2, 0.03, 12);
+  layers.late.uniforms.uRamp.value.set(4, 0.12, -1);
+  layers.slow.uniforms.uCaps.value = 0;
+  // This road is only a few thousand points, so each can afford to look for a hill between it and the eye, as its signs do.
+  // Where one stands the whole width fades together, instead of the hillside cutting it lengthwise.
+  for (const layer of Object.values(layers)) {
+    layer.uniforms.uSight.value = 1;
+    layer.depthTest = false;
+  }
   const meshes: Record<keyof typeof layers, Mesh> = {
     edge: strokes(empty, layers.edge, 5), road: strokes(empty, layers.road, 6), line: strokes(empty, layers.line, 7), slow: strokes(empty, layers.slow, 8), late: strokes(empty, layers.late, 9),
   };
@@ -45,21 +56,23 @@ export function createRoute(ground: Record<string, IUniform>): RouteLayer {
   let origin: Point = { x: 0, y: 0 };
   let began = 0;
   let length = 0;
-  /** How many pieces of paint each curve has. */
-  let pieces: number[] = [];
+  /** How many curves the paint was laid for. */
+  let painted = 0;
 
   const put = (mesh: Mesh, list: readonly Stroke[]) => {
     if (mesh.geometry !== empty) mesh.geometry.dispose();
     mesh.geometry = strokeGeometry(list, origin.x, origin.y, LONGEST);
   };
   function reachOut(walkers: readonly Walker[]): void {
-    if (walkers.length !== pieces.length) return;
+    if (walkers.length !== painted) return;
     for (const name of ['slow', 'late'] as const) {
-      const reach = meshes[name].geometry.getAttribute('reach');
+      const shape = meshes[name].geometry as Laid;
+      const reach = shape.getAttribute('reach');
       if (!reach) continue;
-      let at = 0;
+      const all = reach.array as Float32Array;
       walkers.forEach((walker, i) => {
-        for (let k = 0; k < pieces[i]; k++) reach.setX(at++, walker[PAINTS[name]].now);
+        const [first, count] = shape.userData.ranges[i];
+        for (let v = first; v < first + count; v++) all[v * 2] = walker[PAINTS[name]].now;
       });
       reach.needsUpdate = true;
     }
@@ -73,29 +86,30 @@ export function createRoute(ground: Record<string, IUniform>): RouteLayer {
       origin = toUnits(roads[0].path[0]);
       length = 0;
       const drawn = roads.map((road): Stroke => {
-        // Counted from the spot that was picked, so it grows both ways at once. Every few points is plenty.
+        // Counted from the spot that was picked, so it grows both ways at once.
         const points = road.path.map(toUnits);
         const at = toUnits(road.at);
         const away = (p: Point) => Math.hypot(p.x - at.x, p.y - at.y);
         const nearest = points.reduce((best, p, i) => (away(p) < away(points[best]) ? i : best), 0);
-        const keep = points.map((_, i) => i).filter((i) => i % 4 === 0 || i === points.length - 1);
         if (road === fresh) length = points.length * road.line.ds;
-        return { points: flatten(keep.map((i) => points[i])), style: 0, along: keep.map((i) => (road === fresh ? Math.abs(i - nearest) * road.line.ds : 0)) };
+        return { points: flatten(points), style: 0, along: points.map((_, i) => (road === fresh ? Math.abs(i - nearest) * road.line.ds : 0)) };
       });
       for (const name of ['edge', 'road', 'line'] as const) put(meshes[name], drawn);
       for (const name of ['slow', 'late'] as const) put(meshes[name], []);
-      pieces = [];
+      painted = 0;
       began = fresh ? now : -1e9;
     },
     paint(walkers) {
-      const drawn = walkers.map(({ spot: { road, curve, stand }, sign: { now } }): Stroke => {
+      // Yellow from the sign on through the curve, so curves close together share one band. Red only on the way in.
+      const lay = (through: boolean) => walkers.map(({ spot: { road, curve, stand }, sign: { now } }): Stroke => {
         const far = Math.min(curve.start, Math.max(now, ...Object.values(stand)));
-        const line = road.places(stretch(road, curve.forward, curve.start - far, curve.start)).map(toUnits);
-        const keep = line.map((_, i) => i).filter((i) => i % 5 === 0 || i === line.length - 1);
-        return { points: flatten(keep.map((i) => line[i])), style: 0, along: keep.map((i) => far * (1 - i / Math.max(1, line.length - 1))), reaches: true };
+        const end = through ? curve.start - curve.end : 0;
+        const line = road.places(stretch(road, curve.forward, curve.start - far, curve.start - end)).map(toUnits);
+        return { points: flatten(line), style: 0, along: line.map((_, i) => far - (far - end) * (i / Math.max(1, line.length - 1))), reaches: true, end };
       });
-      pieces = drawn.map(({ points }) => Math.max(0, points.length / 2 - 1));
-      for (const name of ['slow', 'late'] as const) put(meshes[name], drawn);
+      painted = walkers.length;
+      put(meshes.slow, lay(true));
+      put(meshes.late, lay(false));
       reachOut(walkers);
     },
     update(eye, now, ratio, walkers, walking) {
@@ -111,6 +125,7 @@ export function createRoute(ground: Record<string, IUniform>): RouteLayer {
         // Up close the ground mesh is coarse, so roads need to float a little higher over it.
         u.uBias.value = eye.zoom > 15 ? 0.93 : 0.985;
         u.uGrow.value = grown;
+        (u.uEye.value as Vector3).copy(eye.camera.position);
         const [pixels, metres] = WIDTHS[name];
         u.uWidths.value[0] = pixels * wider * ratio;
         u.uMetres.value[0] = metres;

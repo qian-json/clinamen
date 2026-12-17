@@ -1,5 +1,5 @@
 /** Every road in view, square by square. A new level of detail only replaces the old one once it's all here. */
-import { Group, type InstancedBufferGeometry, type IUniform, type RawShaderMaterial, type Vector3 } from 'three';
+import { Group, type BufferGeometry, type IUniform, type RawShaderMaterial, type Vector3 } from 'three';
 import { TILE_UNITS } from '../../core/road/geo';
 import { loadTile, ROAD_KINDS, type MapTile, type RoadLine } from '../../core/road/tiles';
 import type { Eye } from './eye';
@@ -21,14 +21,14 @@ export const shownFrom = (kind: RoadLine['kind']) => KINDS[kind].from;
 
 interface Laid {
   tile: MapTile;
-  shape: InstancedBufferGeometry;
+  shapes: BufferGeometry[];
   edge: RawShaderMaterial;
   face: RawShaderMaterial;
   group: Group;
   arrived: number;
 }
 
-const EDGE = colours((id) => rgba(ROADS[id].edge, 0.9));
+const EDGE = colours((id) => rgba(ROADS[id].edge));
 const FACES = Object.fromEntries(ROAD_KINDS.map((kind) => [kind, colours((id) => rgba(ROADS[id][kind]))])) as Record<RoadLine['kind'], ReturnType<typeof colours>>;
 const FADE = 260;
 
@@ -51,17 +51,23 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
   let squares: MapTile[] = [];
   let quiet = false;
 
+  /** Squares that have come and wait to be laid. Laying one takes a few milliseconds, so each picture lays only a few. */
+  const waiting = new Map<string, MapTile>();
   function lay(key: string, tile: MapTile): void {
-    if (laid.has(key)) return;
-    const shape = squareStrokes(tile);
+    if (laid.has(key) || waiting.has(key)) return;
+    waiting.set(key, tile);
+    changed();
+  }
+  function layNow(key: string, tile: MapTile): void {
+    const { all, small, big } = squareStrokes(tile);
     const edge = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: EDGE, pixels: KINDS[kind].pixels })));
     const face = strokeMaterial(ground, ROAD_KINDS.map((kind) => ({ colour: FACES[kind], pixels: KINDS[kind].pixels })));
     const own = new Group();
-    own.add(strokes(shape, edge, 1), strokes(shape, face, 2));
+    // Every edge first, then small roads, then big ones, over all the squares: where roads meet, their faces run together.
+    own.add(strokes(all, edge, 1), strokes(small, face, 2), strokes(big, face, 3));
     own.visible = false;
     group.add(own);
-    laid.set(key, { tile, shape, edge, face, group: own, arrived: performance.now() });
-    changed();
+    laid.set(key, { tile, shapes: [all, small, big], edge, face, group: own, arrived: performance.now() });
   }
 
   function want(key: string): void {
@@ -117,13 +123,22 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
       // With nothing on screen yet, start from stock even if finer squares are on their way.
       if (level < 0 && !fromStock) inView(ideal - 1).filter((key) => stocked.has(key)).forEach(want);
       keys.forEach(want);
+      // The squares in view first, then any others, within a few milliseconds a picture. At least one always goes.
+      const began = performance.now();
+      for (const key of [...keys.filter((k) => waiting.has(k)), ...waiting.keys()]) {
+        const tile = waiting.get(key);
+        if (!tile) continue;
+        waiting.delete(key);
+        if (!laid.has(key)) layNow(key, tile);
+        if (performance.now() - began > 5) break;
+      }
       const here = keys.filter((key) => laid.has(key));
       if (zoom !== level && (here.length === keys.length || ![...laid.values()].some((l) => l.tile.zoom === level))) {
         level = here.length || ![...laid.values()].some((l) => l.tile.zoom === zoom - 1) ? zoom : zoom - 1;
         for (const key of here) laid.get(key)!.arrived = now;
       }
 
-      let moving = false;
+      let moving = waiting.size > 0;
       const wider = 2 ** ((eye.zoom - 14) * (eye.zoom > 14 ? 0.62 : 0.3));
       const shown: MapTile[] = [];
       for (const [key, square] of laid) {
@@ -136,7 +151,7 @@ export function createRoads(ground: Record<string, IUniform>, changed: () => voi
         if (!visible) {
           if (tile.zoom !== level || laid.size > 70) {
             if (tile.zoom === zoom) continue;
-            square.shape.dispose();
+            square.shapes.forEach((shape) => shape.dispose());
             square.edge.dispose();
             square.face.dispose();
             group.remove(square.group);
