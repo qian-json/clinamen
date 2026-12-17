@@ -65,7 +65,7 @@ h1 { width: 8em; max-width: calc(100vw - 2 * var(--edge)); margin-bottom: clamp(
 /* The row you're on gets a green edge, the colour of the sign it came from. */
 .places li[aria-selected="true"], .places li:hover { background: #dcebe5; box-shadow: inset 4px 0 0 var(--green); }
 /* One short line about what was found, or today's weather there: a small white plate hung under the green one. */
-.note { width: fit-content; max-width: 100%; margin-top: var(--s2); padding: 7px var(--s3) 4px; border-radius: var(--r-key); background: var(--lacquer); box-shadow: 0 1px 2px rgb(20 33 43 / 0.2); font-size: var(--t-small); font-weight: 700; line-height: 1.3; }
+.note { width: fit-content; max-width: 100%; margin-top: var(--s2); padding: 8px var(--s3) 5px; border-radius: var(--r-key); background: var(--lacquer); box-shadow: inset 0 0 0 1.5px var(--lacquer), inset 0 0 0 3px var(--ink), 0 2px 0 rgb(20 33 43 / 0.2), 0 6px 14px -8px rgb(20 33 43 / 0.5); font-size: var(--t-small); font-weight: 700; line-height: 1.3; }
 .note:empty { display: none; }
 .note a { margin-left: var(--s1); color: var(--ink-soft); font-size: var(--t-fine); font-weight: 500; white-space: nowrap; text-decoration-color: rgb(59 74 87 / 0.45); }
 .note a:hover { text-decoration-color: currentColor; }

@@ -71,10 +71,11 @@
 .drive-ahead { position: absolute; left: 50%; top: max(var(--s4), env(safe-area-inset-top)); translate: -50% 0; margin: 0; padding: 9px var(--s4) 6px; border-radius: var(--r-key); color: var(--ink); background: var(--yellow); box-shadow: inset 0 0 0 2px var(--yellow), inset 0 0 0 4px var(--ink), 0 2px 0 #a87a00, 0 8px 18px -10px rgb(20 33 43 / 0.7); font-size: var(--t-body); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* Free drive's tally: quiet, in the corner the speed doesn't take. */
 /* Under the page's ? button, which has the top right corner. */
-.drive-count { position: absolute; right: var(--edge); top: calc(max(14px, env(safe-area-inset-top)) + 52px); margin: 0; padding: 7px 12px 4px; border-radius: var(--r-key); color: var(--ink); background: rgb(246 250 253 / 0.72); font-size: 15px; font-weight: 720; font-variant-numeric: tabular-nums; pointer-events: none; }
+.drive-count { position: absolute; right: var(--edge); top: calc(max(14px, env(safe-area-inset-top)) + 52px); margin: 0; padding: 8px 12px 5px; border-radius: var(--r-key); color: var(--ink); background: rgb(246 250 253 / 0.9); box-shadow: inset 0 0 0 1.5px rgb(246 250 253 / 0.9), inset 0 0 0 3px rgb(20 33 43 / 0.75); font-size: 15px; font-weight: 720; font-variant-numeric: tabular-nums; pointer-events: none; }
 .drive-count:empty, [data-act='late'] .drive-count { display: none; }
 .drive-ahead:empty, [data-act='made'] .drive-ahead, [data-act='late'] .drive-ahead, [data-act='ended'] .drive-ahead { display: none; }
-.drive-hint rect { fill: rgb(246 250 253 / 0.94); stroke: rgb(20 33 43 / 0.25); stroke-width: 1.5; }
+/* Key caps like small plates: white with an ink rim, the brake in warning yellow. */
+.drive-hint rect { fill: rgb(246 250 253 / 0.96); stroke: var(--ink); stroke-width: 2.5; }
 .drive-hint path { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .drive-hint .down rect { fill: var(--yellow); }
 .on .down { animation: drive-tap 1.5s 1.2s infinite; }
