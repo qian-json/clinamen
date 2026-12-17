@@ -72,3 +72,6 @@ export function partsOf(parts: Parts, back: number): Part[] {
     return steps > 0 ? [{ key, feet: distance(steps * step), what: FOR[key] }] : [];
   });
 }
+
+/** Where a curve is among the ones to slow down for on its road, as the board and the drive say it. */
+export const roadWords = ({ at, of }: { at: number; of: number }): string => (at ? `Curve ${at} of ${of}` : `${of} curves`);

@@ -23,6 +23,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 | `map/lift.ts` | where the map's camera has to be for the table to take over |
 | `route/spots.ts` | the answer for every curve on all five roads at once |
 | `route/nearby.ts`, `around.ts`, `wholeRoad.ts` | finding curves around a town or along a road |
+| `route/lesson.ts` | a road's curves to slow down for, in the order you drive them |
 | `route/weather.ts`, `unpaved.ts` | today's weather, and whether a road is gravel |
 | `route/address.ts` | what the page's address says |
 | `ui/` | search, dial, speed knob, rain and snow in the air, what's remembered, the credits every screen shows, "How we know" |
@@ -35,7 +36,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 - `map/lift.ts` takes its numbers from `table/model/stand.ts`. How high and how far off the block starts is in `table/model/model.ts` too. If that changes, the land and the block stop lining up.
 - After a few quiet seconds the table and the drive get ready behind the map with the biggest sign's curve. That's the first time the page asks anyone else for anything: a few map squares around it.
 - The table and the drive know where a curve is from `visit.curve.at`. It's missing only when the curve came by an old link. Newer ones say where the curve is and hold the hills its answer went by (`keepHills` in `route/address.ts`), so everyone who opens one gets the same answer. The distance is worked out in the reader's own units, so it can differ a little between miles and kilometers.
-- "Next curve" goes down the same ranking and skips what's been seen and what's fine. When nothing is left it goes back to the map and says so. While someone reads how a drive went, the next curve is laid out on the table out of sight (`layAhead` in `trips.ts`), so the button answers at once.
+- A road is learned curve by curve. The board says where its curve is among the ones to slow down for on that road ("Curve 3 of 11"), with arrows to the one before and after. "Next curve" goes on along the same road the way you drive it, then back to the part of it before where they started, then down the ranking on the other roads. It skips what's been seen and what's fine. When nothing is left it goes back to the map and says so. All of it sorts the map's own answers (`route/lesson.ts`), so it costs nothing. While someone reads how a drive went, the next curve is laid out on the table out of sight (`layAhead` in `trips.ts`), so the button answers at once.
 - Free drive starts from the board, next to Watch it, or from the map for the biggest sign's road. It's the drive with `free` set on the visit, so Back, Escape, a reload and the address treat it like any drive.
 - Anything that makes someone wait answers within a frame: grey rows while cars or places are looked for, the cloud with its planted sign while the map jumps far, and Watch it stays pressed (`starting`) until the drive is on screen. The map starts diving before the table's code has even arrived (`getLift`).
 - A sign only shows where its road can be seen, so none stands on the wrong side of a mountain.

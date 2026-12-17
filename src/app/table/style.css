@@ -33,6 +33,16 @@
 .table-top h2 { min-width: 0; padding-top: 3px; font-size: var(--t-body); line-height: 1.2; }
 .table-top b { font-weight: 800; margin-right: 0.5em; }
 .table-top span { font-weight: 500; }
+/* The road's curves one by one: a small white plate with an arrow at each end, like the drive's tally. */
+.table-road { flex: none; display: flex; align-items: center; margin-left: var(--s2); border-radius: 22px; background: rgb(246 250 253 / 0.72); pointer-events: auto; }
+.table-road[hidden] { display: none; }
+.table-where { min-width: 7.2em; padding: 3px 2px 0; text-align: center; font-size: var(--t-small); font-weight: 720; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table .table-step::before { inset: 5px; box-shadow: none; background: none; }
+.table .table-step .icon { width: 20px; height: 20px; }
+.table-onward .icon { rotate: 180deg; }
+@media (hover: hover) { .table .table-step:hover::before { background: #fff; } }
+.table .table-step[aria-disabled='true'] { opacity: 0.3; cursor: default; }
+.table .table-step[aria-disabled='true']::before { background: none; transform: none; }
 
 .table-say { position: absolute; left: max(var(--edge), var(--left) + 6px); bottom: calc(max(var(--edge), var(--bottom)) + 16px); width: clamp(280px, 30vw, 400px); display: grid; justify-items: start; gap: var(--s5); pointer-events: none; }
 /* As tall as the longest line, so the board doesn't move with every word. */
@@ -191,6 +201,9 @@
   .table-top b, .table-top span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .table-top h2 { font-size: var(--t-small); }
   .table-top span { font-size: 13px; color: var(--ink-soft); }
+  /* Under the name, where the board leaves a little room. */
+  .table-top { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 2px; }
+  .table-road { grid-column: 2; justify-self: start; margin-left: -6px; }
   .table-credit { left: 0; right: 0; bottom: max(8px, var(--bottom)); justify-content: center; font-size: 11px; }
   .choosing .table-say { left: var(--s2); right: var(--s2); gap: var(--s2); }
   .table-shapes { margin-top: var(--s1); }

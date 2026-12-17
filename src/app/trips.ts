@@ -10,9 +10,11 @@ import type { Drive, DriveVisit } from './drive/drive';
 import type { Pose } from './map/eye';
 import type { LandMap } from './map/landMap';
 import { keepHills, readAddress, writeAddress } from './route/address';
+import type { OnRoad } from './route/lesson';
 import { openCurve, realCurve, type Spot } from './route/spots';
 import type { Table, TableChoice, TableVisit } from './table/table';
 import type { Choices } from './ui/choices';
+import { roadWords } from './table/words';
 import { someone } from './ui/parked';
 import { quiet } from './ui/quiet';
 import { units } from './units';
@@ -32,6 +34,10 @@ export interface TripOptions {
   onSays(line: string): void;
   /** The curve to offer after this one, at the speed to come to it. */
   after(curve: RealCurve): Spot | null;
+  /** Where this curve is among the ones to slow down for on its road. Null when its road isn't on the map. */
+  onRoad(curve: RealCurve): OnRoad | null;
+  /** The curve before this one on its road, or after it, at the speed to come to it. */
+  step(curve: RealCurve, by: 1 | -1): Spot | null;
   /** They asked for the next curve and there isn't one, so they're on their way back to the map. */
   onLast(): void;
   /** Leaving the map, or back on it. */
@@ -57,6 +63,8 @@ export interface Trips {
   getReady(likeliest: Spot): void;
   /** Lays this curve out on the table right away, if the table is here. */
   layOut(spot: Spot): void;
+  /** The answers on the map changed, so where the open curve is on its road may have too. */
+  retell(): void;
   readonly away: boolean;
   /** Where they are, or are on the way to. */
   readonly at: 'map' | 'table' | 'drive';
@@ -142,7 +150,7 @@ export function createTrips(options: TripOptions): Trips {
     const made = createTable({
       onDrive: (choice) => drive(choice, false),
       onFree: (choice) => drive(choice, true),
-      onBack: back, onChange: changed,
+      onBack: back, onChange: changed, onStep: stepAlong,
       nudge: !options.choices().carTapped, onCarTapped: options.onCarTapped,
     });
     function drive(choice: TableChoice, free: boolean): void {
@@ -163,6 +171,10 @@ export function createTrips(options: TripOptions): Trips {
   const getDrive = () => (drive ??= import('./drive/drive').then(({ createDrive }) => {
     const made = createDrive({
       onBack: back,
+      where() {
+        const on = want.place === 'map' ? null : options.onRoad(want.visit.curve);
+        return on?.at ? roadWords(on) : '';
+      },
       crashes: () => options.choices().crashes,
       onCrashes: options.onCrashes,
       next() {
@@ -283,6 +295,7 @@ export function createTrips(options: TripOptions): Trips {
     keep(visit);
     if (laid) laid.visit = visit;
     options.onChoice(choice, before);
+    void tellRoad(visit.curve);
     // A turning knob changes many times a second, and browsers only take so many of these.
     clearTimeout(writing);
     writing = window.setTimeout(() => want.place === 'table' && history.replaceState(page(), '', addressOf(want)), 350);
@@ -398,8 +411,9 @@ export function createTrips(options: TripOptions): Trips {
     const leaving = here.place === 'drive' ? (await getDrive()).hide() : table.hide();
     if (here.place === 'table') await leaving;
     await layOut(next.visit, table);
+    table.along(options.onRoad(next.visit.curve));
     await Promise.all([leaving, table.show(middle())]);
-    table.element.focus({ preventScroll: true });
+    table.focus();
     // Laid out ahead of time, its words came before it was this curve's turn.
     await speak();
   }
@@ -446,6 +460,7 @@ export function createTrips(options: TripOptions): Trips {
       await shown(ready);
       options.onCloud(false);
       const { table } = await coming;
+      table.along(options.onRoad(visit.curve));
       // As the block grows the map comes along, until the paper behind the board hides it.
       void map.play(RISE * COVERED, (part) => lift(grown(part * COVERED))).then(() => map.rest(true));
       table.element.animate({ opacity: [0, 1] }, 180);
@@ -454,11 +469,12 @@ export function createTrips(options: TripOptions): Trips {
       options.onCloud(true);
       await ready;
       const { table } = await coming;
+      table.along(options.onRoad(visit.curve));
       await table.show(middle());
       map.rest(true);
       options.onCloud(false);
     }
-    (await coming).table.element.focus({ preventScroll: true });
+    (await coming).table.focus();
     void speak();
     void fuelUp();
   }
@@ -534,6 +550,21 @@ export function createTrips(options: TripOptions): Trips {
     opened.set(++newest, { curve: visit.curve, spot, visit, brought: false });
     go({ place: 'table', visit }, newest);
   }
+  /** One curve along the road from the one on the board, without driving it. Pressed again on the way, it goes on from there. */
+  function stepAlong(by: 1 | -1): void {
+    if (want.place !== 'table') return;
+    const spot = options.step(want.visit.curve, by);
+    if (!spot) return;
+    const visit = nextVisit(spot, want.visit);
+    opened.set(++newest, { curve: visit.curve, spot, visit, brought: false });
+    go({ place: 'table', visit }, newest);
+  }
+  /** The board says where its curve is on the road. */
+  async function tellRoad(curve: RealCurve): Promise<void> {
+    if (!table || want.place !== 'table' || here.place !== 'table' || want.visit.curve !== curve) return;
+    const made = await table.then(({ table }) => table, () => null);
+    if (made && want.place === 'table' && want.visit.curve === curve) made.along(options.onRoad(curve));
+  }
   /** While someone reads how the drive went, the next curve is laid out on the table out of sight, so Next curve is quick. */
   async function layAhead(spot: Spot): Promise<void> {
     const from = here;
@@ -576,6 +607,9 @@ export function createTrips(options: TripOptions): Trips {
     },
     layOut(spot) {
       if (table && !busy && want.place === 'map') void table.then((made) => layOut(visitTo(realCurve(spot), spot.speed), made.table), () => {});
+    },
+    retell() {
+      if (want.place === 'table') void tellRoad(want.visit.curve);
     },
     get away() {
       return want.place !== 'map';

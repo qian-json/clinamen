@@ -34,7 +34,7 @@ export function createHow(): How {
   const element = el('dialog', { class: 'how', 'aria-labelledby': 'how-title' },
     button(icon('close'), 'round how-close', () => element.close(), 'Close'),
     el('h2', { id: 'how-title' }, 'How we know'),
-    el('p', '', 'Each yellow sign stands where a normal driver would start slowing for that curve. Bigger signs mean earlier. White means your speed is fine.'),
+    el('p', '', 'It’s for new drivers learning the roads they’ll drive. Each yellow sign stands where a normal driver would start slowing for that curve. Bigger signs mean earlier. White means your speed is fine.'),
     el('p', '', 'The curve’s shape comes from the map. Its speed follows the rule US curve signs are set by, lower when it’s slippery. Add 2.5 seconds to notice and react, then gentle braking. Downhill counts in full, uphill as flat.'),
     el('p', '', 'On dry roads, that speed came within 5 mph of 136 of 154 real curve signs in Utah. Nobody has checked the distances on a real road.'),
     el('p', '', 'The sign leaves room for the road being more slippery than usual. On the board, a simulated car drives the curve to check the answer. Your tires change it more than your car does.'),

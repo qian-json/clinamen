@@ -43,6 +43,8 @@ export interface DriveOptions {
   onBack(): void;
   /** What "Next curve" does, or null when there isn't one. */
   next(): (() => void) | null;
+  /** Where the curve is on its road, in a few words, or nothing. */
+  where?(): string;
   /** They went on to another of the five roads in here, so the table should follow. */
   onSurface?(surface: SurfaceId): void;
   /** Whether leaving the road ends a free drive, as they last set it, and their new choice. */
@@ -181,6 +183,8 @@ export function createDrive(options: DriveOptions): Drive {
     if (!place || !glider || !course) return;
     lesson = show;
     ride = startRide(course, show, leftHand);
+    const on = options.where?.() ?? '';
+    if (count.textContent !== on) count.textContent = on;
     say(null);
     place.stage.freeze(true);
     place.tidy();
