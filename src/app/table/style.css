@@ -88,6 +88,11 @@
 .table-car-hand::after { content: "Tap"; position: absolute; left: 50%; bottom: 100%; translate: -50% -4px; padding: 5px 10px 2px; border-radius: 8px; color: #fff; background: var(--ink); font-weight: 750; font-size: 15px; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 .there .table-car-hand.nudge::after { opacity: 1; transition-delay: 2.5s; animation: car-nudge 0.6s var(--out) 2.9s 2 alternate both; }
 @keyframes car-nudge { from { transform: none; } to { transform: translateY(-4px); } }
+/* Upright, the car sits right under the dial's labels, so the word goes beside it. */
+@media (orientation: portrait) {
+  .table-car-hand::after { left: auto; right: 100%; bottom: 50%; translate: -2px 50%; }
+  @keyframes car-nudge { from { transform: none; } to { transform: translateX(-4px); } }
+}
 
 /* Tires and car: a white plate lying by the board, no taller than it has to be. */
 .table-picker { position: static; width: 100%; margin: 0; padding: var(--s2); border: 0; border-radius: var(--r-sheet); outline: none !important; color: var(--ink); background: var(--lacquer); box-shadow: 0 1px 2px rgb(20 33 43 / 0.2), 0 16px 36px -10px rgb(20 33 43 / 0.4); pointer-events: auto; animation: picker-in 0.24s var(--out); }
