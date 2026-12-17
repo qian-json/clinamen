@@ -17,6 +17,7 @@ import type { Choices } from './ui/choices';
 import { roadWords } from './table/words';
 import { someone } from './ui/parked';
 import { quiet } from './ui/quiet';
+import { madeInPieces } from '../core/world/pieces';
 import { units } from './units';
 
 export interface TripOptions {
@@ -146,13 +147,14 @@ export function createTrips(options: TripOptions): Trips {
     lifter = null;
     throw error;
   }));
-  const getTable = () => (table ??= import('./table/table').then(({ createTable }) => {
-    const made = createTable({
+  // Made a piece at a time: the map, or the dive into it, keeps moving meanwhile.
+  const getTable = () => (table ??= import('./table/table').then(async ({ tableInSteps }) => {
+    const made = await madeInPieces(tableInSteps({
       onDrive: (choice) => drive(choice, false),
       onFree: (choice) => drive(choice, true),
       onBack: back, onChange: changed, onStep: stepAlong,
       nudge: !options.choices().carTapped, onCarTapped: options.onCarTapped,
-    });
+    }));
     function drive(choice: TableChoice, free: boolean): void {
       if (want.place === 'table') go({ place: 'drive', visit: { ...want.visit, ...choice, free } });
       else made.starting(false);
@@ -213,6 +215,8 @@ export function createTrips(options: TripOptions): Trips {
   /** The tab says what the board says, when the board is about where they are, and only the curve's name when it isn't. */
   async function speak(): Promise<void> {
     if (want.place === 'map') return;
+    // Nothing is laid out on a board that isn't there yet, so a free drive from the map doesn't make one just to say so.
+    if (!table) return options.onSays('');
     const { line } = await getTable();
     options.onSays(aboutHere() && line?.textContent ? line.textContent : '');
   }

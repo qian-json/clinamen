@@ -2,7 +2,7 @@
 import { Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Raycaster, Vector2, Vector3, WebGLRenderer, type Color } from 'three';
 import { createCar, type Car } from '../../../core/car';
 import { handsOff } from '../../../core/pace';
-import { inPieces, type Work } from '../../../core/world/pieces';
+import { finish, inPieces, type Work } from '../../../core/world/pieces';
 import type { OwnCar } from '../../../core/cars';
 import type { Road, SurfaceId } from '../../../core/sim';
 import type { Climate } from '../../../core/world/climate';
@@ -126,19 +126,28 @@ function streetsNear(streets: readonly SideStreet[]): (x: number, y: number) => 
   };
 }
 
-export function createModel(canvas: HTMLCanvasElement): Model {
+export const createModel = (canvas: HTMLCanvasElement): Model => finish(modelInSteps(canvas));
+
+/** The same, a piece at a time, for a board that's made while somebody looks at the map. */
+export function* modelInSteps(canvas: HTMLCanvasElement): Work<Model> {
   const gl = new WebGLRenderer({ canvas, alpha: true, antialias: false, powerPreference: 'high-performance' });
   gl.debug.checkShaderErrors = import.meta.env.DEV;
   gl.setPixelRatio(1);
+  yield;
   const studio = makeStudio(gl);
+  yield;
   const season = makeSeason();
   const field = makeField(gl);
   const surface = makeSurface({ ...field.uniforms, ...season.uniforms }, studio.paper);
   const ground = makeGround(surface);
   const land = new Group();
   const sharpest = gl.capabilities.getMaxAnisotropy();
+  yield;
   const [sign, dryMark, turnMark, board] = [makeSign(sharpest), makeDryMark(sharpest), makeTurnMark(sharpest), makeBoard(sharpest)];
+  yield;
   const parts = { trees: makeTrees(land, season), houses: makeHouses(land, season), poles: makePoles(land) };
+  // Nothing may wait from here on: the cars tell the model when they're loaded, and what follows starts listening to the page.
+  yield;
   const parked: Car = createCar({ paint: CAR, detail: 'high', changed: () => polish(parked) });
   const small: Car = createCar({ paint: CAR, detail: 'low', changed: () => polish(small) });
   const demo = makeDemo(small, land);

@@ -16,7 +16,8 @@ import { createLine } from './line';
 import type { Scale } from './model/board';
 import type { Around } from './model/around';
 import { madeUpHouses } from './model/homes';
-import { createModel } from './model/model';
+import { modelInSteps } from './model/model';
+import { finish, type Work } from '../../core/world/pieces';
 import { reliefAt } from './model/relief';
 import { shapeFor, type Shape } from './model/view';
 import { createPicker } from './picker';
@@ -87,7 +88,10 @@ const NOTHING: Around = { streets: [], buildings: [], woods: 0.35 };
 
 const within = (time: number, what: Promise<unknown>) => Promise.race([what, new Promise((done) => setTimeout(done, time))]);
 
-export function createTable(options: TableOptions): Table {
+export const createTable = (options: TableOptions): Table => finish(tableInSteps(options));
+
+/** The same, a piece at a time, for a table that's made ahead of time while somebody looks at the map. */
+export function* tableInSteps(options: TableOptions): Work<Table> {
   const canvas = el('canvas', { 'aria-hidden': 'true' });
   const paper = el('div', 'table-paper');
   const back = button(icon('back'), 'disc table-back', () => options.onBack(), 'Back to the map');
@@ -101,7 +105,7 @@ export function createTable(options: TableOptions): Table {
     options.onDrive(choice());
   });
   const credit = createCredits('table-credit');
-  const model = createModel(canvas);
+  const model = yield* modelInSteps(canvas);
   const hands = createHands(model, canvas, {
     onSpeed(value) {
       state.speed = units.now === 'us' ? mphToMps(value) : kmhToMps(value);
