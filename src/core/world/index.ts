@@ -1,4 +1,4 @@
-export { createStage } from './stage';
+export { createStage, makeStage } from './stage';
 export type { Town } from './ground/heights';
 export type { Land } from './ground/land';
 export type { Lamps, PlacedSign, Scenery, SignSpot, Stage, StageOptions } from './stage';

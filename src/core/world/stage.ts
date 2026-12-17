@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D, type WebGLRenderTarget,
+  ACESFilmicToneMapping, Color, DirectionalLight, Mesh, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type DataTexture, type InstancedBufferGeometry, type Material, type Object3D,
 } from 'three';
 import type { Measures } from '../car/types';
 import { surface as surfaceOf, type SurfaceId } from '../sim/surfaces';
@@ -22,7 +22,7 @@ import { makeTerrain } from './ground/terrain';
 import { days, Light, type Look } from './looks';
 import { makeMirror, MIRROR_LAYER } from './mirror';
 import { handsBusy } from '../pace';
-import { primeShaders } from '../shaders';
+import { compileInPieces, piecesOf, primeShaders } from '../shaders';
 import { breath, finish, inPieces, type Work } from './pieces';
 import { Cover, placeFor } from './place';
 import { makeForest } from './plants/forest';
@@ -181,6 +181,11 @@ export interface Stage {
 const SLOPE = 3;
 
 export function createStage(canvas: HTMLCanvasElement, look: Look, options: StageOptions = {}): Stage {
+  return finish(makeStage(canvas, look, options));
+}
+
+/** The same, a piece at a time, for when somebody is looking at something else that moves meanwhile. */
+export function* makeStage(canvas: HTMLCanvasElement, look: Look, options: StageOptions = {}): Work<Stage> {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   // Asking about mistakes makes the page wait for the graphics chip, and the built site has none to find.
   renderer.debug.checkShaderErrors = import.meta.env.DEV;
@@ -191,6 +196,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const calm = options.calm ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
   const unseen = options.behind ?? (() => false);
   const resolution = makeResolution(Math.min(devicePixelRatio || 1, options.sharpest ?? (low ? 1.25 : 1.6)), low ? 0.6 : 0.8, pictureTimer(renderer.getContext() as WebGL2RenderingContext));
+  yield;
 
   const noise = makeNoise(renderer);
   const empty = blank();
@@ -199,8 +205,10 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const u = shade.uniforms;
   const scene = new Scene();
   const sky = makeSky(shade);
+  yield;
   const shadows = makeShadows(shade, scene, low ? 1024 : 2048);
   const forest = makeForest(renderer, shade, shadows, low);
+  yield;
   const mirror = low ? null : makeMirror();
   const surroundings = makeSurroundings(renderer, shade);
   const carriage = makeCarriage(size);
@@ -208,6 +216,7 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const wear = makeWardrobe(shade);
   // One set for every road, so the next road doesn't have to build its shaders again.
   const earth = groundMaterial(shade, mirror?.texture ?? empty), surface = earth.all;
+  yield;
 
   let ground: Ground | null = null;
   let roadside: Roadside | null = null;
@@ -219,9 +228,13 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   const trace = makeTrace(shade, () => ground, () => becoming, () => gripTo, size);
   const trails = makeTrails(shade);
   const flakes = makeFlakes(shade, low ? 3200 : 14000);
+  yield;
   const rain = makeRain(shade, low ? 1400 : 5200);
+  yield;
   const grass = makeGrass(shade, low ? 7500 : 25000);
   const beams = makeBeams(shade, low ? 4 : 5);
+  // Nothing may wait from here on: what follows starts listening to the page.
+  yield;
 
   const view = makeView(42, () => (ground ? { ground: (x, z) => ground!.at(x, -z), clear: (p) => forest.clear(p) } : null), () => wake());
   const { camera } = view;
@@ -359,21 +372,15 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
    */
   async function compile() {
     const made: Promise<unknown>[] = [];
-    // Only asks for them, so the browser can make many at a time.
-    const ask = (target: WebGLRenderTarget | null) => {
-      renderer.setRenderTarget(target);
-      unhidden(() => made.push(renderer.compileAsync(scene, camera)));
-      renderer.setRenderTarget(null);
-    };
+    // Only asks for them, so the browser can make many at a time. Only the ground has one for each kind of road.
     for (const material of earth.each) {
       for (const mesh of land) mesh.material = material;
-      ask(null);
+      unhidden(() => made.push(...land.map((mesh) => renderer.compileAsync(mesh, camera, scene))));
       for (const mesh of land) mesh.material = surface;
       await breath();
       if (gone) return;
     }
-    if (mirror) ask(mirror.target);
-    made.push(shadows.compile(renderer));
+    made.push(...askAll(), shadows.compile(renderer));
     await Promise.all(made);
     await breath();
     if (gone) return;
@@ -401,15 +408,14 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
   /** The same for what came later: houses, hills and paint. Only the shaders that aren't there yet get made. */
   async function compileNew() {
     if (cold) return compile();
-    const made: Promise<unknown>[] = [];
-    for (const target of mirror ? [null, mirror.target] : [null]) {
-      renderer.setRenderTarget(target);
-      unhidden(() => made.push(renderer.compileAsync(scene, camera)));
-      renderer.setRenderTarget(null);
-    }
-    made.push(shadows.compile(renderer));
-    await Promise.all(made);
+    await Promise.all([...askAll(), shadows.compile(renderer)]);
     await primeShaders(renderer);
+  }
+
+  /** Asks for the shaders of everything in the scene, for the window and for the ice's mirror, a few things at a time. */
+  function askAll(): Promise<void>[] {
+    const parts = piecesOf(scene), wanted = () => !gone;
+    return (mirror ? [null, mirror.target] : [null]).map((target) => compileInPieces(renderer, parts, camera, scene, { target, around: unhidden, wanted }));
   }
 
   function draw() {
@@ -546,7 +552,9 @@ export function createStage(canvas: HTMLCanvasElement, look: Look, options: Stag
 
   /** Builds a road a piece at a time, next to the one that's there, and then swaps it in at once, so no picture ever shows half of it. */
   function* build(road: Road, { trees = 1, seed = 7, leftHand = false, middle = leftHand ? 'white' : 'yellow', hills = 1, pines = 0.5, dry = 0, woods, land: real, town = 0, keepView = false, ...rest }: Partial<Scenery>): Work {
-    const path = makePath(road, leftHand), next = makeGround(path, seed, hills, real, town);
+    const path = makePath(road, leftHand);
+    yield;
+    const next = makeGround(path, seed, hills, real, town);
     yield;
     const room = yield* freeWidth(path);
     yield;
