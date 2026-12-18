@@ -256,14 +256,17 @@ function bring({ at, name }: RealCurve): void {
   leaveHome();
   // It's the curve they came for, not all of its road.
   framing = false;
-  [roads, bends] = [[], []];
+  // A curve on the page's own road keeps all of that road, so it's still "Curve 11 of 36" after a reload, not 8 of 29 of
+  // the stretch the map would find around it.
+  const ours = home.curves.some((curve) => gap(curve.at, at) < 20);
+  [roads, bends] = ours ? [[home], bendsAlong(home)] : [[], []];
   map.show(roads);
   refresh();
   place = { name, detail: '', ...at, isRoad: true };
   search.name = name;
   map.jump(over(at, 15));
   map.goOnline();
-  void map.pickAt(at, 90, name);
+  if (!ours) void map.pickAt(at, 90, name);
 }
 
 /** Without WebGL there's no map, no table and no drive, so all that's left is to say so. */
