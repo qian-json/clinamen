@@ -21,7 +21,7 @@ import { finish, type Work } from '../../core/world/pieces';
 import { reliefAt } from './model/relief';
 import { shapeFor, type Shape } from './model/view';
 import { createPicker } from './picker';
-import type { OnRoad } from '../route/lesson';
+import type { OnRoad, Step } from '../route/lesson';
 import { lineFor, plateFor, roadWords } from './words';
 
 export interface TableVisit {
@@ -60,7 +60,7 @@ export interface TableOptions {
   onBack(): void;
   onChange(choice: TableChoice): void;
   /** Go to the curve before this one on its road, or after it. */
-  onStep?(by: 1 | -1): void;
+  onStep?(by: Step): void;
   /** Nobody on this device has tapped the car yet, so the board says it can be. */
   nudge?: boolean;
   /** The car was tapped for the first time. */
@@ -149,17 +149,17 @@ export function* tableInSteps(options: TableOptions): Work<Table> {
     },
   });
   // The curves of this road one by one, in the order you'd drive them.
-  const step = (by: 1 | -1, label: string) => {
-    const made = button(icon('back'), `disc table-step${by > 0 ? ' table-onward' : ''}`, () => {
+  const step = (by: Step, label: string) => {
+    const made = button(icon(by === 'first' ? 'first' : 'back'), `disc table-step${by === 1 ? ' table-onward' : ''}`, () => {
       if (made.getAttribute('aria-disabled') === 'true') return;
       stepped = made;
       options.onStep?.(by);
     }, label);
     return made;
   };
-  const [before, after] = [step(-1, 'Previous curve on this road'), step(1, 'Next curve on this road')];
+  const [first, before, after] = [step('first', 'First curve on this road'), step(-1, 'Previous curve on this road'), step(1, 'Next curve on this road')];
   const where = el('span', { class: 'table-where', 'aria-live': 'polite' });
-  const onRoad = el('div', { class: 'table-road', role: 'group', 'aria-label': 'Curves on this road', hidden: '' }, before, where, after);
+  const onRoad = el('div', { class: 'table-road', role: 'group', 'aria-label': 'Curves on this road', hidden: '' }, first, before, where, after);
   /** The arrow that was pressed for the curve on its way, so the keyboard stays on it. */
   let stepped: HTMLButtonElement | null = null;
   const header = el('header', 'table-top', back, el('h2', '', name, place), onRoad);
@@ -442,6 +442,8 @@ export function* tableInSteps(options: TableOptions): Work<Table> {
       if (!on) return;
       const text = roadWords(on);
       if (where.textContent !== text) where.textContent = text;
+      // From one that needs nothing itself (at 0), there's still a first one to go back to.
+      first.setAttribute('aria-disabled', `${on.at === 1}`);
       before.setAttribute('aria-disabled', `${on.at === 1}`);
       after.setAttribute('aria-disabled', `${on.at === on.of}`);
     },

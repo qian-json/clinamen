@@ -32,10 +32,14 @@ export function placeOn(spots: readonly Spot[], from: Pick<Spot, 'road' | 'curve
   return all.length > (at ? 1 : 0) ? { at, of: all.length } : null;
 }
 
-/** The one before it on the road, or after it, when there is one. Also from a curve that needs nothing itself. */
-export function stepAlong(spots: readonly Spot[], from: Pick<Spot, 'road' | 'curve'>, surface: SurfaceId, by: 1 | -1): Spot | null {
+/** A step along a road: the next curve, the one before, or back to the first. */
+export type Step = 1 | -1 | 'first';
+
+/** The one before it on the road, or after it, or the road's first, when there is one. Also from a curve that needs nothing itself. */
+export function stepAlong(spots: readonly Spot[], from: Pick<Spot, 'road' | 'curve'>, surface: SurfaceId, by: Step): Spot | null {
   const all = alongRoad(spots, from, surface).filter((spot) => spot.curve !== from.curve);
   const start = from.curve.start;
+  if (by === 'first') return all[0] && all[0].curve.start < start ? all[0] : null;
   return (by > 0 ? all.find((spot) => spot.curve.start > start) : all.reverse().find((spot) => spot.curve.start < start)) ?? null;
 }
 

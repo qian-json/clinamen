@@ -10,7 +10,7 @@ import type { Drive, DriveVisit } from './drive/drive';
 import type { Pose } from './map/eye';
 import type { LandMap } from './map/landMap';
 import { keepHills, readAddress, writeAddress } from './route/address';
-import type { OnRoad } from './route/lesson';
+import type { OnRoad, Step } from './route/lesson';
 import { openCurve, realCurve, type Spot } from './route/spots';
 import type { Table, TableChoice, TableVisit } from './table/table';
 import type { Choices } from './ui/choices';
@@ -38,7 +38,7 @@ export interface TripOptions {
   /** Where this curve is among the ones to slow down for on its road. Null when its road isn't on the map. */
   onRoad(curve: RealCurve): OnRoad | null;
   /** The curve before this one on its road, or after it, at the speed to come to it. */
-  step(curve: RealCurve, by: 1 | -1): Spot | null;
+  step(curve: RealCurve, by: Step): Spot | null;
   /** They asked for the next curve and there isn't one, so they're on their way back to the map. */
   onLast(): void;
   /** Leaving the map, or back on it. */
@@ -555,7 +555,7 @@ export function createTrips(options: TripOptions): Trips {
     go({ place: 'table', visit }, newest);
   }
   /** One curve along the road from the one on the board, without driving it. Pressed again on the way, it goes on from there. */
-  function stepAlong(by: 1 | -1): void {
+  function stepAlong(by: Step): void {
     if (want.place !== 'table') return;
     const spot = options.step(want.visit.curve, by);
     if (!spot) return;

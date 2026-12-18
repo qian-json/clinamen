@@ -22,6 +22,7 @@ export function button(text: string | Node, className: string, press: () => void
 /** Small drawings for buttons, all in one line weight. */
 const PATHS = {
   back: 'M14.5 5L7.5 12l7 7',
+  first: 'M6.5 5v14M17.5 5L10.5 12l7 7',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20',
   close: 'M6 6l12 12M18 6L6 18',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',

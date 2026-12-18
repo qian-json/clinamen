@@ -103,6 +103,8 @@ describe('a road learned curve by curve', () => {
     expect(stepAlong(spots, needs[2], 'dry', -1)).toBe(needs[1]);
     expect(stepAlong(spots, needs[0], 'dry', -1)).toBeNull();
     expect(stepAlong(spots, needs[needs.length - 1], 'dry', 1)).toBeNull();
+    expect(stepAlong(spots, needs[2], 'dry', 'first')).toBe(needs[0]);
+    expect(stepAlong(spots, needs[0], 'dry', 'first')).toBeNull();
     // From a curve that needs nothing, to the next one that does.
     const fine = spots.find(({ back, curve }) => !back.dry && curve.start > needs[0].curve.start && curve.start < needs[needs.length - 1].curve.start)!;
     expect(placeOn(spots, fine, 'dry')).toEqual({ at: 0, of: needs.length });
