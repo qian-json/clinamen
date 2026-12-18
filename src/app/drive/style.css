@@ -102,6 +102,11 @@
 .drive-line::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: radial-gradient(circle at 18px 50%, rgb(255 255 255 / 0.55) 0 1px, var(--bolt) 1.6px 3.6px, transparent 4.2px), radial-gradient(circle at calc(100% - 18px) 50%, rgb(255 255 255 / 0.55) 0 1px, var(--bolt) 1.6px 3.6px, transparent 4.2px); }
 [data-act='made'] .drive-line { --face: var(--green); --rim: #fff; --edge-of: #00422e; --bolt: #00382a; }
+/* Under a green sign a green button would read as part of it. There it's a white plate with a green rim, still the one to press. */
+[data-act='made'] .drive-end { row-gap: var(--s5); }
+[data-act='made'] .drive-buttons .plate.go { color: var(--green); background: #fff; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--green), 0 2px 0 rgb(0 40 30 / 0.3), 0 10px 22px -12px rgb(0 40 30 / 0.6); }
+@media (hover: hover) { [data-act='made'] .drive-buttons .plate.go:hover { color: #fff; background: var(--green); box-shadow: inset 0 0 0 2px var(--green), inset 0 0 0 4px #fff, 0 2px 0 rgb(0 40 30 / 0.4), 0 12px 24px -12px rgb(0 40 30 / 0.75); } }
+[data-act='made'] .drive-buttons .plate.go:active { box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--green), 0 0 0 rgb(0 40 30 / 0.3); }
 @keyframes drive-plant { from { opacity: 0; transform: perspective(700px) rotateX(-72deg) translateY(10px); } 40% { opacity: 1; } }
 .drive-line:empty { display: none; }
 /* While driving, the one button (watch it done, or skip) keeps out of the way of the keys and the speed. */
