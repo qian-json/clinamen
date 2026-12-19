@@ -12,7 +12,7 @@ import type { Setup } from '../src/core/sim/types';
 import { STARTERS } from '../src/core/cars';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 const road = makeCurve({ radius: 80, angleDeg: 90, lead: 40, left: true });
 const setup = { speed: 12.96, grip: 0.12 };

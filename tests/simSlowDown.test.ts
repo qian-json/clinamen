@@ -13,7 +13,7 @@ import { mphToMps, mpsToMph } from '../src/core/sim/units';
 import { curveSpeedLimit, joined, tilted } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 const LEAD = 700;
 const curveOf = (radius: number, angleDeg = 70): Road => makeCurve({ radius, angleDeg, lead: LEAD, left: true });

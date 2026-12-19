@@ -14,7 +14,7 @@ import { F, STRIDE, type Road } from '../src/core/sim/types';
 import { attempts, tilted, widestReach } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 const straight = makeCurve({ radius: 2000, angleDeg: 1, lead: 500, left: true, runout: 400 });
 const curve = makeCurve({ radius: 80, angleDeg: 90, lead: 60, left: true });

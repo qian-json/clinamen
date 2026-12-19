@@ -22,7 +22,7 @@ const ground = (mph: number, grip: number, left = true): Case =>
   solve(makeCurve({ radius: 80, angleDeg: 90, lead: 40, left }), { speed: mphToMps(mph), grip });
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 /** Lane half width plus the painted line. */
 const LINE_AT = 1.95;

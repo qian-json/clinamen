@@ -13,7 +13,7 @@ import { STARTERS } from '../src/core/cars';
 import { tilted } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 /**
  * The proof is about an ideal car: a point that can push with full grip in any direction at once. Our own

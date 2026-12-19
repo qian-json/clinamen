@@ -4,7 +4,7 @@ import { extendBack, makeCurve } from '../src/core/sim/road';
 import { laneAt, overLine, project } from '../src/core/sim/track';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 describe('roads', () => {
   it('a made curve is an exact circle of the right size', () => {

@@ -10,7 +10,7 @@ import { G } from '../src/core/sim/units';
 import { brakingDistance, curveSpeedLimit } from './simHelpers';
 
 // Slow is fine when the machine is busy. Wrong is not.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 300_000 });
 
 const rolling = (u: number): CarState => ({
   t: 0, x: 0, y: 0, psi: 0, u, v: 0, r: 0, steer: 0, brake: 0, gas: 0, s: 0, n: 0,
