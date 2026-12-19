@@ -49,7 +49,7 @@ Three places, one picture turning into the next: the map, the table and the driv
 - The knob on the map is the fastest they go. A sign on a slower road goes by what people drive there (`usualSpeed` in `route/wholeRoad.ts`), and says so when a mouse or the keyboard is on it.
 - Search only leans on the map's place once someone has picked one, and then only for roads.
 - `public/preview.jpg` is what other sites show for a link. Its address is in `index.html`. It's a picture of the real map with the name on it, so it needs taking again when the map's look changes much.
-- The name at the top of the map is `ui/wordmark.ts`. Screen readers hear "Clinamen"; the drawn word has a dotless i under a small curve sign. The tab's icon is in `index.html`, and the same mark is `public/mark.svg`. `notes/brand.md` has the rules.
+- The name at the top of the map is `ui/wordmark.ts`. Screen readers hear "Clinamen"; the drawn word has a dotless i under a small curve sign. The tab's icon is in `index.html`, and the same mark is `public/mark.svg`.
 - The dial follows the weather, or a gravel road, only until someone turns it. Neither is remembered as their own choice. While the weather sets it, the line that says so stays, with its credit.
 - `public/licences.txt` holds the licences of what ships with the page: three.js and the typeface.
 - The rain and snow are two pictures the browser slides by itself. They stop after a few seconds, and then the page is completely still.

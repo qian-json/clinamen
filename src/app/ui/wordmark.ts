@@ -1,4 +1,4 @@
-/** The site's name as it's drawn: "Clinamen", with the dot of the i as a small curve sign that has swerved off its line. notes/brand.md has the rules. */
+/** The site's name as it's drawn: "Clinamen", with the dot of the i as a small curve sign that has swerved off its line. */
 import './wordmark.css';
 import { el } from './dom';
 
