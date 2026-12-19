@@ -2,6 +2,8 @@
 
 Learn the curves on your own roads.
 
+**Try it:** https://qian-json.github.io/clinamen/
+
 Everyone says to slow down before a curve. The advice we found doesn't say how far before. Clinamen shows you, on a road you really drive, in your car, on a dry day or in rain, gravel, snow or ice. It's made for new drivers learning their own roads.
 
 Say it KLY-nuh-men. It's Latin, from Lucretius: the tiny swerve of an atom that changes everything after it.
